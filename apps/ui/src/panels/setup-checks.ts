@@ -92,7 +92,11 @@ const needsAttention = (c: SetupCheck): boolean => {
 const said = (c: SetupCheck): string => plain(c.message ?? c.detail ?? '', 600) || 'This check gave no detail.';
 
 /** The health check of a setup: one sentence, what needs attention, and what passed folded away. */
-export function setupChecksView(doctor: SetupDoctor | null | undefined, host: string): HTMLElement {
+export function setupChecksView(
+  doctor: SetupDoctor | null | undefined,
+  host: string,
+  scope: 'session' | 'configuration' = 'session',
+): HTMLElement {
   if (!doctor || doctor.error) {
     return h(
       'div',
@@ -107,7 +111,15 @@ export function setupChecksView(doctor: SetupDoctor | null | undefined, host: st
   // What needs fixing before what is only worth a look.
   attention.sort((a, b) => Number(doctorTone(b.status) === 'danger') - Number(doctorTone(a.status) === 'danger'));
   const rest = checks.filter((c) => !needsAttention(c));
-  const summary = achievedWords(doctor.achieved, host);
+  const achieved = achievedWords(doctor.achieved, host);
+  const summary =
+    scope === 'configuration' && achieved
+      ? {
+          tone: achieved.tone,
+          text:
+            achieved.tone === 'danger' ? 'The setup needs attention.' : 'Setup checked. Open Antigravity to connect.',
+        }
+      : achieved;
   return h(
     'div',
     { class: 'pn-checks' },

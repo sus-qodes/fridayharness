@@ -167,9 +167,12 @@ export class RoutingService {
     for (const agent of state.q.agents(this.pid)) {
       const harness = agent.harness_id ? state.q.findHarness(agent.harness_id) : undefined;
       if (!harness || agent.shadow || harness.shadow) continue;
+      if (typeof harness.capabilities?.pilot_task_id === 'string' && harness.capabilities.pilot_task_id !== taskId)
+        continue;
       if (!state.q.isHarnessLive(harness.harness_id, now)) continue;
       // A session below the project's enforcement requirement takes no work at all.
-      if (state.enforcementGap(harness) !== null) continue;
+      const readiness = state.antigravityReadiness(harness, now);
+      if (readiness ? readiness.code !== 'ready' : state.enforcementGap(harness) !== null) continue;
       const d = decideRoute(this.input(task, harness, true));
       out.push({
         agent_key: agent.agent_key,

@@ -265,7 +265,7 @@ export async function antigravityDoctor(
     id: 'ag.spawn',
     status: 'info',
     message:
-      'no spawn mode yet: Friday does not start Antigravity itself, so it attaches to the Antigravity you run yourself',
+      'Open the project in Antigravity for the IDE workflow. The read-only ACP pilot runs with friday harness antigravity-acp --task <id> in a disposable L0 project.',
   });
 
   const harnessDir = path.join(root, ...HARNESS_DIR.split('/'));

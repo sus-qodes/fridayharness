@@ -28,6 +28,7 @@ import {
   type AgentResultParams,
   type AgentStatus,
   type AgentView,
+  type AntigravityReadiness,
   COST_ORDER,
   type ContextPacket,
   type ControlState,
@@ -2503,6 +2504,21 @@ export class FridayState {
       }
       const agent = this.q.agentByKey(projectId, agentKey);
       const harness = agent?.harness_id ? this.q.findHarness(agent.harness_id) : undefined;
+      const pilotTask = harness?.capabilities?.pilot_task_id;
+      if (
+        typeof pilotTask === 'string' &&
+        (ctx.actor.kind !== 'human' ||
+          taskId !== pilotTask ||
+          !task.scope ||
+          task.scope.write.length > 0 ||
+          this.config.worktreeMode !== 'per_task' ||
+          this.config.enforcementRequired !== 'L0')
+      ) {
+        throw new FridayError(
+          'permission_denied',
+          'An ACP pilot can take only its operator-selected read-only task in a worktree under the project’s L0 policy.',
+        );
+      }
       const canPush =
         agent &&
         harness &&
@@ -2512,12 +2528,21 @@ export class FridayState {
         this.q.isHarnessLive(harness.harness_id, ctx.now) &&
         this.enforcementGap(harness) === null;
       if (!canPush || !agent || !harness) {
+        if (typeof pilotTask === 'string') {
+          throw new FridayError(
+            'permission_denied',
+            'The ACP pilot must be live, available and allowed by project policy.',
+          );
+        }
         // A human's choice stays until a human changes it; the Master Brain's expires (review F08).
         // One kept for a live session that waits for its person expires sooner (2026-11-17): if
         // nobody prompts that session within two minutes, the task is free for whoever is free.
         const byHuman = ctx.actor.kind === 'human';
         const waitsForPerson =
-          harness !== undefined && harness.attach_mode !== 'spawn' && this.q.isHarnessLive(harness.harness_id, ctx.now);
+          harness !== undefined &&
+          harness.attach_mode !== 'spawn' &&
+          this.q.isHarnessLive(harness.harness_id, ctx.now) &&
+          (this.antigravityReadiness(harness, ctx.now)?.code ?? 'ready') === 'ready';
         const ttl = waitsForPerson
           ? Math.min(this.config.reservationTtlMs, TURN_RESERVATION_MS)
           : this.config.reservationTtlMs;
@@ -2585,18 +2610,8 @@ export class FridayState {
       { name: 'task.claim', project_id: projectId, actor, idempotency_key: opts.idempotency_key, params: p },
       (ctx) => {
         const harness = this.q.harness(caller.harness_id);
-        if (['DISCONNECTED', 'TERMINATED'].includes(harness.status)) {
-          throw new FridayError('harness_disconnected', 'this session is disconnected; restart it to claim work');
-        }
         const agent = this.q.agent(caller.agent_id);
-        if (harness.shadow || agent.harness_id !== caller.harness_id) {
-          throw new FridayError(
-            'harness_shadowed',
-            `agent ${agent.agent_key} is already attached to another live session; use a different agent key`,
-          );
-        }
-        const gap = this.enforcementGap(harness);
-        if (gap) throw new FridayError('enforcement_insufficient', gap);
+        this.assertClaimSession(harness, agent, ctx.now);
         // A session in a task's worktree works on that task; a task's worktree holds its work (ADR-0023 §3).
         const sessionTree = harness.host_cwd ? this.q.worktreeAt(projectId, harness.host_cwd) : undefined;
         const task = p.task_id
@@ -2724,6 +2739,40 @@ export class FridayState {
         );
       },
     );
+  }
+
+  /** Claim preflight for an Antigravity IDE session, before the daemon updates its checkout. */
+  checkAntigravityClaim(projectId: string, caller: Caller): void {
+    const harness = this.q.harness(caller.harness_id);
+    if (harness.vendor !== 'antigravity' || harness.attach_mode !== 'attach') return;
+    this.assertNotPaused(projectId);
+    this.assertClaimSession(harness, this.q.agent(caller.agent_id), this.clock.now());
+  }
+
+  private assertClaimSession(harness: HarnessRecord, agent: AgentView, now: string): void {
+    const readiness = this.antigravityReadiness(harness, now);
+    if (!readiness && ['DISCONNECTED', 'TERMINATED'].includes(harness.status)) {
+      throw new FridayError('harness_disconnected', 'this session is disconnected; restart it to claim work');
+    }
+    if (harness.shadow || agent.harness_id !== harness.harness_id) {
+      throw new FridayError(
+        'harness_shadowed',
+        `agent ${agent.agent_key} is already attached to another live session; use a different agent key`,
+      );
+    }
+    if (readiness && readiness.code !== 'ready') {
+      const name = {
+        disconnected: 'harness_disconnected',
+        shadow: 'harness_shadowed',
+        tools_missing: 'harness_unavailable',
+        policy_blocked: 'enforcement_insufficient',
+      } as const;
+      throw new FridayError(name[readiness.code], readiness.reason);
+    }
+    if (!readiness) {
+      const gap = this.enforcementGap(harness);
+      if (gap) throw new FridayError('enforcement_insufficient', gap);
+    }
   }
 
   private pickNext(projectId: string, agent: AgentView, onlyTask?: string): TaskView | undefined {
@@ -4780,6 +4829,26 @@ export class FridayState {
       });
     });
     return this.q.harness(harnessId);
+  }
+
+  antigravityReadiness(h: HarnessRecord, now: string): AntigravityReadiness | undefined {
+    if (h.vendor !== 'antigravity' || h.attach_mode !== 'attach') return undefined;
+    const hookOnly = h.capabilities?.hooks_route === true && h.capabilities.mcp_tools !== true;
+    if (h.status === 'TERMINATED' || (!hookOnly && !this.q.isHarnessLive(h.harness_id, now))) {
+      return { code: 'disconnected', reason: 'Open this project in Antigravity and start a new conversation.' };
+    }
+    if (h.shadow) {
+      return { code: 'shadow', reason: 'Another session is using this agent name. Give this session its own name.' };
+    }
+    if (h.capabilities?.mcp_tools !== true) {
+      return {
+        code: 'tools_missing',
+        reason:
+          'Friday’s tools have not connected. If they do not appear, reload the Friday MCP server in Antigravity or reopen the project.',
+      };
+    }
+    const gap = this.enforcementGap(h);
+    return gap ? { code: 'policy_blocked', reason: gap } : { code: 'ready' };
   }
 
   /**

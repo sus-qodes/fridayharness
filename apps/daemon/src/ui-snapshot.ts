@@ -272,6 +272,7 @@ export function buildUiSnapshot(deps: {
         requested_agent_key: r.requested_agent_key ?? null,
         observed_model: r.observed_model ?? null,
         host_cwd: r.host_cwd ?? null,
+        antigravity_readiness: state.antigravityReadiness(r, facts.nowIso),
       };
     }),
     'harnesses',

@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
+import { GenericHarnessClient } from '@friday/adapter-generic';
 import { materializeFixtureShop } from '@friday/cli';
 import { createDaemon, type Daemon } from '@friday/daemon';
 import type { TaskView, VerificationView } from '@friday/protocol';
@@ -249,17 +250,19 @@ describe('an Antigravity session, rehearsed', () => {
       expect(configured.code, configured.stderr).toBe(0);
       if (committed) await deterministicGit(root, { startEpoch: 1_767_300_000 }).commitAll('Friday for Antigravity');
       else appendFileSync(path.join(root, '.friday', 'config.yaml'), '\n# edited by its owner, not committed\n');
-      const daemon = await createDaemon({
-        projectRoot: root,
-        stateDir: ws().stateDir,
-        tickMs: 0,
-        pollIntervalMs: 25,
-        logToFile: true,
-        extensions: [claudeCodeHooks()],
-        brain: { autoStart: false },
-      });
+      const startDaemon = () =>
+        createDaemon({
+          projectRoot: root,
+          stateDir: ws().stateDir,
+          tickMs: 0,
+          pollIntervalMs: 25,
+          logToFile: true,
+          extensions: [claudeCodeHooks()],
+          brain: { autoStart: false },
+        });
+      let daemon = await startDaemon();
       ws().track({ close: () => daemon.close('test cleanup') });
-      const td = wrap(daemon);
+      let td = wrap(daemon);
       const pid = td.project.project_id;
       const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
         summary: "Add a 'Running the tests' section to README.md",
@@ -292,6 +295,38 @@ describe('an Antigravity session, rehearsed', () => {
       const run = daemon.state.q.findRun(daemon.state.q.task(pid, task.task_id).current_run_id as string);
       const where = run?.execution_root as string;
       expect(where, 'where the claim says to work').toBeTruthy();
+
+      if (committed) {
+        const address = daemon.url;
+        await daemon.close('restart for the attached session');
+        daemon = await startDaemon();
+        td = wrap(daemon);
+        expect(daemon.url).not.toBe(address);
+        const resumed = await ag.friday('friday_task_claim', { next: true });
+        expect(resumed.ok, resumed.text).toBe(true);
+        expect(resumed.structured.run_id).toBe(run?.run_id);
+        expect(daemon.state.q.runs(task.task_id)).toHaveLength(1);
+
+        const duplicate = new GenericHarnessClient(td.bootstrap, {
+          harness_key: `antigravity:${pid}:pid:500001`,
+          vendor: 'antigravity',
+          name: 'Antigravity',
+          attach_mode: 'attach',
+          project_id: pid,
+          agent_key: 'dev-1',
+          capabilities: { hooks: true, mcp_tools: true },
+          host: { pid: 500001, session_id: 'other-conversation', cwd: root },
+        });
+        const registration = await duplicate.register();
+        expect(registration.shadow).toBe(true);
+        await expect(duplicate.claim({ next: true })).rejects.toMatchObject({ errorName: 'harness_shadowed' });
+        await ag.hook('Stop', { conversationId: 'other-conversation', terminationReason: 'error' });
+        const stopped = daemon.state.store.readByRef(pid, 'harness', registration.harness_id, {
+          types: ['agent.turn_ended'],
+        });
+        expect(stopped.at(-1)?.payload).toMatchObject({ task_id: null });
+        expect(daemon.state.q.task(pid, task.task_id).current_run_id).toBe(run?.run_id);
+      }
 
       // Step 3: read, then edit inside the scope. Friday's rules pass both, so neither is a prompt.
       const readme = path.join(where, 'README.md');

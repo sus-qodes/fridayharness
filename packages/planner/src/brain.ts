@@ -1521,6 +1521,7 @@ export class MasterBrain {
     }
     return state.q.agents(projectId).flatMap((a) => {
       const h = a.harness_id ? state.q.findHarness(a.harness_id) : undefined;
+      if (typeof h?.capabilities?.pilot_task_id === 'string') return [];
       // A session below the project's enforcement requirement cannot take work (review F09).
       if (h && state.enforcementGap(h) !== null) return [];
       const live = Boolean(h && state.q.isHarnessLive(h.harness_id, nowIso));

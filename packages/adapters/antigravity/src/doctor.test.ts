@@ -1,7 +1,7 @@
 /**
  * `friday harness doctor antigravity` (plan M8b.3): each check and the level it concludes. The
  * level is `unverified` until a run records what a crashed or timed-out hook does to the call,
- * and there is no spawn mode. Antigravity is never started: detection is injected, or answered by
+ * and the doctor points to the separate ACP pilot. Detection is injected, or answered by
  * the scripted stand-in tests/fixtures/antigravity/fake-agy.mjs.
  */
 import { execFileSync } from 'node:child_process';
@@ -89,7 +89,7 @@ describe('friday harness doctor antigravity', () => {
     });
   });
 
-  it('says why the level is unverified, and that there is no spawn mode', async () => {
+  it('explains the IDE enforcement level and points to the ACP pilot', async () => {
     initProject();
     attach();
     const r = await doctor();
@@ -97,7 +97,7 @@ describe('friday harness doctor antigravity', () => {
       "L1 unverified once Friday's hooks reach the daemon: what Antigravity does with a call when its hook crashes or times out is not documented, and no run has recorded it yet",
     );
     expect(check(r, 'ag.level')?.fix).toContain('docs/integration/antigravity.md');
-    expect(check(r, 'ag.spawn')?.message).toMatch(/^no spawn mode yet: Friday does not start Antigravity itself/);
+    expect(check(r, 'ag.spawn')?.message).toContain('friday harness antigravity-acp --task <id>');
     expect(check(r, 'ag.failsafe')?.message).toContain('force_ask');
     expect(check(r, 'ag.binary')?.message).toBe('Antigravity CLI 1.4.2 at agy (PATH)');
   });

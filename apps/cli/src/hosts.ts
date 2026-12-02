@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findAntigravity } from '@friday/adapter-antigravity';
 import { applyPlan, detectClaudeCode, type FileChange } from '@friday/adapter-claude';
 import { findCodex } from '@friday/adapter-codex';
 import { findCursorAgent } from '@friday/adapter-cursor';
@@ -277,8 +278,11 @@ export function detectHost(host: HostId, env: NodeJS.ProcessEnv): HostDetection 
         : none(i.problem ?? 'not found');
     }
     case 'antigravity': {
-      const where = findOnPath('agy', env) ?? findOnPath('antigravity', env);
-      return where ? { installed: true, version: null, where, problem: null } : none('agy is not on PATH');
+      const { app, cli } = findAntigravity(env, () => null);
+      const install = app ?? cli;
+      return install
+        ? { installed: true, version: install.version, where: install.binary, problem: null }
+        : none('Antigravity IDE and agy were not found');
     }
   }
 }

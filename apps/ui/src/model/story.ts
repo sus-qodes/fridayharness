@@ -71,7 +71,12 @@ function lineOf(t: SnapshotTask, input: StoryInput, alone: boolean): StoryLine |
     default: {
       // PROPOSED, READY: not started, and why when Friday knows.
       const why = t.delegation_note ? cleanText(t.delegation_note).replace(/^waits:\s*/i, '') : '';
-      if (t.waits_for === 'your_turn' || t.waits_for === 'agent_away' || t.waits_for === 'question') {
+      if (
+        t.waits_for === 'your_turn' ||
+        t.waits_for === 'agent_away' ||
+        t.waits_for === 'agent_not_ready' ||
+        t.waits_for === 'question'
+      ) {
         return line('you', `${alone ? 'It' : name}: ${truncate(why, 90)}`);
       }
       return line(

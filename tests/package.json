@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p ui-e2e/tsconfig.json"
   },
   "devDependencies": {
+    "@friday/adapter-antigravity": "workspace:*",
     "@friday/adapter-claude": "workspace:*",
     "@friday/adapter-codex": "workspace:*",
     "@friday/adapter-cursor": "workspace:*",

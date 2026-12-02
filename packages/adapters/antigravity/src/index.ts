@@ -1,13 +1,14 @@
 /**
  * @friday/adapter-antigravity
- * Antigravity adapter, attach only and experimental (plan M8b.3): `friday harness config
+ * Experimental IDE attach and managed ACP pilot. For IDE attach (plan M8b.3), `friday harness config
  * antigravity` writes Friday's hooks into `.agents/hooks.json`, the friday MCP server into
  * `.agents/mcp_config.json`, the `/friday` command into `.agents/skills/friday/` and Friday's
- * guidance into `AGENTS.md`; `friday harness doctor antigravity` checks them. The hooks run the one launcher of @friday/adapter-claude, whose
- * Antigravity module answers deny, ask or nothing, never an approval. There is no spawn mode.
+ * guidance into `AGENTS.md`. The hook launcher can deny or ask for an IDE tool call.
+ * The read-only ACP pilot starts one assigned task through `friday harness antigravity-acp`.
  */
 export const PACKAGE_NAME = '@friday/adapter-antigravity';
 
+export { AntigravityAcpPilot, type AntigravityAcpPilotOptions } from './acp-pilot.js';
 export {
   type AntigravityCliIo,
   type AntigravityConfigFlags,

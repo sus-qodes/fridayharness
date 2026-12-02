@@ -802,6 +802,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       held.find((t) => t.status !== 'READY_FOR_VERIFICATION') ??
       null;
     const run = current?.current_run_id ? (state.q.findRun(current.current_run_id) ?? null) : null;
+    const readiness = state.antigravityReadiness(harness, state.clock.now());
     // A peek: nothing is reserved and no delivery attempt is counted (ADR-0017 §6).
     const inbox = state.inbox(pid, caller, { max: 20, peek: true }).items;
     return c.json({
@@ -814,7 +815,10 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       current_run: run && run.harness_id === harnessId ? run : run,
       run_is_mine: Boolean(run && run.harness_id === harnessId && run.status === 'ACTIVE'),
       awaiting_verification: held.filter((t) => t.status === 'READY_FOR_VERIFICATION').map((t) => t.task_id),
-      claimable: state.claimableTasks(pid, agent.agent_key, 10).filter((t) => t.status === 'READY'),
+      claimable:
+        readiness && readiness.code !== 'ready'
+          ? []
+          : state.claimableTasks(pid, agent.agent_key, 10).filter((t) => t.status === 'READY'),
       inbox,
       // What this daemon can answer, so a server lists only the tools that work here (ADR-0038 §2).
       capabilities: { graph: Boolean(deps.graph), artifacts: Boolean(state.artifacts) },

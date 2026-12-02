@@ -75,6 +75,7 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
       vendor: HookVendor,
       hook: Record<string, unknown>,
       body: HookBody,
+      mayBind = true,
     ): HarnessRecord | undefined => {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
       const bySession = sid ? state.q.harnessBySession(pid, vendor, sid) : undefined;
@@ -84,7 +85,13 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
         // a new session that no hook has reached. Its hooks follow it there. Before, they kept
         // counting for the dead session, and the live one stayed "no hook has reached the daemon":
         // it could take no work until the person started a new conversation.
-        if (vendor !== 'claude-code' && sid && bySession.status === 'DISCONNECTED') {
+        if (
+          mayBind &&
+          vendor !== 'claude-code' &&
+          sid &&
+          (bySession.status === 'DISCONNECTED' ||
+            (vendor === 'antigravity' && !state.q.isHarnessLive(bySession.harness_id, state.clock.now())))
+        ) {
           const live = state.q.hooklessAttachHarness(
             pid,
             vendor,
@@ -99,7 +106,7 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
         return bySession;
       }
       const byKey = hostPid(body) ? state.q.harnessByKey(pid, keyFor(vendor, body)) : undefined;
-      if (byKey || vendor === 'claude-code' || !sid) return byKey;
+      if (byKey || !mayBind || vendor === 'claude-code' || !sid) return byKey;
       // Cursor, Antigravity and Gemini CLI run hooks through a shell, so a hook's parent is never
       // the process that started the MCP server, and the server is not told the session's id: the
       // session is the live attached one of this host and agent that no hook has reached yet.
@@ -154,6 +161,9 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
     const agentOf = (h: HarnessRecord | undefined) => {
       if (!h) return undefined;
       const bound = state.q.agents(pid).find((a) => a.harness_id === h.harness_id);
+      // An old or shadow Antigravity session may still send hooks. Its reports cannot speak for
+      // the primary session's task, even when both use the same configured agent name.
+      if (h.vendor === 'antigravity' && h.attach_mode === 'attach') return h.shadow ? undefined : bound;
       return bound ?? (h.requested_agent_key ? state.q.agentByKey(pid, h.requested_agent_key) : undefined);
     };
 
@@ -209,7 +219,9 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
           judgment: (o.decision === 'allow' && !saysAllow ? { decision: 'none' } : o) satisfies HookJudgment,
         });
       const none = () => reply({ decision: 'none' });
-      const found = event === 'SessionStart' ? ensureHarness(vendor, hook, body) : harnessFor(vendor, hook, body);
+      const mayBind = vendor !== 'antigravity' || (event !== 'Stop' && event !== 'SessionEnd');
+      const found =
+        event === 'SessionStart' ? ensureHarness(vendor, hook, body) : harnessFor(vendor, hook, body, mayBind);
       // A Friday hook from this session reached the daemon: the evidence behind L1 (review F09).
       // For an attached Cursor session, the level also rests on its hooks file and the version its
       // hooks report (plan B21): read once, when the first hook arrives.

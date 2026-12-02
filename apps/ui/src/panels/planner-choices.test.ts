@@ -184,8 +184,10 @@ describe('the list of ways to plan', () => {
     // 1. The project: asked first, said to be shared.
     buttonBy(row(), 'Allow it for this project').click();
     await flush();
-    expect(ctx.confirms.at(-1)?.title).toBe('Allow planning with Codex in this project?');
-    expect(ctx.confirms.at(-1)?.body.join(' ')).toContain('which your team shares');
+    const confirm = ctx.confirms.at(-1);
+    expect(confirm?.title).toBe('Allow planning with Codex in this project?');
+    const body = confirm?.body;
+    expect(Array.isArray(body) ? body.join(' ') : body).toContain('which your team shares');
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'providers.codex.allow_remote': true } }]);
 
     // 2. This computer: the app's own dialog, with the requests a day the person set, no dollars.

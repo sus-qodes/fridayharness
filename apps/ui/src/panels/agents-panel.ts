@@ -61,7 +61,13 @@ export function isLive(p: AgentProcess | null): boolean {
 
 /** A session Friday can talk to now. */
 export function isConnected(x: HarnessEntry | null | undefined): boolean {
-  return !!x && x.status !== 'DISCONNECTED' && x.status !== 'TERMINATED';
+  return (
+    !!x &&
+    x.status !== 'DISCONNECTED' &&
+    x.status !== 'TERMINATED' &&
+    x.antigravity_readiness?.code !== 'tools_missing' &&
+    x.antigravity_readiness?.code !== 'disconnected'
+  );
 }
 
 /** Joins processes, profiles and the board's sessions by agent key, sorted by key. */
@@ -96,8 +102,9 @@ export function agentRows(
     const key = agent?.agent_key ?? x.requested_agent_key ?? '';
     const id = key || `harness:${x.harness_id}`;
     const row = rows.get(id) ?? fresh(id, key, x.vendor, agent?.role ?? '');
-    // Two sessions with one key (a shadow): the connected one speaks for the row.
-    if (!row.harness || (isConnected(x) && !isConnected(row.harness))) row.harness = x;
+    // When two live sessions use one key, show the one that owns the agent.
+    if (!row.harness || (isConnected(x) && (!isConnected(row.harness) || (row.harness.shadow && !x.shadow))))
+      row.harness = x;
     rows.set(id, row);
   }
   for (const row of rows.values()) {
@@ -153,10 +160,15 @@ function attachedStatus(harnesses: readonly HarnessEntry[], vendor: string): Att
   const attached = harnesses.filter(
     (x) => x.vendor === vendor && x.attach_mode === 'attach' && x.status !== 'TERMINATED',
   );
-  const harness = attached.find((x) => x.status !== 'DISCONNECTED') ?? attached[0] ?? null;
+  const harness =
+    attached.find((x) => isConnected(x) && !x.shadow) ??
+    attached.find((x) => x.antigravity_readiness?.code === 'tools_missing' && !x.shadow) ??
+    attached.find(isConnected) ??
+    attached[0] ??
+    null;
   const status = harness?.enforcement_status ?? null;
   return {
-    connected: !!harness && harness.status !== 'DISCONNECTED',
+    connected: isConnected(harness),
     hooksSeen: status === 'enforcing' || status === 'degraded' || status === 'unverified',
     harness,
   };
@@ -170,6 +182,23 @@ export function claudeCodeStatus(harnesses: readonly HarnessEntry[]): AttachedSt
 /** The "Antigravity" status: a session the person opened on this project themselves. */
 export function antigravityStatus(harnesses: readonly HarnessEntry[]): AttachedStatus {
   return attachedStatus(harnesses, 'antigravity');
+}
+
+function antigravityTaskStatus(harness: HarnessEntry | null, paused: boolean) {
+  const readiness = harness?.antigravity_readiness;
+  if (!readiness) return null;
+  if (readiness.code === 'ready') {
+    if (paused) return { label: 'Friday is paused', tone: 'warn' as const, reason: '' };
+    if (harness?.status === 'BUSY') return { label: 'Working', tone: 'info' as const, reason: '' };
+    return { label: 'Ready to take work', tone: 'good' as const, reason: '' };
+  }
+  const label = {
+    disconnected: 'Not connected',
+    shadow: 'Agent name in use',
+    tools_missing: 'Waiting for Friday tools',
+    policy_blocked: 'Project rules block work',
+  }[readiness.code];
+  return { label, tone: 'warn' as const, reason: readiness.reason };
 }
 
 /** Where a session the person started themselves runs, for the row's "attached in …". */
@@ -392,11 +421,15 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
       const x = row.harness;
       const fridayRow = !!p || !!row.profile;
       keyEl.textContent = visible(row.agent_key || '—');
+      const taskStatus = antigravityTaskStatus(x, ctx.store.select('board')?.control.paused ?? false);
       originEl.textContent =
-        row.origin === 'attached' ? `connected from ${attachedPlace(row.host)}` : 'started by Friday';
+        row.origin === 'attached'
+          ? `${taskStatus ? 'opened in' : 'connected from'} ${attachedPlace(row.host)}`
+          : 'started by Friday';
       const connected = isConnected(x);
-      connEl.className = `badge badge-${connected ? 'good' : 'muted'}`;
-      connEl.textContent = connected ? 'connected' : 'not connected';
+      connEl.className = `badge badge-${taskStatus?.tone ?? (connected ? 'good' : 'muted')}`;
+      connEl.textContent = taskStatus?.label ?? (connected ? 'connected' : 'not connected');
+      connEl.title = taskStatus?.reason ?? '';
       // The process state belongs to what Friday started; a session attached in VS Code has none.
       const st = rowStatus(row);
       statusEl.hidden = !fridayRow;
@@ -416,7 +449,7 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
         x?.version ? plain(x.version, 40) : '',
         row.role ? `role ${plain(row.role, 32)}` : '',
         x ? (x.observed_model ? `model ${plain(x.observed_model, 80)}` : 'model not reported') : '',
-        x && connected ? humanize(x.status).toLowerCase() : '',
+        x && connected && !taskStatus ? humanize(x.status).toLowerCase() : '',
         p?.started_at ? `started ${timeAgo(p.started_at, ctx.now())}` : '',
         p?.ended_at ? `ended ${timeAgo(p.ended_at, ctx.now())}` : '',
         fridayRow
@@ -547,11 +580,12 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
     );
   }
 
-  // ---- Antigravity: it only attaches for now (Friday cannot start it yet), so this card connects
-  // it and says why there is no Start button.
+  // ---- Antigravity: this card helps the person connect the IDE they opened.
   const antigravityBox = h('div', { class: 'pn-antigravity' });
   function renderAntigravity() {
-    const st = antigravityStatus(ctx.store.select('board')?.harnesses ?? []);
+    const board = ctx.store.select('board');
+    const st = antigravityStatus(board?.harnesses ?? []);
+    const taskStatus = antigravityTaskStatus(st.harness, board?.control.paused ?? false);
     const b = st.harness
       ? enforcementWords(st.harness.enforcement_level, st.harness.enforcement_status, st.harness.enforcement_basis)
       : null;
@@ -561,9 +595,26 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
         'dl',
         { class: 'pn-kv' },
         h('dt', null, 'Configured'),
-        h('dd', null, st.harness ? 'yes: it connected' : 'not seen yet (Connect previews it)'),
+        h(
+          'dd',
+          null,
+          st.harness
+            ? st.connected
+              ? 'yes: it connected'
+              : 'Friday saw this session'
+            : 'not seen yet (Connect previews it)',
+        ),
         h('dt', { title: 'Its MCP server reached Friday' }, 'Connected to Friday'),
         h('dd', null, st.connected ? 'yes' : 'no'),
+        taskStatus ? h('dt', null, 'Taking tasks') : null,
+        taskStatus
+          ? h(
+              'dd',
+              null,
+              badge(taskStatus.label, taskStatus.tone),
+              taskStatus.reason ? note(plain(taskStatus.reason, 600)) : null,
+            )
+          : null,
         h('dt', { title: 'Its hooks report each tool call to Friday' }, 'Friday sees what it does'),
         h(
           'dd',

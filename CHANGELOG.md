@@ -4,7 +4,8 @@ All notable changes, one section per milestone tag. Format: what changed for som
 
 ## Unreleased — Antigravity's new terms
 
-- **Friday no longer says Antigravity's terms forbid another program from starting it.** Google rewrote its Antigravity terms and FAQ around 2026-11-30: another harness may now start the unmodified Antigravity, run its CLI headless (`agy -p`) or wrap it over the Agent Client Protocol, on any plan. Still forbidden: using its sign-in in other software, using it as a bare model backend, and sharing one account. The Connect Antigravity dialog, the Agents drawer and `harness doctor antigravity` now say only what is true today: Friday does not start Antigravity yet, so the person opens it.
+- **Friday no longer says Antigravity's terms forbid another program from starting it.** Google rewrote its Antigravity terms and FAQ around 2026-11-30: another harness may now start the unmodified Antigravity, run its CLI headless (`agy -p`) or wrap it over the Agent Client Protocol, on any plan. Still forbidden: using its sign-in in other software, using it as a bare model backend, and sharing one account.
+- **The managed Antigravity ACP pilot** uses `friday harness antigravity-acp --task <id>` to run one read-only task in its own Git worktree. For the IDE workflow, open the project in Antigravity and use `/friday`. If Friday's tools are unavailable after 60 seconds, the model can respond.
 
 ## Unreleased — every agent, part 1: plans for people without Claude
 

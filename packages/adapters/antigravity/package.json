@@ -2,7 +2,7 @@
   "name": "@friday/adapter-antigravity",
   "version": "0.0.0",
   "private": true,
-  "description": "Antigravity adapter (experimental, attach only): writes Friday's hooks, the friday MCP server and the AGENTS.md block into a project, and checks them with a doctor.",
+  "description": "Antigravity adapter with IDE attach, setup checks and an experimental managed ACP pilot.",
   "type": "module",
   "exports": {
     ".": {
@@ -21,6 +21,10 @@
   },
   "dependencies": {
     "@friday/adapter-claude": "workspace:*",
+    "@friday/adapter-generic": "workspace:*",
+    "@friday/execution": "workspace:*",
+    "@friday/git": "workspace:*",
+    "@friday/mcp-server": "workspace:*",
     "@friday/protocol": "workspace:*",
     "@friday/sdk": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.1"

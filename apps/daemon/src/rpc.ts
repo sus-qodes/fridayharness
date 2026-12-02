@@ -714,6 +714,13 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
     case 'task.claim': {
       const p = METHODS[method].params.parse(raw);
       const c = caller();
+      const checkClaim = () => {
+        if (!state.credentialActive(auth.credential_id)) {
+          throw new FridayError('token_revoked', 'this claim belongs to an expired registration');
+        }
+        state.checkAntigravityClaim(pid, c);
+      };
+      checkClaim();
       // Where an attached session's work starts: the commit its checkout is at now (LESSONS D-41).
       const harness = state.q.harness(harnessId);
       let head = harness.attach_mode === 'spawn' ? null : await checkoutHead(harness.host_cwd);
@@ -731,12 +738,16 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
         const tip = wanted ? await taskBase(state, project, wanted).catch(() => undefined) : undefined;
         const goalId = wanted ? (state.q.findTask(pid, wanted)?.goal_id ?? null) : null;
         if (wanted && goalId && tip && tip !== head) {
-          try {
-            synced = await syncFolder(project.root, tip, await keptFiles(state, pid, goalId, project.root, tip));
-            if (!synced.in_the_way.length && !synced.kept.length) head = tip;
-          } catch {
-            // A folder git cannot write to now is taken as it is: the claim goes on.
-            synced = null;
+          const keep = await keptFiles(state, pid, goalId, project.root, tip).catch(() => null);
+          if (keep) {
+            checkClaim();
+            try {
+              synced = await syncFolder(project.root, tip, keep);
+              if (!synced.in_the_way.length && !synced.kept.length) head = tip;
+            } catch {
+              // A folder git cannot write to now is taken as it is: the claim goes on.
+              synced = null;
+            }
           }
           // A file the person changed that the goal changed too: they choose which version stays,
           // and the task waits for that (2026-11-17). What could be brought in already is.
@@ -746,6 +757,7 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
           }
         }
       }
+      checkClaim();
       const out = state.claimTask(
         pid,
         c,

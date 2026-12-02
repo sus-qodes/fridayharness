@@ -87,6 +87,10 @@ export function whyNotStarted(
   if (key) {
     const agent = state.q.agents(projectId).find((a) => a.agent_key === key);
     const harness = agent?.harness_id ? state.q.findHarness(agent.harness_id) : undefined;
+    const readiness = harness ? state.antigravityReadiness(harness, facts.nowIso) : undefined;
+    if (readiness && readiness.code !== 'ready' && readiness.code !== 'disconnected') {
+      return { code: 'agent_not_ready', text: `kept for ${key}. ${readiness.reason}` };
+    }
     const live = Boolean(harness && state.q.isHarnessLive(harness.harness_id, facts.nowIso));
     if (!agent || !harness || !live) {
       return {

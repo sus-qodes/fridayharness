@@ -57,15 +57,18 @@ export function parseVersion(text: string): string | null {
   return /(\d+\.\d+\.\d+)/.exec(text)?.[1] ?? null;
 }
 
-/** The App's version from its bundled `package.json`, when the App keeps one there; null otherwise. */
+/** The App's own product version, or the package version on installations that only provide that. */
 function appVersion(exe: string): string | null {
   for (const rel of [
-    ['resources', 'app', 'package.json'],
     ['resources', 'app', 'product.json'],
+    ['resources', 'app', 'package.json'],
   ]) {
     try {
-      const v = JSON.parse(readFileSync(path.join(path.dirname(exe), ...rel), 'utf8')).version;
-      if (typeof v === 'string') return parseVersion(v);
+      const manifest = JSON.parse(readFileSync(path.join(path.dirname(exe), ...rel), 'utf8'));
+      for (const value of [manifest?.ideVersion, manifest?.version]) {
+        const version = typeof value === 'string' ? parseVersion(value) : null;
+        if (version) return version;
+      }
     } catch {
       // not there, or not readable
     }
@@ -88,10 +91,10 @@ export function findAntigravity(
   let shim: string | null = null;
   const exe = win ? 'agy.exe' : 'agy';
 
+  const onPath = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean);
   const cliCandidates: Array<[string, AntigravityInstall['source']]> = [];
   if (env.AGY_BIN) cliCandidates.push([env.AGY_BIN, 'AGY_BIN']);
-  for (const dir of (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean))
-    cliCandidates.push([path.join(dir, exe), 'PATH']);
+  for (const dir of onPath) cliCandidates.push([path.join(dir, exe), 'PATH']);
   if (win) {
     const local = env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local');
     cliCandidates.push([path.join(local, 'agy', 'bin', exe), 'per-user']);
@@ -116,9 +119,19 @@ export function findAntigravity(
   const appCandidates: Array<[string, AntigravityInstall['source']]> = [];
   if (win) {
     const local = env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local');
-    appCandidates.push([path.join(local, 'Programs', 'Antigravity', 'Antigravity.exe'), 'per-user']);
     const pf = env.ProgramFiles ?? env.PROGRAMFILES;
-    if (pf) appCandidates.push([path.join(pf, 'Antigravity', 'Antigravity.exe'), 'per-machine']);
+    for (const [folder, shimName] of [
+      ['Antigravity IDE', 'antigravity-ide.cmd'],
+      ['Antigravity', 'antigravity.cmd'],
+    ] as const) {
+      const executable = `${folder}.exe`;
+      appCandidates.push([path.join(local, 'Programs', folder, executable), 'per-user']);
+      if (pf) appCandidates.push([path.join(pf, folder, executable), 'per-machine']);
+      // The IDE can be installed on a custom drive. Look beside the shipped launcher without running it.
+      for (const dir of onPath) {
+        if (existsSync(path.join(dir, shimName))) appCandidates.push([path.join(dir, '..', executable), 'PATH']);
+      }
+    }
   } else if (process.platform === 'darwin') {
     appCandidates.push(['/Applications/Antigravity.app', 'per-machine']);
     appCandidates.push([path.join(os.homedir(), 'Applications', 'Antigravity.app'), 'per-user']);

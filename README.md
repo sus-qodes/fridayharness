@@ -12,11 +12,13 @@ Friday is local-first. One daemon per project clone serves HTTP on **127.0.0.1**
 | Codex | spawned through its app-server | supported |
 | Cursor | attached and spawned, from its documented behaviour | experimental, live check to do |
 | Gemini CLI | attached and spawned, from its documented behaviour | experimental, live check to do |
-| Antigravity | attached, with hooks | experimental, live check to do |
+| Antigravity | attached via IDE hooks and `/friday`; an opt-in managed ACP pilot | experimental |
 | OpenCode | spawned through a pinned launcher and a policy plugin | experimental |
 | DeepSeek Harness | detected and configured | not dispatchable |
 
 Each host's achieved enforcement level and readiness limits are in the [security model](docs/SECURITY.md).
+
+Use a ready task with an explicit empty write scope, such as a review or research task, for the Antigravity ACP pilot. The disposable Friday project needs per-task worktrees and a locally trusted `security.enforcement_required: L0` policy. Sign in with the official [Antigravity CLI](https://antigravity.google/docs/cli/acp/), then run `friday harness antigravity-acp --task <task-id>` while the project daemon is running. Friday starts the task in its own linked worktree and records Antigravity's answer for `friday verify <task-id>`.
 
 ## How it fits together
 

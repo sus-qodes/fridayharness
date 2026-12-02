@@ -276,7 +276,7 @@ export function startAgentModal(
         label: `${name}: coming soon`,
         disabled: true,
       })),
-      // Antigravity is not started by Friday yet: its person opens it (no spawn mode built).
+      // The UI connects to an existing IDE session. The ACP pilot runs from the CLI.
       { value: ANTIGRAVITY_OPTION as HostName, label: ANTIGRAVITY_OPTION_LABEL, disabled: true },
     ],
     form.host,

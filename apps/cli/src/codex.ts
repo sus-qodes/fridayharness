@@ -1,4 +1,6 @@
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { AntigravityAcpPilot, agyVersion, findAntigravity } from '@friday/adapter-antigravity';
 import {
   bundledHookPath,
   ClaudeSpawnAdapter,
@@ -17,6 +19,8 @@ import {
   compareVersions as geminiVersionCompare,
 } from '@friday/adapter-gemini';
 import { opencodeRunCli, opencodeWorkerCli } from '@friday/adapter-opencode';
+import { GitRoot } from '@friday/git';
+import type { TaskView } from '@friday/protocol';
 import { DaemonClient, type ProjectRef, privateDirFor } from '@friday/sdk';
 import { type Command, Option } from 'commander';
 import { AgentProfiles } from './agent-profiles.js';
@@ -107,6 +111,79 @@ function budgetOf(text: string): number {
  * work end with it.
  */
 export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void {
+  harness
+    .command('antigravity-acp')
+    .description('assign one read-only task to the experimental Antigravity ACP worker')
+    .requiredOption('--task <id>', 'ready read-only task to assign')
+    .option('--host-bin <path>', 'absolute path to the official agy executable')
+    .action(async (opts: { task: string; hostBin?: string }) => {
+      const ref = project(g());
+      if (ref.config.security.enforcement_required !== 'L0' || ref.config.worktrees.mode !== 'per_task') {
+        throw new UsageError(
+          'the ACP pilot requires a read-only task in a disposable project configured for L0 and per-task worktrees',
+        );
+      }
+      const operator = DaemonClient.forProject(ref, 'operator');
+      const sub = operator.projectPath(`/tasks/${encodeURIComponent(opts.task)}`);
+      const { task, open_dependencies } = await operator.get<{ task: TaskView; open_dependencies: string[] }>(sub);
+      if (task.status !== 'READY' || !task.scope || task.scope.write.length > 0 || open_dependencies.length) {
+        throw new UsageError(
+          'the ACP pilot needs a ready task with an explicit empty write scope and no open dependencies',
+        );
+      }
+      const selected = opts.hostBin ?? findAntigravity(process.env, () => null).cli?.binary;
+      if (!selected || !path.isAbsolute(selected))
+        throw new UsageError('install the official Antigravity CLI or supply its absolute path via --host-bin');
+      const command = realpathSync(selected);
+      const inCheckout = await GitRoot.open(path.dirname(command)).then(
+        () => true,
+        () => false,
+      );
+      if (inCheckout || (process.platform === 'win32' && path.extname(command).toLowerCase() !== '.exe')) {
+        throw new UsageError('the official Antigravity executable must be outside Git checkouts');
+      }
+      const version = agyVersion(command);
+      if (!version) throw new UsageError('the Antigravity executable did not report a version');
+      const agentKey = `antigravity-acp-${task.task_id.slice(-8)}`;
+      if (task.reserved_for_agent_key && task.reserved_for_agent_key !== agentKey) {
+        throw new UsageError(
+          `the task is reserved for ${task.reserved_for_agent_key}; unreserve it before starting the pilot`,
+        );
+      }
+      const env = Object.fromEntries(
+        Object.entries(hostEnvironment()).filter(
+          ([key]) => !/^(?:CODEX_|OPENAI_API_KEY$|ANTIGRAVITY_|AGY_|NODE_OPTIONS$)/i.test(key),
+        ),
+      );
+      const worker = new AntigravityAcpPilot({
+        bootstrap: DaemonClient.forProject(ref, 'bootstrap', { clientName: 'friday-antigravity-acp-pilot' }),
+        projectId: ref.project_id,
+        projectRoot: ref.root,
+        taskId: task.task_id,
+        agentKey,
+        role: task.role ?? 'developer',
+        host: { command, version },
+        env,
+        stateDir: adapterState(ref, 'antigravity-acp', agentKey),
+        log: (message) => process.stderr.write(`${message}\n`),
+      });
+      try {
+        const registration = await worker.start();
+        if (registration.shadow) throw new UsageError('another worker already holds this pilot’s agent name');
+        const assigned = await operator.post<{ mode: 'assigned' | 'reserved' }>(`${sub}/assign`, {
+          agent_key: agentKey,
+        });
+        if (assigned.mode !== 'assigned')
+          throw new UsageError('Friday could not start the pilot under the current project policy');
+        process.stdout.write(
+          `Friday assigned ${task.task_id} to Antigravity ACP ${version} as ${agentKey}. Ctrl+C stops the worker.\n`,
+        );
+        await untilStopped(() => worker.close(), false);
+      } finally {
+        await worker.close();
+      }
+    });
+
   harness
     .command('run <host>')
     .description(

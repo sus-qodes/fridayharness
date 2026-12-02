@@ -518,22 +518,30 @@ describe('agents drawer', () => {
     const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': { processes: [], profiles: [] } } });
     const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });
     const card = d.el.querySelector('.pn-antigravity')?.closest('section');
-    expect(card?.textContent).toContain('You open Antigravity yourself');
-    expect(card?.textContent).toContain('Friday cannot start it for you yet');
+    expect(card?.textContent).toContain('Open Antigravity yourself');
     expect([...(card?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual(['Connect']);
     buttonBy(d.el, 'Connect').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'antigravity-setup' });
     await vi.advanceTimersByTimeAsync(0);
+    const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });
     ctx.board(
       makeSnapshot({
-        harnesses: [makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' })],
+        harnesses: [
+          { ...ag, antigravity_readiness: { code: 'tools_missing', reason: 'Reload the Friday MCP server.' } },
+        ],
       }),
     );
+    expect(card?.textContent).toContain('Waiting for Friday tools');
+    expect(card?.textContent).toContain('Reload the Friday MCP server.');
+    expect(shownBadges(rows(d.el)[0] as HTMLElement)).toContain('Waiting for Friday tools');
+
+    ctx.board(makeSnapshot({ harnesses: [{ ...ag, antigravity_readiness: { code: 'ready' } }] }));
     expect(d.el.querySelector('.pn-antigravity')?.textContent).toContain('yes: it connected');
+    expect(shownBadges(rows(d.el)[0] as HTMLElement)).toContain('Ready to take work');
     // The Claude Code card is another host's: an Antigravity session does not show there.
     expect(d.el.querySelector('.pn-claude')?.textContent).toContain('not seen yet');
     expect(rows(d.el)).toHaveLength(1);
-    expect(rows(d.el)[0]?.textContent).toContain('connected from Antigravity');
+    expect(rows(d.el)[0]?.textContent).toContain('opened in Antigravity');
     // Friday did not start it, so the row offers no Stop, Start again or Forget.
     expect(shownButtons(rows(d.el)[0] as HTMLElement)).toEqual([]);
     d.destroy();

@@ -258,12 +258,18 @@ export interface BrainJobView {
   goal_id: string | null;
 }
 
+/** Whether an attached Antigravity session can take a Friday task. */
+export type AntigravityReadiness =
+  | { code: 'ready' }
+  | { code: 'disconnected' | 'shadow' | 'tools_missing' | 'policy_blocked'; reason: string };
+
 /** A harness with the fields only its own record carries. */
 export type HarnessEntry = HarnessView & {
   shadow: boolean;
   requested_agent_key: string | null;
   observed_model: string | null;
   host_cwd: string | null;
+  antigravity_readiness?: AntigravityReadiness | undefined;
 };
 
 /** The last usage a host reported for a run (Claude Code in spawn mode reports it). */
@@ -304,6 +310,7 @@ export interface TaskWaits {
     | 'question'
     | 'agent_away'
     | 'agent_busy'
+    | 'agent_not_ready'
     | 'your_turn'
     | 'shared_files'
     | 'own_copy'

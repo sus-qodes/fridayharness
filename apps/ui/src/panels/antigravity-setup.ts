@@ -4,10 +4,7 @@
  * (setup-checks.ts), then the steps in Antigravity: open
  * the folder yourself, trust it, allow the friday tools, and ask the agent to take its task.
  *
- * Antigravity only attaches for now: Friday has no way to start it yet, so this dialog has no Start
- * button and says so instead of leaving the missing button unexplained. (Until 2026-11-30 its terms
- * also kept a personal account to the Antigravity the person ran; since then they allow another
- * harness to start the unmodified `agy`, so the reason is only that Friday has not built it.)
+ * Friday attaches to the Antigravity session the person opens on this project.
  */
 import type { AntigravitySetupPlan, AntigravitySetupResult, UiSnapshot } from '@friday/protocol';
 import { visible } from '../model/text.js';
@@ -49,9 +46,9 @@ export const ANTIGRAVITY_FIRST_PROMPT = '/friday';
 /** The same request in words, for an Antigravity that does not show the command. */
 export const ANTIGRAVITY_FALLBACK_PROMPT = 'Call friday_whoami and take your Friday task.';
 
-/** Why there is no Start button, in the dialog and on the agents drawer's card. */
+/** The IDE attach instructions shown in this dialog and on the agents drawer's card. */
 export const ANTIGRAVITY_ATTACH_NOTE =
-  'You open Antigravity yourself: Friday cannot start it for you yet. Friday gives it tasks, checks what it does and verifies the work.';
+  'Open Antigravity yourself. Friday connects to that session so it can take tasks and send the work back for verification.';
 
 /** "Antigravity CLI 1.4.4 and the Antigravity App 2.0.1", or null when neither was found. */
 export function foundText(found: AntigravitySetupPlan['antigravity']): string | null {
@@ -182,7 +179,7 @@ export function antigravitySetupModal(
     const root = ctx.store.select('board')?.project.root ?? '';
     replace(
       resultBox,
-      section('Is it connected?', setupChecksView(r.doctor, 'Antigravity')),
+      section('Setup checks', setupChecksView(r.doctor, 'Antigravity', 'configuration')),
       section(
         'Then, in Antigravity',
         h(
@@ -209,7 +206,7 @@ export function antigravitySetupModal(
           ),
         ),
         note(
-          `Antigravity then works as ${visible(agentKey())}; it shows in the Agents list as “connected from Antigravity”. If Antigravity is open already, close it and open it again so it takes the name.`,
+          `Look for ${visible(agentKey())} under Agents. It will say “Ready to take work” after Friday’s tools connect. If Antigravity is already open, reopen the project to load the setup.`,
         ),
       ),
     );

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ANTIGRAVITY_NO_DECISION, claudeCodeHooks, LAUNCHER_VERSION } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { TaskView, Vendor } from '@friday/protocol';
+import type { TaskView, UiSnapshot, Vendor } from '@friday/protocol';
 import { loadProject, privateDirFor, writePrivateFile } from '@friday/sdk';
 import { FakeClock, type TestWorkspace, useTestWorkspace } from '@friday/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -387,7 +387,7 @@ describe('every host, with the daemon', () => {
         name: vendor,
         attach_mode: 'attach',
         project_id: pid,
-        capabilities: { hooks: true },
+        capabilities: { hooks: true, mcp_tools: true },
         agent_key: `dev-${vendor}`,
         host: { pid: process.pid, session_id: sessionOf[vendor] as string },
         // Claimed, and ignored: an attached session's level comes from its hooks reaching the daemon.
@@ -751,14 +751,65 @@ describe('/friday in Antigravity, before the model is called', () => {
     const td = await agDaemon(clock);
     const w = ws();
     expect((await run(w, 'antigravity', 'SessionStart')).code).toBe(0);
-    await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Work for antigravity',
       scope: { write: ['src/antigravity/**'], read: [] },
       assign_agent_key: 'ag-1',
     });
-    clock.advance(61_000);
+    const snapshot = () => td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));
+    const assertWaitingForTools = async () => {
+      const board = await snapshot();
+      expect(board.harnesses.find((h) => h.vendor === 'antigravity')?.antigravity_readiness).toMatchObject({
+        code: 'tools_missing',
+        reason: expect.stringContaining('reload the Friday MCP server'),
+      });
+      expect(board.tasks.find((t) => t.task_id === task.task_id)).toMatchObject({
+        status: 'READY',
+        reserved_for_agent_key: 'ag-1',
+        waits_for: 'agent_not_ready',
+      });
+    };
+    await assertWaitingForTools();
+    const { daemon, project } = td;
+    const hookOnly = daemon.state.q.harnessBySession(project.project_id, 'antigravity', 'conv-fixture-1');
+    expect(hookOnly).toBeDefined();
+    const token = daemon.state.issueToken(project.project_id, 'harness', hookOnly?.harness_id);
+    const hookClient = td.bootstrap.withToken(token, 'harness');
+    await expect(hookClient.rpc('task.claim', { next: true })).rejects.toMatchObject({
+      errorName: 'harness_unavailable',
+      message: expect.stringContaining('Friday’s tools have not connected'),
+    });
+
+    clock.advance(59_999);
+    const early = await run(w, 'antigravity', 'PreInvocation', { lastUserInput: '/friday', invocationNum: 0 });
+    expect(early.json).toMatchObject({ terminationBehavior: 'terminate' });
+    clock.advance(1);
     const late = await run(w, 'antigravity', 'PreInvocation', { lastUserInput: '/friday', invocationNum: 0 });
     expect(late.stdout).toBe('{}');
+    await assertWaitingForTools();
+
+    const pid = td.project.project_id;
+    const client = new GenericHarnessClient(td.bootstrap, {
+      harness_key: `antigravity:${pid}:pid:${process.pid + 1}`,
+      vendor: 'antigravity',
+      name: 'Antigravity',
+      attach_mode: 'attach',
+      project_id: pid,
+      capabilities: { mcp_tools: true, hooks: true },
+      agent_key: 'ag-1',
+      host: { pid: process.pid + 1, cwd: td.project.root },
+    });
+    const real = await client.register();
+    expect(real.shadow).toBe(false);
+    expect((await run(w, 'antigravity', 'PreInvocation', { lastUserInput: '/friday', invocationNum: 0 })).stdout).toBe(
+      '{}',
+    );
+    const ready = await snapshot();
+    expect(ready.harnesses.find((h) => h.harness_id === real.harness_id)?.antigravity_readiness).toEqual({
+      code: 'ready',
+    });
+    expect(ready.tasks.find((t) => t.task_id === task.task_id)?.waits_for).toBe('your_turn');
+    expect((await client.call('task.claim', { next: true })).task.task_id).toBe(task.task_id);
   });
 });
 

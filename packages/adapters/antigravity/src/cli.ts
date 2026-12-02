@@ -116,7 +116,7 @@ export function antigravityConfigCli(
     lines.push(
       `${host.length ? host.join(' and ') : 'Antigravity was not found on this machine'}: experimental. L1 ${level} once a session's hooks reach Friday: ${levelReason(FAILURE_EVIDENCE)}.`,
     );
-    lines.push('There is no spawn mode: Antigravity attaches when you run it yourself.');
+    lines.push('Open the project in Antigravity to connect an IDE session to Friday.');
     if (!flags.print) {
       lines.push('Next:');
       lines.push('  1. friday run                       (in another terminal, if it is not running)');

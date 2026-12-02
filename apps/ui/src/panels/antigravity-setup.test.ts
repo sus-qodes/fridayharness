@@ -107,17 +107,14 @@ describe('antigravity setup', () => {
     ]);
     expect(ctx.transport.to('POST', '/agent-setup/antigravity')[0]?.body).toEqual({ agent_key: 'antigravity-1' });
     const text = m.el.textContent ?? '';
-    // The level in a person's words; a note that is neither a failure nor a warning is folded away
-    // with what passed, and no check code shows.
-    expect(text).toContain(
-      'Connected. Friday’s checks are in place; Antigravity does not say what it does when a check cannot run',
-    );
+    expect(text).toContain('Setup checked. Open Antigravity to connect.');
+    expect(text).not.toContain('Connected.');
     expect(text).not.toContain('L1 unverified');
     expect(text).not.toContain('ag.trust');
     expect(text).toContain('Nothing needs attention.');
     expect(m.el.querySelector('details.pn-checks-passed summary')?.textContent).toBe('2 checks with nothing to do');
     expect(m.el.querySelector('details.pn-checks-passed')?.textContent).toContain('hooks run only in a trusted folder');
-    expect(text).toContain('close it and open it again so it takes the name');
+    expect(text).toContain('reopen the project to load the setup');
     expect(text).toContain('Open this project folder in Antigravity yourself');
     expect(text).toContain('Trust the folder');
     expect(ANTIGRAVITY_FIRST_PROMPT).toBe('/friday');
