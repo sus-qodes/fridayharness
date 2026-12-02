@@ -4,7 +4,9 @@
  * (setup-checks.ts), then the steps in Antigravity: open
  * the folder yourself, trust it, allow the friday tools, and ask the agent to take its task.
  *
- * Friday attaches to the Antigravity session the person opens on this project.
+ * This dialog is for an Antigravity its person opens. Friday can also start Antigravity itself
+ * (spawn mode, 2026-12-02: Google's terms allow another harness to start the unmodified `agy`
+ * since about 2026-11-30); that needs none of these files and starts from "Start an agent".
  */
 import type { AntigravitySetupPlan, AntigravitySetupResult, UiSnapshot } from '@friday/protocol';
 import { visible } from '../model/text.js';
@@ -46,9 +48,9 @@ export const ANTIGRAVITY_FIRST_PROMPT = '/friday';
 /** The same request in words, for an Antigravity that does not show the command. */
 export const ANTIGRAVITY_FALLBACK_PROMPT = 'Call friday_whoami and take your Friday task.';
 
-/** The IDE attach instructions shown in this dialog and on the agents drawer's card. */
+/** The two ways Antigravity works with Friday, in the dialog and on the agents drawer's card. */
 export const ANTIGRAVITY_ATTACH_NOTE =
-  'Open Antigravity yourself. Friday connects to that session so it can take tasks and send the work back for verification.';
+  'Friday can start Antigravity itself for its tasks (Let Friday start it), or you open Antigravity yourself and type /friday for each task (Connect). Either way Friday gives it tasks, checks what it does and verifies the work.';
 
 /** "Antigravity CLI 1.4.4 and the Antigravity App 2.0.1", or null when neither was found. */
 export function foundText(found: AntigravitySetupPlan['antigravity']): string | null {

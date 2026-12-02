@@ -57,6 +57,7 @@ describe('friday harness config antigravity', () => {
       "Antigravity was not found on this machine: experimental. L1 unverified once a session's hooks reach Friday: what Antigravity does with a call when its hook crashes or times out is not documented",
     );
     expect(text).toContain('Open the project in Antigravity to connect an IDE session to Friday.');
+    expect(text).toContain('Friday can also start Antigravity itself for its tasks');
     expect(text).toContain('Check everything with: friday harness doctor antigravity');
     expect(existsSync(path.join(ws().projectDir, '.agents', 'hooks.json'))).toBe(true);
   });
@@ -105,6 +106,9 @@ describe('friday harness doctor antigravity', () => {
     const text = after.printed[0]?.text ?? '';
     expect(text).toContain('Enforcement: L1 unverified (experimental)');
     expect(text).toContain('friday harness antigravity-acp --task <id>');
+    expect(text).toContain(
+      '[info] ag.spawn Friday cannot start Antigravity itself: the Antigravity CLI (agy) was not found',
+    );
     expect(text).not.toContain('ag.mcp ');
   });
 });

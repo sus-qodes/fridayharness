@@ -165,6 +165,12 @@ export class StateProjector implements Projector {
             .run(opt(p.base_commit), e.occurred_at, str(p.worktree_id));
         }
         return;
+      case 'run.session_noted':
+        // A host that names its session only after the run started (Antigravity, 2026-12-02).
+        this.db
+          .prepare('UPDATE task_runs SET session_ref = ? WHERE run_id = ? AND session_ref IS NULL')
+          .run(str(p.session_ref), str(p.run_id));
+        return;
       case 'run.rebound':
         // The run's work now lives in a worktree of this clone (review M7.1 R05).
         this.db

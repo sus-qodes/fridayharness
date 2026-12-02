@@ -76,6 +76,7 @@ const LABELS: Record<string, string> = {
   'run.ended': 'The try ended',
   'run.workspace_ready': 'Task folder ready',
   'run.rebound': 'Work brought into a task folder on this computer',
+  'run.session_noted': 'The agent’s session for this try is known',
   'run.model_observed': 'Model in use',
   'verification.started': 'Checks started',
   'verification.check_completed': 'Check finished',

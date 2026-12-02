@@ -1,6 +1,14 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
-import { AntigravityAcpPilot, agyVersion, findAntigravity } from '@friday/adapter-antigravity';
+import {
+  SPAWN_MIN as AGY_SPAWN_MIN,
+  AntigravityAcpPilot,
+  agyModels,
+  agyVersion,
+  compareVersions as agyVersionCompare,
+  antigravityRunCli,
+  findAntigravity,
+} from '@friday/adapter-antigravity';
 import {
   bundledHookPath,
   ClaudeSpawnAdapter,
@@ -52,7 +60,10 @@ interface SpawnRunOptions {
   includeDirectories?: string[];
   /** opencode: the model server on this machine its sessions use, and the model (plan M14.4). */
   modelUrl?: string;
+  /** opencode: the model its server has; antigravity: a model `agy models` lists. */
   model?: string;
+  /** antigravity: minutes of work one attempt may take. */
+  timeLimit?: string;
 }
 
 /** The cost class and models an agent declares (plan M13.3), as the adapters take them. */
@@ -65,7 +76,7 @@ function routingOptions(o: SpawnRunOptions): { costClass?: 'free' | 'cheap' | 's
 }
 
 /** The hosts `harness run` starts (ADR-0032 §1). */
-export const SPAWN_HOSTS = ['codex', 'claude-code', 'cursor', 'gemini', 'opencode'] as const;
+export const SPAWN_HOSTS = ['codex', 'claude-code', 'cursor', 'gemini', 'antigravity', 'opencode'] as const;
 
 /**
  * Runs until a signal, or, with `--parent-stdin`, until standard input closes (plan M9 §5.12);
@@ -106,7 +117,7 @@ function budgetOf(text: string): number {
 }
 
 /**
- * `friday harness run codex|claude-code|cursor|gemini` (ADR-0032 §1): the host works for Friday in the
+ * `friday harness run codex|claude-code|cursor|gemini|antigravity` (ADR-0032 §1): the host works for Friday in the
  * foreground, taking the tasks Friday gives its agent, until it is stopped; its sessions and their
  * work end with it.
  */
@@ -191,7 +202,7 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
     )
     .option(
       '--agent <key>',
-      'the agent this host works as (default: FRIDAY_AGENT, else codex-1, claude-1, cursor-1, gemini-1 or opencode-1)',
+      'the agent this host works as (default: FRIDAY_AGENT, else codex-1, claude-1, cursor-1, gemini-1, antigravity-run-1 or opencode-1)',
     )
     .option('--role <role>', 'its role, which delegation matches tasks against', 'developer')
     .addOption(
@@ -229,12 +240,18 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
       '--model-url <url>',
       'opencode: the model server on this machine its sessions use, a loopback http address such as http://127.0.0.1:11434/v1',
     )
-    .option('--model <name>', 'opencode: the model that server has, such as qwen2.5:7b')
+    .option(
+      '--model <name>',
+      'opencode: the model that server has, such as qwen2.5:7b; antigravity: a model "agy models" lists (else its own choice)',
+    )
+    .option('--time-limit <minutes>', 'antigravity: minutes of work one attempt may take (default 45)')
     .action(async (host: string, o: SpawnRunOptions) => {
       if (host !== 'gemini' && o.includeDirectories?.length)
         throw new UsageError('--include-directories is for gemini');
-      if ((o.modelUrl || o.model) && host !== 'opencode')
-        throw new UsageError('--model-url and --model are for opencode');
+      if (o.modelUrl && host !== 'opencode') throw new UsageError('--model-url is for opencode');
+      if (o.model && host !== 'opencode' && host !== 'antigravity')
+        throw new UsageError('--model is for opencode and antigravity');
+      if (o.timeLimit !== undefined && host !== 'antigravity') throw new UsageError('--time-limit is for antigravity');
       if (host === 'opencode' && Boolean(o.modelUrl) !== Boolean(o.model))
         throw new UsageError('opencode takes --model-url and --model together');
       if ((o.costClass || o.models) && host !== 'claude-code' && host !== 'codex')
@@ -253,6 +270,31 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
       }
       if (host === 'opencode') return opencodeRunCli(project(g()), o, { out: (v, text) => out(g(), v, text) });
       if (host === 'cursor') return cursorRunCli(project(g()), o);
+      if (host === 'antigravity') {
+        for (const [given, name] of [
+          [o.serviceTier, '--service-tier'],
+          [o.windowsSandbox, '--windows-sandbox'],
+          [o.maxBudgetUsd, '--max-budget-usd'],
+        ] as const) {
+          if (given !== undefined) throw new UsageError(`${name} is not a setting Antigravity takes`);
+        }
+        const minutes = o.timeLimit === undefined ? undefined : Number(o.timeLimit);
+        if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 600))
+          throw new UsageError(`--time-limit takes whole minutes from 1 to 600, not ${o.timeLimit}`);
+        return antigravityRunCli(
+          project(g()),
+          {
+            ...(o.agent ? { agent: o.agent } : {}),
+            role: o.role,
+            ...(o.hostBin ? { hostBin: o.hostBin } : {}),
+            ...(o.parentStdin ? { parentStdin: true } : {}),
+            ...(o.model ? { model: o.model } : {}),
+            ...(o.effort ? { effort: o.effort } : {}),
+            ...(minutes !== undefined ? { timeLimit: minutes } : {}),
+          },
+          { out: (v, text) => out(g(), v, text) },
+        );
+      }
       if (host === 'gemini') {
         for (const [given, name] of [
           [o.effort, '--effort'],
@@ -304,6 +346,10 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
       const codex = findCodex();
       const cursor = findCursorAgent();
       const gemini = findGemini();
+      const agy = findAntigravity().cli;
+      const agyReady = Boolean(agy?.version && agyVersionCompare(agy.version, AGY_SPAWN_MIN) >= 0);
+      // Its models, which also say it is signed in: `agy models` makes no model call and uses no quota.
+      const agyList = agy && agyReady ? agyModels(agy.binary) : null;
       const hosts = [
         {
           host: 'claude-code',
@@ -349,6 +395,21 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
             ? (gemini.problem ?? 'Gemini CLI was not found')
             : gemini.version && geminiVersionCompare(gemini.version, GEMINI_MIN) < 0
               ? `spawn mode needs Gemini CLI ${GEMINI_MIN} or newer; this is ${gemini.version}`
+              : null,
+        },
+        // Found from its install folders by its executable; `agy --version` only, no sign-in, no model call.
+        {
+          host: 'antigravity',
+          found: Boolean(agy),
+          version: agy?.version ?? null,
+          supported: agyReady,
+          path: agy?.binary ?? null,
+          ...(agy && agyReady ? { sign_in: agyList?.length ? 'signed_in' : 'unknown' } : {}),
+          ...(agyList?.length ? { models: agyList } : {}),
+          reason: !agy
+            ? 'the Antigravity CLI (agy) was not found on this computer: install it and sign in once by running agy, then check again'
+            : !agy.version || agyVersionCompare(agy.version, AGY_SPAWN_MIN) < 0
+              ? `Friday starts Antigravity CLI ${AGY_SPAWN_MIN} or newer; this is ${agy.version ?? 'a version Friday could not read'} (agy update)`
               : null,
         },
       ];

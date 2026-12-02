@@ -17,6 +17,11 @@ interface HookBody {
   claude_pid?: number;
   host_pid?: number;
   agent_key?: string | null;
+  /**
+   * The run a spawn adapter started this session for (`FRIDAY_SPAWN_RUN`, launcher 0.3.0): the
+   * session belongs to that run's spawned harness, whatever else the hook says.
+   */
+  spawn_run?: string | null;
   local_decision?: 'deny' | null;
   /** The hook in Friday's vocabulary: Claude Code's own input, or another host's translated by its module. */
   hook: Record<string, unknown>;
@@ -78,6 +83,21 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
       mayBind = true,
     ): HarnessRecord | undefined => {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
+      // A session a spawn adapter started for a run (launcher 0.3.0): it is that run's harness's,
+      // and its hooks may arrive before the adapter bound its id (Antigravity names a conversation
+      // only as it starts). It never falls through to an attached session of the same host.
+      if (body.spawn_run) {
+        const run = state.q.findRun(body.spawn_run);
+        const spawnedBy = run ? state.q.findHarness(run.harness_id) : undefined;
+        if (!spawnedBy || spawnedBy.vendor !== vendor || spawnedBy.attach_mode !== 'spawn') return undefined;
+        if (!mayBind) return spawnedBy;
+        if (sid && run && !run.session_ref) state.noteRunSession(pid, run.run_id, spawnedBy.harness_id, sid);
+        if (sid && spawnedBy.status !== 'TERMINATED' && spawnedBy.host_session_id !== sid) {
+          state.bindSession(pid, vendor, sid, spawnedBy.harness_id, null);
+          return state.q.harness(spawnedBy.harness_id);
+        }
+        return spawnedBy;
+      }
       const bySession = sid ? state.q.harnessBySession(pid, vendor, sid) : undefined;
       if (bySession && bySession.status !== 'TERMINATED') {
         // The conversation outlived the session its hooks were first linked to (2026-11-17): its
@@ -126,7 +146,8 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
       const hostVersion = typeof body.host?.version === 'string' && body.host.version ? body.host.version : undefined;
       const hp = hostPid(body);
-      if (!h && hp) {
+      // A spawned session is its run's harness's or nobody's: never an attached one registered here.
+      if (!h && hp && !body.spawn_run) {
         // The hook can arrive before the MCP server registered; register the same harness key it will use.
         state.registerHarness(
           pid,

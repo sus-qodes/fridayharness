@@ -19,6 +19,7 @@ import {
   DOCUMENTED_VERSION,
   findAntigravity,
   HOOKS_MIN,
+  SPAWN_MIN,
 } from './detect.js';
 import {
   type AntigravityLevel,
@@ -261,12 +262,31 @@ export async function antigravityDoctor(
   const checks: AntigravityCheck[] = [];
   const found = opts.found ?? findAntigravity(env);
   checks.push(...hostCheck(found));
-  checks.push({
-    id: 'ag.spawn',
-    status: 'info',
-    message:
-      'Open the project in Antigravity for the IDE workflow. The read-only ACP pilot runs with friday harness antigravity-acp --task <id> in a disposable L0 project.',
-  });
+  // Spawn mode (2026-12-02): Friday starts the Antigravity CLI itself for its tasks, from SPAWN_MIN.
+  // The managed ACP pilot is the other way Friday runs it, for one read-only task.
+  const acp =
+    ' The read-only ACP pilot runs with friday harness antigravity-acp --task <id> in a disposable L0 project.';
+  const spawnVersion = found.cli?.version ?? null;
+  checks.push(
+    !found.cli
+      ? {
+          id: 'ag.spawn',
+          status: 'info',
+          message: `Friday cannot start Antigravity itself: the Antigravity CLI (agy) was not found; an Antigravity you open yourself still works.${acp}`,
+        }
+      : !spawnVersion || compareVersions(spawnVersion, SPAWN_MIN) < 0
+        ? {
+            id: 'ag.spawn',
+            status: 'info',
+            message: `Friday starts Antigravity CLI ${SPAWN_MIN} or newer itself; this is ${spawnVersion ?? 'a version Friday could not read'}.${acp}`,
+            fix: 'update it with "agy update"',
+          }
+        : {
+            id: 'ag.spawn',
+            status: 'ok',
+            message: `spawn mode available: friday harness run antigravity (or Start an agent in the app) starts Antigravity CLI ${spawnVersion} headless for each task, every tool call through Friday's hooks.${acp}`,
+          },
+  );
 
   const harnessDir = path.join(root, ...HARNESS_DIR.split('/'));
   const hookFile = path.join(harnessDir, 'hook.mjs');

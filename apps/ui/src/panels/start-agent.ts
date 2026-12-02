@@ -9,6 +9,10 @@
  * - Only hosts that work are offered: Claude Code and Codex. OpenCode, the Cursor CLI and the
  *   Gemini CLI are listed as coming soon and cannot be chosen (they could not take whole kinds of
  *   work, or refused personal accounts). Antigravity is listed as before: a person opens it.
+ *
+ * 2026-12-02: Google's Antigravity terms let another harness start it, so Friday starts the
+ * Antigravity CLI too: its options are a model from the list Antigravity offers, its effort and a
+ * time limit per try. Opening Antigravity yourself stays (Connect Antigravity).
  * - The spending cap per attempt is a choice of none or an amount. It starts at none for a
  *   subscription's sign-in, which is not charged per attempt, and at $5 for an API key or when
  *   Friday cannot tell; it was $1 for everyone, which stopped larger tasks half way.
@@ -56,13 +60,16 @@ export type HostName = AgentLaunchRequest['host'];
 export const HOSTS: readonly { host: HostName; label: string; prefix: string }[] = [
   { host: 'claude-code', label: 'Claude Code', prefix: 'claude' },
   { host: 'codex', label: 'Codex', prefix: 'codex' },
+  // Its own prefix: `antigravity-1` is the name of the Antigravity its person opens (2026-11-17).
+  { host: 'antigravity', label: 'Antigravity', prefix: 'antigravity-run' },
 ];
 /** Hosts listed and not offered yet: each could not take whole kinds of work, or refused personal accounts. */
 export const COMING_SOON: readonly string[] = ['OpenCode', 'Cursor CLI', 'Gemini CLI'];
 
-/** The Host list's line for Antigravity: shown and never selectable, since Friday does not start it. */
-export const ANTIGRAVITY_OPTION = 'antigravity';
-export const ANTIGRAVITY_OPTION_LABEL = 'Antigravity: you open it yourself (Agents → Antigravity → Connect)';
+/** Minutes of work per try of a Friday-started Antigravity: its range, and the default (2026-12-02). */
+export const TIME_LIMIT = { min: 1, max: 600, default: 45 } as const;
+
+export type AntigravityEffort = '' | 'low' | 'medium' | 'high';
 
 export const AGENT_KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const ROLE_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -86,6 +93,8 @@ export interface AgentForm {
     effort: CodexEffort;
     service_tier: '' | 'default' | 'priority';
   };
+  /** `model`: '' for Antigravity's own choice; `time_limit`: minutes per try, as typed. */
+  antigravity: { model: string; effort: AntigravityEffort; time_limit: string };
 }
 
 export function hostPrefix(host: HostName): string {
@@ -124,6 +133,7 @@ export function defaultForm(host: HostName, taken: Iterable<string>): AgentForm 
     autostart: true,
     claude: { effort: '', limit: 'set', max_budget_usd: String(BUDGET.default) },
     codex: { sandbox: 'workspace-write', windows_sandbox: '', effort: '', service_tier: '' },
+    antigravity: { model: '', effort: '', time_limit: String(TIME_LIMIT.default) },
   };
 }
 
@@ -151,11 +161,26 @@ export function formOfProfile(p: AgentProfile): AgentForm {
       effort: oneOf(o.effort, ['minimal', 'low', 'medium', 'high'] as const, ''),
       service_tier: oneOf(o.service_tier, ['default', 'priority'] as const, ''),
     },
+    antigravity: {
+      model: typeof o.model === 'string' ? o.model : '',
+      effort: oneOf(o.effort, ['low', 'medium', 'high'] as const, ''),
+      time_limit: String(typeof o.time_limit_minutes === 'number' ? o.time_limit_minutes : TIME_LIMIT.default),
+    },
   };
 }
 
-export function formErrors(form: AgentForm): { agent_key?: string; role?: string; max_budget_usd?: string } {
-  const errors: { agent_key?: string; role?: string; max_budget_usd?: string } = {};
+export function formErrors(form: AgentForm): {
+  agent_key?: string;
+  role?: string;
+  max_budget_usd?: string;
+  time_limit?: string;
+} {
+  const errors: { agent_key?: string; role?: string; max_budget_usd?: string; time_limit?: string } = {};
+  if (form.host === 'antigravity') {
+    const t = Number(form.antigravity.time_limit);
+    if (!form.antigravity.time_limit.trim() || !Number.isInteger(t) || t < TIME_LIMIT.min || t > TIME_LIMIT.max)
+      errors.time_limit = `whole minutes from ${TIME_LIMIT.min} to ${TIME_LIMIT.max}`;
+  }
   if (!AGENT_KEY_RE.test(form.agent_key))
     errors.agent_key = 'use lowercase letters, digits and dashes (up to 64), starting with a letter or digit';
   if (!ROLE_RE.test(form.role))
@@ -180,6 +205,10 @@ export function formOptions(form: AgentForm): AgentOptions {
     if (form.codex.windows_sandbox) options.windows_sandbox = form.codex.windows_sandbox;
     if (form.codex.effort) options.effort = form.codex.effort;
     if (form.codex.service_tier) options.service_tier = form.codex.service_tier;
+  } else if (form.host === 'antigravity') {
+    if (form.antigravity.model) options.model = form.antigravity.model;
+    if (form.antigravity.effort) options.effort = form.antigravity.effort;
+    options.time_limit_minutes = Number(form.antigravity.time_limit);
   }
   return options;
 }
@@ -211,6 +240,14 @@ export function updateBody(
 
 /** What Friday read of a host's sign-in, in a sentence; null when it has nothing to say. */
 export function signInLine(info: AgentHost | undefined, label: string): string | null {
+  // Antigravity's sign-in is read from its model list, which only a signed-in Antigravity gives.
+  if (info?.host === 'antigravity') {
+    if (info.sign_in === 'signed_in')
+      return 'Signed in. Each try uses your Antigravity plan’s limits, as your own use does.';
+    if (info.sign_in === 'unknown')
+      return 'Friday could not read the models Antigravity offers: if it is not signed in, open Antigravity once (run agy) and sign in, then Check again.';
+    return null;
+  }
   switch (info?.sign_in) {
     case 'subscription':
       return 'Signed in with a subscription: nothing is charged per try.';
@@ -276,8 +313,6 @@ export function startAgentModal(
         label: `${name}: coming soon`,
         disabled: true,
       })),
-      // The UI connects to an existing IDE session. The ACP pilot runs from the CLI.
-      { value: ANTIGRAVITY_OPTION as HostName, label: ANTIGRAVITY_OPTION_LABEL, disabled: true },
     ],
     form.host,
     (v) => {
@@ -304,7 +339,7 @@ export function startAgentModal(
       : h(
           'div',
           { class: 'field-hint pn-antigravity-hint' },
-          'Antigravity is not started here: you open it yourself. ',
+          'Rather open Antigravity yourself and type /friday there? ',
           // A drawer under a dialog takes no input: the dialog closes first (plan §7.4).
           linkButton('Connect Antigravity', () => leaveFor({ kind: 'agents', tab: 'antigravity' })),
         ),
@@ -327,9 +362,68 @@ export function startAgentModal(
 
   const optionsBox = h('div', { class: 'pn-host-options' });
   let budgetField: ReturnType<typeof field> | null = null;
+  let timeField: ReturnType<typeof field> | null = null;
 
   function renderOptions() {
     budgetField = null;
+    timeField = null;
+    if (form.host === 'antigravity') {
+      const offered = hostInfo()?.models ?? [];
+      // A model chosen before and no longer offered stays shown, so the person sees what it runs.
+      const known = offered.some((m) => m.id === form.antigravity.model);
+      const model = select<string>(
+        [
+          { value: '', label: "Antigravity's own choice" },
+          ...offered.map((m) => ({ value: m.id, label: plain(m.label, 80) })),
+          ...(form.antigravity.model && !known
+            ? [{ value: form.antigravity.model, label: `${plain(form.antigravity.model, 80)} (not offered now)` }]
+            : []),
+        ],
+        form.antigravity.model,
+        (v) => {
+          form.antigravity.model = v;
+        },
+      );
+      const effort = select<AntigravityEffort>(
+        [
+          { value: '', label: "Antigravity's default" },
+          { value: 'low', label: 'Low' },
+          { value: 'medium', label: 'Medium' },
+          { value: 'high', label: 'High' },
+        ],
+        form.antigravity.effort,
+        (v) => {
+          form.antigravity.effort = v;
+        },
+      );
+      const minutes = input({
+        type: 'number',
+        value: form.antigravity.time_limit,
+        min: String(TIME_LIMIT.min),
+        max: String(TIME_LIMIT.max),
+        step: '1',
+      });
+      minutes.addEventListener('input', () => {
+        form.antigravity.time_limit = minutes.value;
+        update();
+      });
+      timeField = field('Time limit per try (minutes)', minutes, {
+        hint: 'Friday stops a try that works longer, counting only while this computer is awake.',
+      });
+      optionsBox.replaceChildren(
+        h(
+          'div',
+          { class: 'pn-grid2' },
+          field('Model', model, offered.length ? { hint: 'the ones Antigravity offers you' } : {}).el,
+          field('Effort', effort).el,
+          timeField.el,
+        ),
+        note(
+          'Antigravity reports no price, so Friday shows its tokens. Every try uses your Antigravity plan’s limits, as your own use does, so Friday runs one Antigravity at a time.',
+        ),
+      );
+      return;
+    }
     if (form.host === 'claude-code') {
       const effort = select<ClaudeEffort>(
         [
@@ -496,7 +590,10 @@ export function startAgentModal(
     keyField.setError(errors.agent_key ?? null);
     roleField.setError(errors.role ?? null);
     budgetField?.setError(errors.max_budget_usd ?? null);
-    if (errors.max_budget_usd) options.open = true;
+    timeField?.setError(errors.time_limit ?? null);
+    if (errors.max_budget_usd || errors.time_limit) options.open = true;
+    // Antigravity's model is its own option; the others' models come from routing.
+    modelsNote.hidden = form.host === 'antigravity';
     const info = hostInfo();
     const label = HOSTS.find((x) => x.host === form.host)?.label ?? form.host;
     if (hostsFailed)
@@ -606,6 +703,16 @@ export function startAgentModal(
     close();
   }
 
+  const modelsNote = h(
+    'div',
+    { class: 'pn-models-note' },
+    note(
+      'There is no model to choose here: Friday picks the model for each task. To use one model for everything, or for one kind of work, open Settings → Models.',
+    ),
+    // A drawer under a dialog takes no input: the dialog closes first (plan §7.4).
+    linkButton('Open the model choices', () => leaveFor({ kind: 'settings', tab: 'routing' })),
+  );
+
   const el = panel(
     'pn-start-agent',
     hostField.el,
@@ -617,17 +724,7 @@ export function startAgentModal(
         : 'Friday remembers this agent; with "Start with Friday" it starts whenever Friday does.',
     ),
     options,
-    editing
-      ? null
-      : h(
-          'div',
-          { class: 'pn-models-note' },
-          note(
-            'There is no model to choose here: Friday picks the model for each task. To use one model for everything, or for one kind of work, open Settings → Models.',
-          ),
-          // A drawer under a dialog takes no input: the dialog closes first (plan §7.4).
-          linkButton('Open the model choices', () => leaveFor({ kind: 'settings', tab: 'routing' })),
-        ),
+    editing ? null : modelsNote,
     serverError,
     h(
       'div',

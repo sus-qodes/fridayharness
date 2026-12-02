@@ -35,7 +35,7 @@ const WORD = /^[a-z][a-z0-9-]{1,15}$/;
 /** A model id as a registry or a local server names one (`qwen2.5:7b`): no leading `-`, so it never becomes an option. */
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 /** The hosts a remembered agent may name. */
-const PROFILE_HOSTS: readonly AgentHostName[] = ['claude-code', 'codex', 'cursor', 'gemini'];
+const PROFILE_HOSTS: readonly AgentHostName[] = ['claude-code', 'codex', 'cursor', 'gemini', 'antigravity'];
 
 /**
  * Options per host, validated against enums or strict patterns with no leading `-`, so nothing a
@@ -47,6 +47,26 @@ export function validateOptions(host: AgentHostName, raw: unknown): AgentOptions
   const bad = (name: string): never => {
     throw new FridayError('invalid_request', `option ${name} is not valid for ${host}`);
   };
+  // Antigravity (spawn mode, 2026-12-02): a model of its own list, its effort, and a time limit per try.
+  if (host === 'antigravity') {
+    for (const k of ['max_budget_usd', 'sandbox', 'windows_sandbox', 'service_tier', 'cost_class', 'models'])
+      if (o[k] !== undefined) bad(k);
+    if (o.effort !== undefined) {
+      if (typeof o.effort !== 'string' || !WORD.test(o.effort)) bad('effort');
+      out.effort = o.effort as string;
+    }
+    if (o.model !== undefined && o.model !== null && o.model !== '') {
+      if (typeof o.model !== 'string' || !MODEL.test(o.model)) bad('model');
+      out.model = o.model as string;
+    }
+    if (o.time_limit_minutes !== undefined && o.time_limit_minutes !== null) {
+      const t = o.time_limit_minutes;
+      if (typeof t !== 'number' || !Number.isInteger(t) || t < 1 || t > 600) bad('time_limit_minutes');
+      out.time_limit_minutes = t as number;
+    }
+    return out;
+  }
+  for (const k of ['model', 'time_limit_minutes']) if (o[k] !== undefined) bad(k);
   // The Cursor CLI and Gemini CLI take none of these: their models come from routing too.
   if (host === 'cursor' || host === 'gemini') {
     for (const k of ['effort', 'max_budget_usd', 'sandbox', 'windows_sandbox', 'service_tier', 'cost_class', 'models'])
@@ -108,6 +128,10 @@ export function optionFlags(host: AgentHostName, o: AgentOptions): string[] {
   // A number only: no cap (null), and a cap not decided yet, pass no flag.
   if (host === 'claude-code' && typeof o.max_budget_usd === 'number') {
     flags.push(`--max-budget-usd=${o.max_budget_usd}`);
+  }
+  if (host === 'antigravity') {
+    if (o.model) flags.push(`--model=${o.model}`);
+    if (o.time_limit_minutes) flags.push(`--time-limit=${o.time_limit_minutes}`);
   }
   if (host === 'codex') {
     if (o.sandbox) flags.push(`--sandbox=${o.sandbox}`);

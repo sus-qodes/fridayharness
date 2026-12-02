@@ -147,7 +147,7 @@ describe('agents helpers', () => {
     const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });
     expect(antigravityStatus([claude, ag])).toMatchObject({ connected: true, hooksSeen: true, harness: ag });
     expect(claudeCodeStatus([ag])).toMatchObject({ connected: false, harness: null });
-    // A spawned session would be one Friday started: Antigravity has none, and one is not counted.
+    // A session Friday started is not the one its person opened, which this card shows.
     expect(antigravityStatus([makeHarness({ vendor: 'antigravity' })]).harness).toBeNull();
     expect(attachedPlace('antigravity')).toBe('Antigravity');
     expect(attachedPlace('claude-code')).toBe('VS Code');
@@ -514,12 +514,18 @@ describe('agents drawer', () => {
     d.destroy();
   });
 
-  it('connects Antigravity from its own card, which offers no way to start it', async () => {
+  it('starts Antigravity or connects it from its own card', async () => {
     const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': { processes: [], profiles: [] } } });
     const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });
     const card = d.el.querySelector('.pn-antigravity')?.closest('section');
-    expect(card?.textContent).toContain('Open Antigravity yourself');
-    expect([...(card?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual(['Connect']);
+    expect(card?.textContent).toContain('Friday can start Antigravity itself for its tasks (Let Friday start it)');
+    expect(card?.textContent).toContain('you open Antigravity yourself and type /friday for each task (Connect)');
+    expect([...(card?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
+      'Let Friday start it',
+      'Connect',
+    ]);
+    buttonBy(d.el, 'Let Friday start it').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent', id: 'antigravity' });
     buttonBy(d.el, 'Connect').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'antigravity-setup' });
     await vi.advanceTimersByTimeAsync(0);

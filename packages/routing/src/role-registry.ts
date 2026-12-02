@@ -147,8 +147,9 @@ const DEEPSEEK: CandidateOptions = {
 const ranked = (rank: number, model: string, harness: string, options: CandidateOptions = {}) =>
   candidate(rank, model, harness, { cost: HANDOFF_COST, ...options });
 /**
- * Antigravity, last in each working role. It attaches only: its person starts it and picks its
- * model, so the entry is what lets a task start in their session (without one, every claim there
+ * Antigravity, last in each working role. Its person starts it and picks its model, or Friday
+ * starts it (spawn mode, 2026-12-02) with the model its person chose for that agent, so the entry is
+ * what lets a task start there (without one, every claim there
  * ended "no dispatchable candidate"), not a claim about which model runs it; the route is advisory,
  * as for every host that chooses its own model. The owner added it on 2026-11-16, after the first
  * live sessions. It reorders nothing, and no cost or benchmark is claimed for it.

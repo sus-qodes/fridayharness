@@ -1,7 +1,8 @@
 /**
  * `friday harness doctor antigravity` (plan M8b.3): each check and the level it concludes. The
- * level is `unverified` until a run records what a crashed or timed-out hook does to the call,
- * and the doctor points to the separate ACP pilot. Detection is injected, or answered by
+ * level is `unverified` until a run records what a crashed or timed-out hook does to the call;
+ * spawn mode is offered from CLI 1.5.15, and the doctor also points to the separate ACP pilot.
+ * Antigravity is never started: detection is injected, or answered by
  * the scripted stand-in tests/fixtures/antigravity/fake-agy.mjs.
  */
 import { execFileSync } from 'node:child_process';
@@ -89,7 +90,24 @@ describe('friday harness doctor antigravity', () => {
     });
   });
 
-  it('explains the IDE enforcement level and points to the ACP pilot', async () => {
+  it('offers spawn mode for the CLI Friday was measured on, and says so for no CLI at all', async () => {
+    initProject();
+    attach();
+    expect(check(await doctor(cli('1.5.15')), 'ag.spawn')).toMatchObject({
+      status: 'ok',
+      message: expect.stringMatching(
+        /^spawn mode available: friday harness run antigravity .* starts Antigravity CLI 1\.5\.15 headless/,
+      ),
+    });
+    expect(check(await doctor({ cli: null, app: null, checked: [], shim: null }), 'ag.spawn')).toMatchObject({
+      status: 'info',
+      message: expect.stringMatching(
+        /^Friday cannot start Antigravity itself: the Antigravity CLI \(agy\) was not found/,
+      ),
+    });
+  });
+
+  it('says why the level is unverified, and that this CLI is too old for Friday to start', async () => {
     initProject();
     attach();
     const r = await doctor();
@@ -97,6 +115,11 @@ describe('friday harness doctor antigravity', () => {
       "L1 unverified once Friday's hooks reach the daemon: what Antigravity does with a call when its hook crashes or times out is not documented, and no run has recorded it yet",
     );
     expect(check(r, 'ag.level')?.fix).toContain('docs/integration/antigravity.md');
+    expect(check(r, 'ag.spawn')).toMatchObject({
+      status: 'info',
+      message: expect.stringMatching(/^Friday starts Antigravity CLI 1.5.15 or newer itself; this is 1.4.2./),
+      fix: 'update it with "agy update"',
+    });
     expect(check(r, 'ag.spawn')?.message).toContain('friday harness antigravity-acp --task <id>');
     expect(check(r, 'ag.failsafe')?.message).toContain('force_ask');
     expect(check(r, 'ag.binary')?.message).toBe('Antigravity CLI 1.4.2 at agy (PATH)');

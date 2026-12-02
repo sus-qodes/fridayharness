@@ -16,9 +16,11 @@ const AUTH =
 // usage limit reached|<epoch>", "5-hour limit reached ∙ resets 3pm", "You've hit your limit · resets
 // 5pm"): it used to count as the work's failure, so the task was retried at once on the same host
 // and handed to a person as failed (2026-11-17). "limit reached" alone is not taken for one: a
-// task's own error may say it (a recursion limit, a context limit).
+// task's own error may say it (a recursion limit, a context limit). Antigravity's words (2026-12-02):
+// Google's "No capacity" (HTTP 503, seen in a live session) and "RESOURCE_EXHAUSTED", and a plan
+// quota "exhausted" or "used up" (never a disk's: that is the work's own failure).
 const RATE =
-  /rate[ -]?limit|too many requests|(?:^|\n)\s*(?:HTTP\s+)?(?:429|529)\b|overloaded|(?:api|token|request|usage|insufficient)[ _-]quota|quota_exceeded|at capacity|try again (?:later|in)|usage limit|\b(?:5|five)[- ]hour limit|\b(?:hourly|daily|weekly|monthly|session|plan) (?:usage )?limit|hit (?:your|the) (?:usage )?limit|limit reached\s*[|∙·•,;:-]?\s*(?:\d{9,11}\b|resets?\b)/i;
+  /rate[ -]?limit|too many requests|(?:^|\n)\s*(?:HTTP\s+)?(?:429|529)\b|overloaded|(?:api|token|request|usage|insufficient)[ _-]quota|quota_exceeded|at capacity|no capacity|resource[ _]exhausted|(?<!disk |storage |file |filesystem )quota (?:has been |was |is )?(?:exceeded|exhausted|used up)|out of (?:quota|credits)|try again (?:later|in)|usage limit|\b(?:5|five)[- ]hour limit|\b(?:hourly|daily|weekly|monthly|session|plan) (?:usage )?limit|hit (?:your|the) (?:usage )?limit|limit reached\s*[|∙·•,;:-]?\s*(?:\d{9,11}\b|resets?\b)/i;
 const RETRY_AFTER = /retry[- ]after[:\s]+(\d+)/i;
 const TRY_AGAIN = /try again in (\d+)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hours?)\b/i;
 // When a usage limit lifts: the moment itself after a bar (seconds since 1970), or a time of day.
@@ -28,7 +30,7 @@ const LAUNCH = /ENOENT|EACCES|spawn|not found|is not recognized|no such file|can
 // A model the host cannot serve on this account or machine (Codex with a ChatGPT account refusing a
 // model name; a model that does not exist there): the host's failure, benched as `runtime_unavailable`.
 const UNSUPPORTED_MODEL =
-  /model['"]? .{0,80}?(?:is )?not (?:supported|available|found)|unsupported model|unknown model|model_not_found|no such model|model .{0,40}?does not exist/i;
+  /model['"]? .{0,80}?(?:is )?not (?:supported|available|found)|unsupported model|unknown model|model_not_found|no such model|model .{0,40}?does not exist|invalid model selection/i;
 
 const UNIT_S: Record<string, number> = { s: 1, sec: 1, secs: 1, second: 1, seconds: 1 };
 const unitSeconds = (unit: string): number => {

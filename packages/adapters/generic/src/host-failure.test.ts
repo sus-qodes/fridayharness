@@ -78,6 +78,27 @@ describe('classifyHostFailure (ADR-0035 §3)', () => {
     expect(classifyHostFailure('model_not_found', 'exit')).toEqual({ kind: 'runtime_unavailable' });
   });
 
+  it('reads Antigravity’s own words: Google’s capacity, a plan’s quota, a model it does not offer, no sign-in (2026-12-02)', () => {
+    expect(
+      classifyHostFailure('the Antigravity turn ended ERROR: 503 No capacity available for model', 'turn'),
+    ).toEqual({
+      kind: 'rate_limit',
+    });
+    expect(classifyHostFailure('RESOURCE_EXHAUSTED: quota exhausted for this plan', 'turn')).toEqual({
+      kind: 'rate_limit',
+    });
+    expect(classifyHostFailure('your quota has been used up; it resets 3pm', 'turn')).toMatchObject({
+      kind: 'rate_limit',
+    });
+    expect(classifyHostFailure('invalid model selection (--model "does-not-exist")', 'turn')).toEqual({
+      kind: 'runtime_unavailable',
+    });
+    expect(classifyHostFailure('authentication required', 'exit')).toEqual({ kind: 'auth' });
+    // A full disk is the work's own trouble, whatever word it uses.
+    expect(classifyHostFailure('ENOSPC: disk quota exceeded while writing build output', 'turn')).toBeNull();
+    expect(classifyHostFailure('storage quota exceeded', 'turn')).toBeNull();
+  });
+
   it('is a start failure when the host could not be launched or given its task', () => {
     expect(classifyHostFailure('the turn could not start: EPIPE', 'start')).toEqual({ kind: 'start' });
     expect(classifyHostFailure('spawn claude ENOENT', 'exit')).toEqual({ kind: 'start' });

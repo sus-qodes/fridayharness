@@ -614,7 +614,7 @@ export interface GoalDiff {
 }
 
 /** The hosts the agent launcher can start (plan §5.9, M8b): each one's `friday harness run <host>`. */
-export type AgentHostName = 'claude-code' | 'codex' | 'cursor' | 'gemini';
+export type AgentHostName = 'claude-code' | 'codex' | 'cursor' | 'gemini' | 'antigravity';
 
 /** A coding host the agent launcher can start (plan §5.9). */
 export interface AgentHost {
@@ -631,12 +631,24 @@ export interface AgentHost {
    * where Friday does not look). Absent for a host Friday does not read it of, and from an older daemon.
    */
   sign_in?: 'subscription' | 'api_key' | 'signed_in' | 'none' | 'unknown';
+  /**
+   * Antigravity (2026-12-02): the models it offers this person (`agy models`, which uses none of
+   * their quota). Absent where they could not be read: not signed in, or offline.
+   */
+  models?: { id: string; label: string }[];
 }
 
 /** Options per host; routing chooses the model, among `models` when they are given. */
 export interface AgentOptions {
-  /** Claude Code and Codex. */
+  /** Claude Code, Codex and Antigravity. */
   effort?: string;
+  /**
+   * Antigravity (2026-12-02): the model its person chose from those `agy models` lists; left out,
+   * Antigravity's own choice.
+   */
+  model?: string;
+  /** Antigravity: minutes of work one attempt may take before Friday stops it (45 when left out). */
+  time_limit_minutes?: number;
   /** Claude Code and Codex: what the agent's work costs (plan M13.3); else its model's class. */
   cost_class?: 'free' | 'cheap' | 'standard';
   /** Claude Code and Codex: the only models routing may run for this agent (plan M13.3). */
@@ -740,8 +752,8 @@ export interface ClaudeSetupResult {
 }
 
 /**
- * What `harness config antigravity` would change or changed. Antigravity only attaches: the person
- * opens it on the project themselves, so there is nothing here that starts it.
+ * What `harness config antigravity` would change or changed: the files of an Antigravity its person
+ * opens on the project. Friday starting Antigravity itself (spawn mode) needs none of them.
  */
 export interface AntigravitySetupPlan {
   agent_key: string;

@@ -63,6 +63,36 @@ describe('the spending limit per attempt', () => {
   });
 });
 
+describe('an Antigravity agent Friday starts (2026-12-02)', () => {
+  it('takes a model of its own list, its effort and a time limit per try, and nothing of the others', () => {
+    expect(validateOptions('antigravity', {})).toEqual({});
+    expect(
+      validateOptions('antigravity', { model: 'gemini-4-hydrogen-low', effort: 'high', time_limit_minutes: 30 }),
+    ).toEqual({ model: 'gemini-4-hydrogen-low', effort: 'high', time_limit_minutes: 30 });
+    // An empty model is Antigravity's own choice.
+    expect(validateOptions('antigravity', { model: '' })).toEqual({});
+    for (const bad of [
+      { model: '--yolo' },
+      { time_limit_minutes: 0 },
+      { time_limit_minutes: 601 },
+      { time_limit_minutes: 1.5 },
+    ])
+      expect(() => validateOptions('antigravity', bad), JSON.stringify(bad)).toThrow(/not valid for antigravity/);
+    for (const other of [{ max_budget_usd: 5 }, { sandbox: 'read-only' }, { models: ['x'] }, { cost_class: 'free' }])
+      expect(() => validateOptions('antigravity', other), JSON.stringify(other)).toThrow(/not valid for antigravity/);
+    // Nobody else takes its options.
+    expect(() => validateOptions('codex', { time_limit_minutes: 30 })).toThrow(/time_limit_minutes/);
+    expect(() => validateOptions('claude-code', { model: 'x' })).toThrow(/model/);
+  });
+
+  it('passes them as flags of friday harness run antigravity', () => {
+    expect(
+      optionFlags('antigravity', { model: 'gemini-4-hydrogen-low', effort: 'high', time_limit_minutes: 30 }),
+    ).toEqual(['--effort=high', '--model=gemini-4-hydrogen-low', '--time-limit=30']);
+    expect(optionFlags('antigravity', {})).toEqual([]);
+  });
+});
+
 describe('remembered agents', () => {
   it('drops the old default of 1 from a file written before limits were a person’s choice', () => {
     writeFileSync(

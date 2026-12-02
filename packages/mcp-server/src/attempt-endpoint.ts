@@ -77,11 +77,17 @@ export class ToolEndpoints {
     const refuse = (status: number, why: string) => {
       res.writeHead(status, { 'content-type': 'text/plain' }).end(why);
     };
-    const id = /^\/mcp\/([A-Za-z0-9_]+)$/.exec(new URL(req.url ?? '/', 'http://127.0.0.1').pathname)?.[1];
+    // The secret comes as a bearer token, or as the address's last part (`/mcp/<id>/<secret>`) for a
+    // host whose MCP configuration takes an address and no headers (Antigravity, 2026-12-02).
+    const parts = /^\/mcp\/([A-Za-z0-9_]+)(?:\/([0-9a-f]{64}))?$/.exec(
+      new URL(req.url ?? '/', 'http://127.0.0.1').pathname,
+    );
+    const id = parts?.[1];
     const route = id ? this.#routes.get(id) : undefined;
     // A browser page never reaches these tools, nor does a caller without the attempt's secret.
     if (!route || req.headers.origin) return refuse(404, 'not found');
-    const given = Buffer.from(/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '');
+    const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1];
+    const given = Buffer.from(bearer ?? parts?.[2] ?? '');
     if (given.length !== route.secret.length || !timingSafeEqual(given, route.secret))
       return refuse(401, 'unauthorized');
     let body: unknown;

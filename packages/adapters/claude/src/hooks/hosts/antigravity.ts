@@ -1,10 +1,12 @@
 /**
  * Antigravity's hooks (`.agents/hooks.json`, shared by the App, the CLI `agy` and the IDE; plan
  * M8b.3, A.5). Its input is camelCase (`conversationId`, `workspacePaths`, `toolCall {name, args}`,
- * `modelName`) and its PreToolUse reply carries a `decision`. Friday answers `deny`, `force_ask`
- * or no decision, never `allow` or `auto_approve` (B9: Friday restricts, it does not approve).
- * What the host does with a crashed or timed-out hook is not documented, so its level stays
- * `unverified` until a run shows it.
+ * `modelName`) and its PreToolUse reply carries a `decision`. In a session its person opened,
+ * Friday answers `deny`, `force_ask`, `allow` for what its rules pass, or `ask` for a call it does
+ * not judge, never `auto_approve`; what the host does there with a crashed or timed-out hook is not
+ * documented, so that level stays `unverified`. In a session Friday's spawn adapter started, every
+ * call is answered `auto_approve` or `deny` (see `headless`); there, on CLI 1.5.15, a crashed or
+ * timed-out hook blocks the call (measured 2026-12-02).
  */
 import type { HookJudgment, HostModule, HostReply, NormalizedHook } from '../types.js';
 import { finish, lineRange, type MappedTool, mcpName, obj, str, strings, unreadableWrite } from './common.js';
@@ -32,6 +34,39 @@ export const ANTIGRAVITY_NO_DECISION = JSON.stringify({
   reason: 'Friday: not judged by Friday; your Antigravity permissions decide',
 });
 
+/**
+ * A session Friday's spawn adapter started (`FRIDAY_SPAWN_RUN`, 2026-12-02): nobody is at it. Measured
+ * on CLI 1.5.15 headless (`agy -p`): `allow` still passes the call to Antigravity's own permissions,
+ * which cannot ask there, so a command or an MCP call is refused and the whole turn ends at once
+ * with an empty answer ("headless mode cannot prompt … auto-denied"); `ask` and a reply without a
+ * decision end the same way. Only `auto_approve` runs a call and only `deny` refuses one with the
+ * turn going on, so in such a session every call gets one of the two: what Friday passes runs
+ * (the owner's choice of 2026-12-02, for sessions Friday starts only), everything else is refused
+ * with its reason.
+ */
+const headless = (input: { can_ask: boolean }) => input.can_ask === false;
+
+/**
+ * Antigravity's tools that act on nothing: waiting, reading a running command's output, ending the
+ * turn, listing its own permissions. A session Friday started may use them; any other tool Friday
+ * does not judge (subagents, browser, messages, schedules, questions to a person nobody is at,
+ * input typed into a running command) is refused there.
+ */
+export const ANTIGRAVITY_INERT_TOOLS: ReadonlySet<string> = new Set([
+  'command_status',
+  'wait',
+  'wait_5_seconds',
+  'finish',
+  'list_permissions',
+]);
+
+/**
+ * The server Friday's spawn adapter puts in each session it starts: a plugin `friday` with a
+ * server `friday`, which Antigravity names `<plugin>_<server>` (seen on CLI 1.5.15). Only in such a
+ * session is it Friday's.
+ */
+export const SPAWNED_FRIDAY_SERVER = 'friday_friday';
+
 /** Writes by the names of CLI 1.4 and before; from CLI 1.5 the tools are `write_file` and `edit_file`. */
 const WRITES = new Set([
   'write_to_file',
@@ -57,7 +92,7 @@ function filePath(args: Record<string, unknown>): string | null {
 }
 
 /** One Antigravity tool in Friday's vocabulary; the argument names are the host's documented ones. */
-function tool(name: string, args: Record<string, unknown>, pre: boolean): MappedTool {
+function tool(name: string, args: Record<string, unknown>, pre: boolean, spawned: boolean): MappedTool {
   if (name === 'view_file' || name === 'read_file') {
     const p = filePath(args);
     return p
@@ -71,7 +106,9 @@ function tool(name: string, args: Record<string, unknown>, pre: boolean): Mapped
   }
   // A lazily loaded MCP tool (the default from CLI 1.5): one built-in tool carries the server and the tool.
   if (name === 'call_mcp_tool') {
-    const server = str(args.ServerName);
+    const named = str(args.ServerName);
+    // Friday's own server in a session its spawn adapter started, under the plugin's prefix.
+    const server = spawned && named === SPAWNED_FRIDAY_SERVER ? 'friday' : named;
     const called = str(args.ToolName);
     return server && called
       ? { tool: mcpName(server, called), input: obj(args.Arguments) }
@@ -128,8 +165,10 @@ export const antigravity: HostModule = {
     Stop: [...COMMON_KEYS, 'executionNum', 'terminationReason', 'error', 'fullyIdle', 'continuationActive'],
     PreInvocation: [...COMMON_KEYS, 'invocationNum', 'initialNumSteps'],
   },
-  normalize(raw, hostEvent): NormalizedHook {
+  normalize(raw, hostEvent, env): NormalizedHook {
     const e = hostEvent || str(raw.hook_event_name) || 'unknown';
+    // A session Friday's spawn adapter started: nobody is at it to answer a question.
+    const spawned = Boolean(env?.FRIDAY_SPAWN_RUN);
     // Before each model call (2026-11-19). Only the first of a turn (`invocationNum` 0) is the
     // person's prompt; every later one is the agent's own step, answered here with nothing sent.
     if (e === 'PreInvocation') {
@@ -165,7 +204,7 @@ export const antigravity: HostModule = {
     const failed = e === 'PostToolUse' && Boolean(str(raw.error));
     const mapped =
       hostTool && (e === 'PreToolUse' || e === 'PostToolUse')
-        ? tool(hostTool, args, e === 'PreToolUse')
+        ? tool(hostTool, args, e === 'PreToolUse', spawned)
         : { tool: null, input: null };
     const roots = Array.isArray(raw.workspacePaths) ? raw.workspacePaths : [];
     return finish({
@@ -197,7 +236,7 @@ export const antigravity: HostModule = {
       reason: null,
       error: failed ? str(raw.error) : null,
       judging: 'full',
-      can_ask: true,
+      can_ask: !spawned,
       shape_error: mapped.shape_error ?? null,
     });
   },
@@ -205,6 +244,25 @@ export const antigravity: HostModule = {
     const e = input.host_event;
     // The documented channel is JSON on stdout; exit codes have no documented meaning, so always 0.
     const reply = (v: unknown): HostReply => ({ stdout: JSON.stringify(v), stderr: '', exit_code: 0 });
+    if (e === 'PreToolUse' && headless(input)) {
+      // A session Friday started: every call runs (`auto_approve`) or is refused (`deny`), nothing else.
+      if (j.decision === 'allow') return reply({ decision: 'auto_approve', reason: `Friday: ${j.reason}` });
+      if (j.decision === 'deny') return reply({ decision: 'deny', reason: `Friday: ${j.reason}` });
+      if (j.decision === 'ask') {
+        return reply({
+          decision: 'deny',
+          reason: `Friday: ${j.reason} No person is at this session to confirm it, so it is declined. If the task cannot be finished without it, end as blocked and say so.`,
+        });
+      }
+      const name = input.host_tool_name ?? 'this tool';
+      if (ANTIGRAVITY_INERT_TOOLS.has(name)) {
+        return reply({ decision: 'auto_approve', reason: 'Friday: acts on nothing outside this session' });
+      }
+      return reply({
+        decision: 'deny',
+        reason: `Friday: ${name} is not a tool Friday judges, so a session Friday started may not use it. Use the file, search and terminal tools instead; if the task needs it, end as blocked and say so.`,
+      });
+    }
     if (e === 'PreToolUse') {
       if (j.decision === 'deny') return reply({ decision: 'deny', reason: `Friday: ${j.reason}` });
       // `ask` would pass a call the human once marked "Always Allow"; Friday's ask is for this call.

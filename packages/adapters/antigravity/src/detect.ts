@@ -145,3 +145,67 @@ export function findAntigravity(
   }
   return { cli, app, checked, shim };
 }
+
+/**
+ * The oldest CLI Friday starts itself (spawn mode, 2026-12-02): the one it was measured on. Its
+ * headless mode reads the task from standard input as stream-json, loads a plugin's hooks and MCP
+ * servers in a folder it never trusted, carries out a hook's `auto_approve` and `deny`, and blocks
+ * a call whose hook crashed or timed out.
+ */
+export const SPAWN_MIN = '1.5.15';
+
+/** `a` compared with `b` by their numbers: negative, zero or positive (the hooks package's own). */
+export { compareVersions } from '@friday/adapter-claude';
+
+/** Names that look like a secret, which no host gets from Friday's environment. */
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|ACCESS_KEY|CREDENTIAL)/i;
+/** Antigravity's own way to reach the Gemini API by key (`modelProvider: "gemini"`), when its person set one. */
+const AGY_LOGIN = new Set(['GEMINI_API_KEY']);
+
+/**
+ * The environment of an Antigravity session Friday's spawn adapter starts: the adapter's own,
+ * without Friday's variables (the state folder its hook launcher reads stays), without the
+ * variables of a Claude Code or Cursor session the adapter itself runs in, and without anything
+ * that looks like a secret, except Antigravity's own key. Antigravity's sign-in is its own: it
+ * keeps it where it does, and Friday neither reads nor passes it (Google's terms, 2026-11-30).
+ */
+export function antigravityEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    const upper = k.toUpperCase();
+    if (upper.startsWith('FRIDAY_') && upper !== 'FRIDAY_STATE_DIR') continue;
+    if (upper.startsWith('CLAUDE') || upper.startsWith('CURSOR_') || upper === 'MCP_CONNECTION_NONBLOCKING') continue;
+    if (SECRET_NAME.test(k) && !AGY_LOGIN.has(upper)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * The models this Antigravity offers (`agy models`: no conversation, no model call, nothing of the
+ * person's quota): their ids, or null when the list could not be read (not signed in, offline).
+ */
+export function agyModels(binary: string): { id: string; label: string }[] | null {
+  try {
+    const out = execFileSync(binary, ['models'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 30_000,
+    });
+    return parseModels(out);
+  } catch {
+    return null;
+  }
+}
+
+/** `<id>\t<label>` lines, as `agy models` prints them (CLI 1.5.15); other lines are left out. */
+export function parseModels(text: string): { id: string; label: string }[] {
+  const models: { id: string; label: string }[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^([a-z0-9][a-z0-9._:-]{1,99})\s+(\S.*)$/.exec(line.trim());
+    if (m?.[1] && m[2]) models.push({ id: m[1], label: m[2].trim() });
+  }
+  return models;
+}

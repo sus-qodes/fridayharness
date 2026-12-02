@@ -13,7 +13,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { evaluateSensitive } from '@friday/policy';
@@ -24,7 +24,12 @@ import { cursorRunsFriday, importedCursorCall } from './hosts/cursor.js';
 import { hostModule, importedByCursor, launcherArgs } from './hosts/index.js';
 import { type HookJudgment, type HostReply, isFridayTool } from './types.js';
 
-export const LAUNCHER_VERSION = '0.2.1';
+/**
+ * 0.3.0 (2026-12-02): a session Friday's spawn adapter started names its run (`spawn_run`), so its
+ * hooks reach that run's harness and never register an attached one; Antigravity's replies there are
+ * `auto_approve` or `deny`, the only answers a session without a person carries out as given.
+ */
+export const LAUNCHER_VERSION = '0.3.0';
 
 type Out = Record<string, unknown> | string | null;
 
@@ -186,6 +191,16 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
   const input = host.normalize(raw, hostEvent, env);
   const event = input.event;
   const toolName = input.tool_name;
+  // A spawn adapter that cannot see its session's hooks from the host's output (Antigravity) names a
+  // file: each call judged here leaves a mark in it, before anything can go wrong, so a session whose
+  // hooks never ran is stopped at its first tool call.
+  if (env.FRIDAY_SPAWN_HOOK_MARK && input.host_event === 'PreToolUse') {
+    try {
+      appendFileSync(env.FRIDAY_SPAWN_HOOK_MARK, '.');
+    } catch {
+      // the adapter then stops the session, which is the safe side
+    }
+  }
   // Claude Code's replies are printed as the daemon gives them, so a launcher of any version works
   // with a daemon of any version; every other host's reply is built here from Friday's judgment.
   const answer = (j: HookJudgment): number => write(host.render(j, input));
@@ -254,6 +269,8 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
     ...(claude ? { claude_pid: process.ppid } : {}),
     host_pid: process.ppid,
     agent_key: env.FRIDAY_AGENT || ownKey || sharedKey || null,
+    // The run a spawn adapter started this session for: its hooks belong to that run's harness.
+    ...(env.FRIDAY_SPAWN_RUN ? { spawn_run: env.FRIDAY_SPAWN_RUN.slice(0, 200) } : {}),
     local_decision: localDeny ? 'deny' : null,
     // Claude Code's own input goes as it always has; another host's goes in Friday's vocabulary.
     hook: stripHookPayload(claude ? raw : wireHook(input)),

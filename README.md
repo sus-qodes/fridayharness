@@ -12,7 +12,7 @@ Friday is local-first. One daemon per project clone serves HTTP on **127.0.0.1**
 | Codex | spawned through its app-server | supported |
 | Cursor | attached and spawned, from its documented behaviour | experimental, live check to do |
 | Gemini CLI | attached and spawned, from its documented behaviour | experimental, live check to do |
-| Antigravity | attached via IDE hooks and `/friday`; an opt-in managed ACP pilot | experimental |
+| Antigravity | spawned (CLI 1.5.15+, headless), attached via IDE hooks and `/friday`, or an opt-in managed ACP pilot | experimental |
 | OpenCode | spawned through a pinned launcher and a policy plugin | experimental |
 | DeepSeek Harness | detected and configured | not dispatchable |
 

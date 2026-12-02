@@ -297,6 +297,12 @@ const CLAUDE_HOOKS = [2, 1, 232] as const;
 const CURSOR_FAIL_CLOSED = [3, 24] as const;
 /** The same for the Cursor CLI (`agent`), whose versions are dates: the release its documentation was read for. */
 const CURSOR_CLI_FAIL_CLOSED = [2026, 10, 16] as const;
+/**
+ * The Antigravity CLI that Friday starts itself (spawn mode): measured on 1.5.15 (2026-12-02), a
+ * call whose hook crashed or timed out is blocked in a headless session, and its adapter starts no
+ * older one.
+ */
+const ANTIGRAVITY_SPAWN_FAIL_CLOSED = [1, 5, 15] as const;
 /** The hosts other than Claude Code whose Friday hooks reach the daemon in attach mode (plan M8b). */
 const HOOKED_HOSTS: Record<string, string> = { cursor: 'Cursor', antigravity: 'Antigravity', gemini: 'Gemini CLI' };
 /** What reaches an enforcing level on each host whose sessions run Friday's hooks (`security.require_enforcing_hooks`). */
@@ -369,6 +375,28 @@ export function hookEvidenceOf(capabilities: Record<string, unknown> | null | un
 export function hostCohort(vendor: string, version: string | null | undefined): string {
   const m = /^(\d+)\.(\d+)/.exec(version ?? '');
   return `${vendor} ${m ? `${m[1]}.${m[2]}` : (version ?? 'unknown')}`;
+}
+
+/**
+ * Where a claim and what Friday's hooks saw differ: paths claimed and not seen, and paths seen and
+ * not claimed. On Windows a file's name is the same in any case: the hooks record paths lower-cased
+ * (`canonicalize`), while a claim names them as git does, so "README.md" against "readme.md" (the
+ * live Antigravity run of 2026-12-02, and any host on Windows) is no discrepancy.
+ */
+export function claimDiscrepancies(
+  claimed: readonly string[],
+  observed: readonly string[],
+  windows = process.platform === 'win32',
+): { path: string; note: string }[] {
+  const key = (x: string) => (windows ? x.toLowerCase() : x);
+  const seen = new Set(observed.map(key));
+  const named = new Set(claimed.map(key));
+  return [
+    ...claimed.filter((c) => !seen.has(key(c))).map((path) => ({ path, note: 'claimed but not observed by Friday' })),
+    ...observed
+      .filter((o) => !named.has(key(o)))
+      .map((path) => ({ path, note: 'changed but not listed in the claim' })),
+  ];
 }
 
 /**
@@ -468,6 +496,21 @@ export function achievedEnforcement(h: {
       };
     }
     return { level: 'L0', status: 'observed', basis: `${host} is too old for Friday hooks` };
+  }
+  if (h.vendor === 'antigravity' && h.attach_mode === 'spawn') {
+    const host = h.host_version ? `Antigravity CLI ${h.host_version}` : 'Antigravity CLI (version unknown)';
+    // Its adapter stops a session whose first tool call no Friday hook judged.
+    return versionAtLeast(h.host_version, ANTIGRAVITY_SPAWN_FAIL_CLOSED)
+      ? {
+          level: 'L1',
+          status: 'enforcing',
+          basis: `Friday hooks in every session its adapter starts; ${host} blocks a call when its hook fails or times out (measured on 1.5.15)`,
+        }
+      : {
+          level: 'L1',
+          status: 'unverified',
+          basis: `Friday hooks in every session its adapter starts; whether ${host} blocks a call when its hook fails was measured on 1.5.15 only`,
+        };
   }
   if (h.claimed && h.claimed !== 'L0') {
     // An adapter whose host lets a call through when a hook fails says so (Gemini CLI's spawn adapter).
@@ -2937,14 +2980,7 @@ export class FridayState {
         if (task.status === 'WAITING') task = this.moveTask(ctx, task, 'task.resume');
         const observed = run.observed_paths;
         const claimed = [...new Set(p.changed_paths.map(normalizePath))].sort();
-        const discrepancies = [
-          ...claimed
-            .filter((c) => !observed.includes(c))
-            .map((path) => ({ path, note: 'claimed but not observed by Friday' })),
-          ...observed
-            .filter((o) => !claimed.includes(o))
-            .map((path) => ({ path, note: 'changed but not listed in the claim' })),
-        ];
+        const discrepancies = claimDiscrepancies(claimed, observed);
         // The answer to a person's question: kept as an artifact (an event holds no long text),
         // with its beginning beside the claim for lists and notices.
         const answer = task.kind === 'research' && p.answer?.trim() ? p.answer.trim() : null;
@@ -5014,6 +5050,27 @@ export class FridayState {
           this.moveAgent(ctx, agent, 'DISCONNECTED');
       }
       this.revokeTokens({ harness_id: harnessId }, reason);
+    });
+  }
+
+  /**
+   * The session of a run whose host names it only once it started (Antigravity's conversation,
+   * 2026-12-02): kept as the run's `session_ref`, as a host that names it when it accepts the run
+   * has it, so a resumed run and a rework continue it. Only the first, only for the run's own
+   * harness, only while the run is active.
+   */
+  noteRunSession(projectId: string, runId: string, harnessId: string, sessionRef: string): void {
+    const run = this.q.findRun(runId);
+    if (!run || run.session_ref || run.status !== 'ACTIVE' || run.harness_id !== harnessId) return;
+    this.exec({ name: 'run.session', project_id: projectId, actor: SYSTEM }, (ctx) => {
+      ctx.emit({
+        type: 'run.session_noted',
+        payload: { run_id: runId, session_ref: sessionRef.slice(0, 200) },
+        refs: [
+          { kind: 'run', id: runId },
+          { kind: 'task', id: run.task_id },
+        ],
+      });
     });
   }
 

@@ -4,7 +4,6 @@ import { ApiError } from '../platform/transport.js';
 import { makeContext } from '../test/context.js';
 import { makeAgent, makeSnapshot } from '../test/fixtures.js';
 import {
-  ANTIGRAVITY_OPTION_LABEL,
   BUDGET,
   COMING_SOON,
   defaultForm,
@@ -200,8 +199,9 @@ describe('start agent modal', () => {
     expect(options).toEqual([
       ['Claude Code', false],
       ['Codex', false],
+      // Friday starts it too since 2026-12-02 (Google's terms allow another harness to start it).
+      ['Antigravity', false],
       ...COMING_SOON.map((name) => [`${name}: coming soon`, true]),
-      [ANTIGRAVITY_OPTION_LABEL, true],
     ]);
     expect(COMING_SOON).toEqual(['OpenCode', 'Cursor CLI', 'Gemini CLI']);
     // A link that names one of them (an older deep link) opens on a host that works.
@@ -379,26 +379,89 @@ describe('start agent modal', () => {
     m.destroy();
   });
 
-  it('lists Antigravity as a host it does not start, and links to connecting it', async () => {
-    const ctx = makeContext({ answers: { 'GET /agent-hosts': HOSTS, 'GET /agent-processes': profiles([]) } });
-    const m = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
+  it('starts Antigravity with its own model, effort and time limit, and still links to opening it yourself', async () => {
+    const agy: AgentHost = {
+      host: 'antigravity',
+      found: true,
+      version: '1.5.15',
+      supported: true,
+      path: 'C:/Users/me/AppData/Local/agy/bin/agy.exe',
+      reason: null,
+      sign_in: 'signed_in',
+      models: [
+        { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+        { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+      ],
+    };
+    const ctx = makeContext({
+      answers: {
+        'GET /agent-hosts': { hosts: [claude(), codex(), agy] },
+        'GET /agent-processes': profiles([]),
+        'POST /agent-processes': { process: {} },
+      },
+    });
+    const m = startAgentModal(ctx, { kind: 'start-agent', id: 'antigravity' }, () => undefined);
     await flush();
-    const host = controlBy<HTMLSelectElement>(m.el, 'Host');
-    const ag = host.querySelector('option[value="antigravity"]') as HTMLOptionElement;
-    // Listed after the hosts Friday starts, never selectable, and its words survive the host check.
-    expect(ag.disabled).toBe(true);
-    expect(ag.textContent).toBe(ANTIGRAVITY_OPTION_LABEL);
-    expect(host.value).toBe('claude-code');
-    expect(m.el.textContent).toContain('Antigravity is not started here: you open it yourself.');
-    buttonBy(m.el, 'Connect Antigravity').click();
-    // With a way back to this dialog (2026-11-18): there was none.
+    expect(controlBy<HTMLSelectElement>(m.el, 'Host').value).toBe('antigravity');
+    // Its own name: antigravity-1 is the Antigravity its person opens.
+    expect((m.el.querySelector('input.mono') as HTMLInputElement).value).toBe('antigravity-run-1');
+    expect(m.el.textContent).toContain('Signed in. Each try uses your Antigravity plan’s limits');
+    expect(m.el.textContent).toContain('Antigravity reports no price, so Friday shows its tokens.');
+    // Its model is its own option: the note that routing picks the model is not shown for it.
+    expect((m.el.querySelector('.pn-models-note') as HTMLElement).hidden).toBe(true);
+    const model = controlBy<HTMLSelectElement>(m.el, 'Model');
+    expect(Array.from(model.options).map((o) => o.textContent)).toEqual([
+      "Antigravity's own choice",
+      'Gemini 4 Hydrogen (High)',
+      'Gemini 4 Hydrogen (Low)',
+    ]);
+    const minutes = controlBy<HTMLInputElement>(m.el, 'Time limit per try (minutes)');
+    expect(minutes.value).toBe('45');
+    type(minutes, '0');
+    expect(buttonBy(m.el, 'Start the agent').disabled).toBe(true);
+    expect(m.el.textContent).toContain('whole minutes from 1 to 600');
+    type(minutes, '30');
+    choose(model, 'gemini-4-hydrogen-low');
+    choose(controlBy<HTMLSelectElement>(m.el, 'Effort'), 'high');
+    buttonBy(m.el, 'Start the agent').click();
+    await flush();
+    expect(ctx.transport.to('POST', '/agent-processes')[0]?.body).toEqual({
+      host: 'antigravity',
+      agent_key: 'antigravity-run-1',
+      role: 'developer',
+      options: { model: 'gemini-4-hydrogen-low', effort: 'high', time_limit_minutes: 30 },
+      autostart: true,
+    });
+    m.destroy();
+
+    // Opening Antigravity yourself stays: the link goes to its card, with a way back here.
+    const again = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
+    await flush();
+    expect(again.el.textContent).toContain('Rather open Antigravity yourself and type /friday there?');
+    buttonBy(again.el, 'Connect Antigravity').click();
     expect(ctx.store.select('ui').drawer).toEqual({
       kind: 'agents',
       tab: 'antigravity',
       back: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start an agent' },
     });
     expect(ctx.store.select('ui').modal).toBeNull();
-    m.destroy();
+    again.destroy();
+  });
+
+  it('says when Antigravity’s models could not be read, which is how a missing sign-in shows', () => {
+    const line = signInLine(
+      {
+        host: 'antigravity',
+        found: true,
+        version: '1.5.15',
+        supported: true,
+        path: null,
+        reason: null,
+        sign_in: 'unknown',
+      },
+      'Antigravity',
+    );
+    expect(line).toContain('open Antigravity once (run agy) and sign in, then Check again');
   });
 
   // "following Open the model choices leaves it with no way to come back to this agent screen" (the

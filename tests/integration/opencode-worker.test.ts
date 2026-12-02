@@ -312,9 +312,13 @@ describe('OpenCode checkpoint D: the worker lifecycle (plan M14.4)', () => {
   });
 
   it('is started from the command line with a model server and a model, both, and only for OpenCode', async () => {
+    // --model is also Antigravity's (a model its own list offers, 2026-12-02); --model-url is OpenCode's alone.
     const other = await cli(['harness', 'run', 'codex', '--model', 'qwen2.5:7b']);
     expect(other.code).not.toBe(0);
-    expect(other.stderr).toContain('--model-url and --model are for opencode');
+    expect(other.stderr).toContain('--model is for opencode and antigravity');
+    const url = await cli(['harness', 'run', 'antigravity', '--model-url', 'http://127.0.0.1:11434/v1']);
+    expect(url.code).not.toBe(0);
+    expect(url.stderr).toContain('--model-url is for opencode');
     const half = await cli(['harness', 'run', 'opencode', '--model-url', 'http://127.0.0.1:11434/v1']);
     expect(half.code).not.toBe(0);
     expect(half.stderr).toContain('opencode takes --model-url and --model together');

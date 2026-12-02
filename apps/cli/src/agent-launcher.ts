@@ -67,7 +67,7 @@ export interface LauncherOptions {
 
 const RING = 200;
 const SYSTEM: Actor = { kind: 'system', id: 'agent-launcher' };
-export const HOSTS: readonly Host[] = ['claude-code', 'codex', 'cursor', 'gemini'];
+export const HOSTS: readonly Host[] = ['claude-code', 'codex', 'cursor', 'gemini', 'antigravity'];
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences are removed on purpose
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-_][^\u001b]*/g;
 
@@ -211,8 +211,17 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           `${req.agent_key} is bound to another live session (${bound.vendor}, ${bound.harness_id}); pick another key`,
         );
       }
-      const running = [...entries.values()].filter((e) => e.proc.status !== 'exited').length;
-      if (running >= max) throw new FridayError('agent_unavailable', `at most ${max} agents run at once`);
+      const running = [...entries.values()].filter((e) => e.proc.status !== 'exited');
+      if (running.length >= max) throw new FridayError('agent_unavailable', `at most ${max} agents run at once`);
+      // Every Antigravity session Friday starts uses the same plan's limits as the person's own
+      // Antigravity, so one such agent runs at a time (the owner's choice, 2026-12-02).
+      const agy = running.find((e) => e.proc.host === 'antigravity' && e.proc.agent_key !== req.agent_key);
+      if (req.host === 'antigravity' && agy) {
+        throw new FridayError(
+          'agent_unavailable',
+          `${agy.proc.agent_key} already runs Antigravity for Friday, and every session uses your Antigravity plan's limits, so Friday runs one at a time; stop ${agy.proc.agent_key} first`,
+        );
+      }
     };
 
     /**

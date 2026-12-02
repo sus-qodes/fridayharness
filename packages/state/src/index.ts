@@ -53,6 +53,7 @@ export {
   type BrainJobInput,
   BUDGET_STOP_GRACE_MS,
   type Caller,
+  claimDiscrepancies,
   DEFAULT_STATE_CONFIG,
   FridayState,
   type HookEvidence,

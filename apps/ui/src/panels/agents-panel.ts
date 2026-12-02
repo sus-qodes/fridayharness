@@ -580,7 +580,8 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
     );
   }
 
-  // ---- Antigravity: this card helps the person connect the IDE they opened.
+  // ---- Antigravity: two ways (2026-12-02). Friday starts it itself for its tasks, like Claude Code
+  // and Codex; or its person opens it and connects it, and this card shows that session.
   const antigravityBox = h('div', { class: 'pn-antigravity' });
   function renderAntigravity() {
     const board = ctx.store.select('board');
@@ -627,8 +628,15 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
       h(
         'div',
         { class: 'pn-actions pn-actions-start' },
+        button(
+          [icon('play', 14), 'Let Friday start it'],
+          () => openModal(ctx, { kind: 'start-agent', id: 'antigravity' }),
+          {
+            class: 'btn btn-primary',
+          },
+        ),
         button([icon('gear', 14), 'Connect'], () => openModal(ctx, { kind: 'antigravity-setup' }), {
-          class: 'btn btn-primary',
+          class: 'btn',
         }),
       ),
     );
