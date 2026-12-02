@@ -3,8 +3,8 @@ import path from 'node:path';
 import {
   AnthropicPlannerModel,
   type BrainSettings,
-  CODEX_DEFAULT_MODEL,
   ClaudeCodePlannerModel,
+  CODEX_DEFAULT_MODEL,
   CodexPlannerModel,
   DEFAULT_PLANNER_MODEL,
   FakePlannerModel,

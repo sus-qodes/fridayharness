@@ -43,8 +43,8 @@ import {
   Teardown,
 } from './common.js';
 import { copyFilesCard } from './copy-files.js';
-import { plannerModelRow } from './planner-model.js';
 import { plannerChoices, plannerRequestsCard } from './planner-choices.js';
+import { plannerModelRow } from './planner-model.js';
 import { plannerSpendingCard } from './planner-spending.js';
 import { projectChecksCard } from './project-checks.js';
 import { autoApproveSwitch, autoVerifySwitch, landingChoice, plannerQuickSetup } from './quick-setup.js';

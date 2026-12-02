@@ -332,7 +332,9 @@ describe('the Settings Hub, Policy and Friday', () => {
     expect(rows[0]?.textContent).toContain('in force');
     expect(rows[0]?.querySelector('button')).toBeNull();
     // One click, one setting: the question names it alone, and only its id is sent.
-    (rows[1]?.querySelector('button') as HTMLButtonElement).click();
+    const trustButton = rows[1]?.querySelector('button');
+    if (!trustButton) throw new Error('Expected a trust button for the second setting');
+    trustButton.click();
     await flush();
     expect(ctx.confirms.at(-1)?.title).toBe('Trust this setting on this computer?');
     expect(ctx.confirms.at(-1)?.body).toHaveLength(2);

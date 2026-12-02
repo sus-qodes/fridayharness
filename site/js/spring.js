@@ -69,7 +69,7 @@
     var time = Math.min(dt, MAX_DT) + this.carry;
     while (time >= SUBSTEP - EPS) {
       time -= SUBSTEP;
-      var force = -k * (this.current - this.target) - c * this.velocity;
+      const force = -k * (this.current - this.target) - c * this.velocity;
       this.velocity += force * SUBSTEP;
       this.current += this.velocity * SUBSTEP;
       if (!Number.isFinite(this.current) || !Number.isFinite(this.velocity)) {

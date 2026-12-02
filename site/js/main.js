@@ -25,22 +25,25 @@
 
   var heroIslandEl = document.getElementById('island');
   if (heroIslandEl) {
-    var hero = new FridayIsland.Island(heroIslandEl, {});
+    const hero = new FridayIsland.Island(heroIslandEl, {});
     hero.show('hidden');
     window.setTimeout(function () {
       hero.show('greeting');
     }, 600);
-    window.setTimeout(function () {
-      hero.show('compact');
-      hero.startCycle(SCENARIOS);
-    }, 600 + FridayIsland.TIMINGS.greetingS * 1000);
+    window.setTimeout(
+      function () {
+        hero.show('compact');
+        hero.startCycle(SCENARIOS);
+      },
+      600 + FridayIsland.TIMINGS.greetingS * 1000,
+    );
   }
 
   /* ---- the showcase island: pinned on an approval until you decide ------------------------------- */
 
   var demoIslandEl = document.getElementById('island-demo');
   if (demoIslandEl) {
-    var demo = new FridayIsland.Island(demoIslandEl, {
+    const demo = new FridayIsland.Island(demoIslandEl, {
       onResolved: function (island) {
         // Re-arm the demo a moment after the celebration, for the next visitor.
         window.setTimeout(function () {
@@ -66,8 +69,8 @@
   function revealTick(t) {
     revealFrame = null;
     var dt = 1 / 60;
-    for (var i = activeSprings.length - 1; i >= 0; i -= 1) {
-      var entry = activeSprings[i];
+    for (let i = activeSprings.length - 1; i >= 0; i -= 1) {
+      const entry = activeSprings[i];
       if (!entry.spring.step(dt)) {
         entry.el.style.transform = '';
         activeSprings.splice(i, 1);
@@ -95,7 +98,7 @@
   }
 
   if ('IntersectionObserver' in window && !reducedMotion) {
-    var observer = new IntersectionObserver(
+    const observer = new IntersectionObserver(
       function (entries) {
         var shown = 0;
         entries.forEach(function (entry) {

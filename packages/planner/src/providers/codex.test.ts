@@ -143,7 +143,10 @@ describe('the strict form of a schema, for a service that takes only that', () =
     const strict = strictOutputSchema(schema);
     // Every object in it is closed and requires each of its properties.
     const check = (node: unknown): void => {
-      if (Array.isArray(node)) return node.forEach(check);
+      if (Array.isArray(node)) {
+        node.forEach(check);
+        return;
+      }
       if (!node || typeof node !== 'object') return;
       const o = node as Record<string, unknown>;
       if (o.properties && typeof o.properties === 'object') {
@@ -249,7 +252,7 @@ describe('planning through Codex', () => {
     expect(argv[argv.indexOf('--cd') + 1]).toBe(run?.cwd);
     expect(() => readFileSync(path.join(run?.cwd ?? '', 'schema.json'))).toThrow();
     // The schema in the strict form; the request on standard input, the repository's text marked.
-    expect((run?.schema as { required: string[] }).required).toContain('rationale');
+    expect(run?.schema).toMatchObject({ required: expect.arrayContaining(['rationale']) });
     expect(run?.stdin).toContain('You are the Master Brain.');
     expect(run?.stdin).toContain('Your job now: the first plan.');
     expect(run?.stdin).toContain('Repository layout: backend/, frontend/, shared/');

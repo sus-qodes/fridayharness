@@ -387,7 +387,9 @@
   color: var(--color-slate-400);
   font-size: var(--text-caption);
   cursor: pointer;
-  transition: color 0.12s ease, transform 0.08s ease;
+  transition:
+    color 0.12s ease,
+    transform 0.08s ease;
 }
 
 .nt-foot-btn:hover {
