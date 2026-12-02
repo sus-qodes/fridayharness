@@ -4,9 +4,10 @@
  * (setup-checks.ts), then the steps in Antigravity: open
  * the folder yourself, trust it, allow the friday tools, and ask the agent to take its task.
  *
- * Antigravity only attaches. Its terms keep a personal account to the Antigravity the person runs
- * themselves, so this dialog has no Start button and Friday never launches it: the dialog says so
- * instead of leaving the missing button unexplained.
+ * Antigravity only attaches for now: Friday has no way to start it yet, so this dialog has no Start
+ * button and says so instead of leaving the missing button unexplained. (Until 2026-11-30 its terms
+ * also kept a personal account to the Antigravity the person ran; since then they allow another
+ * harness to start the unmodified `agy`, so the reason is only that Friday has not built it.)
  */
 import type { AntigravitySetupPlan, AntigravitySetupResult, UiSnapshot } from '@friday/protocol';
 import { visible } from '../model/text.js';
@@ -50,7 +51,7 @@ export const ANTIGRAVITY_FALLBACK_PROMPT = 'Call friday_whoami and take your Fri
 
 /** Why there is no Start button, in the dialog and on the agents drawer's card. */
 export const ANTIGRAVITY_ATTACH_NOTE =
-  'You open Antigravity yourself. Its terms do not let another program start it on a personal account, so Friday gives it tasks, checks what it does and verifies the work, but never launches it.';
+  'You open Antigravity yourself: Friday cannot start it for you yet. Friday gives it tasks, checks what it does and verifies the work.';
 
 /** "Antigravity CLI 1.4.4 and the Antigravity App 2.0.1", or null when neither was found. */
 export function foundText(found: AntigravitySetupPlan['antigravity']): string | null {

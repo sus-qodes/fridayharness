@@ -265,7 +265,7 @@ export async function antigravityDoctor(
     id: 'ag.spawn',
     status: 'info',
     message:
-      'no spawn mode: Antigravity\'s terms do not support running "agy -p" inside third-party software under consumer plans, so Friday attaches to the Antigravity you run yourself',
+      'no spawn mode yet: Friday does not start Antigravity itself, so it attaches to the Antigravity you run yourself',
   });
 
   const harnessDir = path.join(root, ...HARNESS_DIR.split('/'));

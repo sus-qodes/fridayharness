@@ -2,6 +2,10 @@
 
 All notable changes, one section per milestone tag. Format: what changed for someone using or building Friday.
 
+## Unreleased — Antigravity's new terms
+
+- **Friday no longer says Antigravity's terms forbid another program from starting it.** Google rewrote its Antigravity terms and FAQ around 2026-11-30: another harness may now start the unmodified Antigravity, run its CLI headless (`agy -p`) or wrap it over the Agent Client Protocol, on any plan. Still forbidden: using its sign-in in other software, using it as a bare model backend, and sharing one account. The Connect Antigravity dialog, the Agents drawer and `harness doctor antigravity` now say only what is true today: Friday does not start Antigravity yet, so the person opens it.
+
 ## Unreleased — every agent, part 1: plans for people without Claude
 
 Only Claude could write a plan: through Claude Code, or with an Anthropic key. A person with Codex, with a key of another service, or with a model on their own computer had to write every plan by hand, and the app offered them nothing else.

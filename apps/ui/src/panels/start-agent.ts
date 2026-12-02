@@ -276,8 +276,7 @@ export function startAgentModal(
         label: `${name}: coming soon`,
         disabled: true,
       })),
-      // Antigravity is not started by Friday (its terms keep a personal account to the session its
-      // person runs).
+      // Antigravity is not started by Friday yet: its person opens it (no spawn mode built).
       { value: ANTIGRAVITY_OPTION as HostName, label: ANTIGRAVITY_OPTION_LABEL, disabled: true },
     ],
     form.host,

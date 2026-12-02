@@ -116,8 +116,9 @@ export const SKILL_MARKER = '<!-- friday:skill -->';
 
 /**
  * One task for each `/friday`, and it ends by naming what waits next instead of starting it.
- * Antigravity's terms keep a personal account to sessions a person drives: the person's command
- * starts each task, and nothing here loops over a queue or waits for work to arrive.
+ * A session its person opens is driven by that person: the person's command starts each task, and
+ * nothing here loops over a queue or waits for work to arrive (Friday's own rule; Antigravity's
+ * terms required it too until 2026-11-30).
  */
 export const SKILL_MD = `---
 name: friday

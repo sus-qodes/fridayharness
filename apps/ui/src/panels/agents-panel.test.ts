@@ -519,7 +519,7 @@ describe('agents drawer', () => {
     const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });
     const card = d.el.querySelector('.pn-antigravity')?.closest('section');
     expect(card?.textContent).toContain('You open Antigravity yourself');
-    expect(card?.textContent).toContain('never launches it');
+    expect(card?.textContent).toContain('Friday cannot start it for you yet');
     expect([...(card?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual(['Connect']);
     buttonBy(d.el, 'Connect').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'antigravity-setup' });

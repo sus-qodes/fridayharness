@@ -6,8 +6,8 @@ import { runSetupCli, type SetupOptions } from './claude-setup-ext.js';
 /**
  * Connecting Antigravity from the interface: the same `friday harness config antigravity` and
  * `harness doctor antigravity` a terminal runs, in a child process, previewed before anything is
- * written. It only writes the project's files. Nothing here starts Antigravity: its terms keep a
- * personal account to the Antigravity the person runs themselves, so it attaches when they open it.
+ * written. It only writes the project's files. Nothing here starts Antigravity: it attaches when
+ * its person opens it (Friday has no spawn mode for it yet).
  */
 
 /** Antigravity's own name where the request gives none: never Claude Code's `dev-1` (2026-11-17). */

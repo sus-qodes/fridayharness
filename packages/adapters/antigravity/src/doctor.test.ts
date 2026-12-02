@@ -97,9 +97,7 @@ describe('friday harness doctor antigravity', () => {
       "L1 unverified once Friday's hooks reach the daemon: what Antigravity does with a call when its hook crashes or times out is not documented, and no run has recorded it yet",
     );
     expect(check(r, 'ag.level')?.fix).toContain('docs/integration/antigravity.md');
-    expect(check(r, 'ag.spawn')?.message).toMatch(
-      /^no spawn mode: .*terms do not support running "agy -p" inside third-party software under consumer plans/,
-    );
+    expect(check(r, 'ag.spawn')?.message).toMatch(/^no spawn mode yet: Friday does not start Antigravity itself/);
     expect(check(r, 'ag.failsafe')?.message).toContain('force_ask');
     expect(check(r, 'ag.binary')?.message).toBe('Antigravity CLI 1.4.2 at agy (PATH)');
   });

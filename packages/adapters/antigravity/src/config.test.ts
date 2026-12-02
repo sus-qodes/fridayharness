@@ -134,7 +134,7 @@ describe('Antigravity hook templates', () => {
     // A refused claim once sent a session through forty prompts of probing Friday's own code: it stops instead.
     expect(SKILL_MD).toContain('tell the user exactly what Friday said and stop');
     expect(SKILL_MD).toContain('Do not try to fix, inspect or work around Friday');
-    // A personal account's session is driven by its person: no loop over the queue, no waiting for work.
+    // A session its person opens is driven by that person: no loop over the queue, no waiting for work.
     expect(SKILL_MD).toContain('Do this once, for one task');
     expect(SKILL_MD).toContain('Do not start it yourself');
     // The live test of 2026-11-23: the person could not tell which task was taken, and the agent ran

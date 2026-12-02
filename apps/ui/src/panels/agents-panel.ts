@@ -547,8 +547,8 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
     );
   }
 
-  // ---- Antigravity: it only attaches (its terms keep a personal account to the Antigravity the
-  // person runs themselves), so this card connects it and says why there is no Start button.
+  // ---- Antigravity: it only attaches for now (Friday cannot start it yet), so this card connects
+  // it and says why there is no Start button.
   const antigravityBox = h('div', { class: 'pn-antigravity' });
   function renderAntigravity() {
     const st = antigravityStatus(ctx.store.select('board')?.harnesses ?? []);

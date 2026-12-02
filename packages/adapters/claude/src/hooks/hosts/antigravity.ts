@@ -189,7 +189,7 @@ export const antigravity: HostModule = {
       // shipped with CLI 1.5 names the model's own end `NO_TOOL_CALL` (and a cancel `USER_CANCELED`),
       // so on that CLI this is false and Friday never holds a stop. It is left so on purpose: holding
       // a stop there has a message queue prompt a session that its person should be driving, which
-      // Antigravity's terms keep off a personal account. Reading `NO_TOOL_CALL` (with
+      // Friday's own rule keeps off (Antigravity's terms did too until 2026-11-30). Reading `NO_TOOL_CALL` (with
       // `continuationActive` as `stop_hook_active`) is a decision to take, not a correction to make.
       stop_completed: e === 'Stop' ? str(raw.terminationReason) === 'model_stop' : null,
       stop_reason: e === 'Stop' ? str(raw.terminationReason) : null,
