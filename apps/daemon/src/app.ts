@@ -1645,6 +1645,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       }),
     }),
   );
+  app.get(`${P}/routing/benchmarks`, allow(...OPERATOR), (c) => c.json(routingOf().benchmarkReport()));
   app.get(`${P}/routing/pins`, allow(...OPERATOR), (c) =>
     c.json({
       pins: c.req.query('all') === 'true' ? state.q.routingPins(pid) : state.q.routingPins(pid, state.clock.now()),

@@ -9,6 +9,7 @@ import {
   Vendor,
   VerificationStatus,
   WaitingReason,
+  WorkerEffort,
 } from './enums.js';
 
 /** Fields every harness → daemon call may carry (spec Part 14 §13–§14). */
@@ -143,6 +144,8 @@ export const TaskStartParams = z.object({
    */
   model: z.string().nullable().default(null),
   model_binding: z.boolean().default(false),
+  /** Omitted for a host which has not declared per-task effort control. */
+  effort: WorkerEffort.nullable().optional(),
   /**
    * The host session this run worked in, as its adapter reported it when it accepted the run
    * (ADR-0032 §3): null for a new attempt; on `task.resume`, the session to resume.

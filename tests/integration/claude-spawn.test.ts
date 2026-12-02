@@ -68,6 +68,7 @@ function claude(
     stateDir?: string;
     /** The agent's own cap per attempt, asked at each attempt (the launcher's agents). */
     maxBudgetUsd?: () => number | undefined;
+    effort?: string;
   } = {},
 ) {
   const sent: string[] = [];
@@ -99,6 +100,7 @@ function claude(
     hook: { command: process.execPath, args: [bundledHookPath()] },
     workDir: path.join(dir, 'attempts'),
     maxBudgetUsd: opts.maxBudgetUsd ?? 0.5,
+    ...(opts.effort ? { effort: opts.effort } : {}),
     ...(opts.harnessKey ? { harnessKey: opts.harnessKey } : {}),
     // FRIDAY_TEST_DEBUG=1 shows what the adapter saw.
     ...(process.env.FRIDAY_TEST_DEBUG ? { log: (m: string) => console.error(`[${agent}] ${m}`) } : {}),
@@ -144,6 +146,43 @@ const daemon = (opts: { clock?: FakeClock; extraConfig?: string } = {}) =>
   startTestDaemon(ws(), { git: true, brain: false, extensions: [claudeCodeHooks()], ...opts });
 
 describe('Claude Code in spawn mode', () => {
+  it('launches a scoped regression review with the effort Friday assigned', async () => {
+    const td = await daemon();
+    const c = claude(
+      td,
+      'cl-review',
+      {
+        turns: [
+          [
+            {
+              op: 'final',
+              status: 'completed',
+              summary: 'Found that page two repeats the last item of page one',
+              changed_paths: [],
+            },
+          ],
+        ],
+      },
+      { effort: 'low' },
+    );
+    await c.adapter.start();
+    const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Review a pagination change for cursor boundary regressions',
+      kind: 'review',
+      ready: true,
+      scope: { write: [], read: ['src/pagination.ts', 'tests/pagination.test.ts'] },
+      acceptance_criteria: ['Verify that the second page excludes the cursor and that ties do not skip rows'],
+    });
+    await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'cl-review' });
+    const launch = await eventually(() => c.entries().find((entry) => entry.flags), Boolean, 'review session launch');
+    expect(launch?.flags).toMatchObject({ '--model': 'claude-opus-5-5', '--effort': 'medium' });
+    expect(td.daemon.state.q.routingDecisions(td.project.project_id, { task_id: task.task_id })[0]).toMatchObject({
+      task_class: 'code_reviewer_and_security',
+      effort: 'medium',
+      effort_reason: 'independent code review',
+    });
+  });
+
   it('restricts the session, judges every tool call through Friday’s hooks, and claims the work', async () => {
     const td = await daemon();
     const pid = td.project.project_id;

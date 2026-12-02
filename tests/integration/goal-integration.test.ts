@@ -1156,12 +1156,13 @@ describe('landing a completed goal', () => {
       adapter_version: '0.1.0',
       attach_mode: 'attach',
       project_id: pid,
-      capabilities: {},
+      capabilities: { mcp_tools: true },
       agent_key: 'antigravity-1',
       role: 'developer',
       host: { pid: 9911, cwd: ws().projectDir },
     });
     await editor.register();
+    editor.startHeartbeat();
     ws().track({ close: () => void editor.disconnect().catch(() => undefined) });
     await td.operator.post(td.operator.projectPath(`/tasks/${first}/assign`), { agent_key: 'antigravity-1' });
     const claimed = await editor.claim({ task_id: first });
@@ -1224,7 +1225,7 @@ describe('landing a completed goal', () => {
     expect((await runGit(ws().projectDir, ['status', '--porcelain'])).stdout).toBe('?? notes.txt\n');
   });
 
-  /** A session its person runs in the project folder, allowed to take work without hooks. */
+  /** An MCP-connected session its person runs in the project folder, without hooks. */
   async function folderSession(td: TestDaemon) {
     const pid = td.project.project_id;
     const trust = await td.operator.get<{ policy: { loosening_hash: string } }>(td.operator.projectPath('/policy'));
@@ -1237,12 +1238,13 @@ describe('landing a completed goal', () => {
       adapter_version: '0.1.0',
       attach_mode: 'attach',
       project_id: pid,
-      capabilities: {},
+      capabilities: { mcp_tools: true },
       agent_key: 'antigravity-1',
       role: 'developer',
       host: { pid: 9922, cwd: ws().projectDir },
     });
     await editor.register();
+    editor.startHeartbeat();
     ws().track({ close: () => void editor.disconnect().catch(() => undefined) });
     return editor;
   }

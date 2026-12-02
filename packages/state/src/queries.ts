@@ -587,7 +587,18 @@ export class Queries {
       : this.db
           .prepare('SELECT * FROM routing_decisions WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
           .all<Record<string, unknown>>(projectId, filter.limit ?? 50);
-    return rows.map((r) => ({
+    return rows.map((r) => this.toRoutingDecision(r));
+  }
+
+  routingDecision(decisionId: string): RoutingDecisionView | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM routing_decisions WHERE decision_id = ?')
+      .get<Record<string, unknown>>(decisionId);
+    return row ? this.toRoutingDecision(row) : undefined;
+  }
+
+  private toRoutingDecision(r: Record<string, unknown>): RoutingDecisionView {
+    return {
       ...(JSON.parse(String(r.decision_json)) as Omit<
         RoutingDecisionView,
         'decision_id' | 'task_id' | 'run_id' | 'harness_id' | 'created_at'
@@ -597,17 +608,7 @@ export class Queries {
       run_id: (r.run_id as string | null) ?? null,
       harness_id: (r.harness_id as string | null) ?? null,
       created_at: String(r.created_at),
-    }));
-  }
-
-  routingDecision(decisionId: string): RoutingDecisionView | undefined {
-    const row = this.db
-      .prepare('SELECT project_id, task_id FROM routing_decisions WHERE decision_id = ?')
-      .get<{ project_id: string; task_id: string }>(decisionId);
-    if (!row) return undefined;
-    return this.routingDecisions(row.project_id, { task_id: row.task_id, limit: 1000 }).find(
-      (d) => d.decision_id === decisionId,
-    );
+    };
   }
 
   /** Persisted task role decisions, newest first; the full proposed DAG is included (R2). */

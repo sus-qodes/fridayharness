@@ -6101,6 +6101,7 @@ export class FridayState {
     role: string,
     note: string | null = null,
   ): TaskStartParams {
+    const effort = run.routing_decision_id ? this.q.routingDecision(run.routing_decision_id)?.effort : null;
     return {
       task_id: task.task_id,
       run_id: run.run_id,
@@ -6114,6 +6115,7 @@ export class FridayState {
       policy_profile: null,
       model: run.model_requested,
       model_binding: run.model_binding,
+      ...(effort ? { effort } : {}),
       // The session to resume, as the adapter reported it when it accepted the run (ADR-0032 §3).
       session_ref: run.session_ref ?? null,
       continue_session: null,

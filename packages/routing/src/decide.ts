@@ -1,3 +1,4 @@
+import { benchmarkOrder, supportsTaskEffort, type TaskEffort } from './benchmarks.js';
 import { type ReadinessAssessment, readinessReasonCode } from './readiness.js';
 import type { ModelRecord } from './registry.js';
 import { canonicalRole, ROLE_REGISTRY_SOURCE, type RoleRegistry, type RoleRegistryCandidate } from './role-registry.js';
@@ -5,9 +6,9 @@ import { fallbackTaskRole, type RoutingRoleSource, resolveTaskRole } from './rol
 
 /**
  * The routing decision (spec Part 08 §7, §11; ADR-0031's 2026-10-21 amendment): pure and
- * deterministic. The static role registry is the only dispatch authority. Human pins and hard
- * constraints still come first, and a task whose role is unresolved or proposed as a DAG never
- * dispatches on a guess.
+ * deterministic. The role registry defines which combinations may dispatch. Comparable cached
+ * benchmark evidence can adjust their order. Human pins and hard constraints still come first, and
+ * a task whose role is unresolved or proposed as a DAG never dispatches on a guess.
  *
  * 2026-11-17, two of the owner's decisions:
  * - A person who gives a task to an agent ("Assign to") is followed. The ranking then only chooses
@@ -72,6 +73,8 @@ export interface RouteInput {
   harness_models: readonly string[] | null;
   /** `set`: the harness applies the model it is given (spawn adapters); `none`: advice only. */
   model_control: 'set' | 'none';
+  /** Only managed adapters that consume a per-task setting declare this. */
+  effort_control?: 'task';
   /**
    * The model the harness reports running (an attached session at its start), if any: an advisory
    * host meets a hard constraint only when it is seen running a model that does (review F01).
@@ -110,7 +113,7 @@ export interface Candidate {
   score: number;
   /** The same registry preference, kept for delegation's fit arithmetic. */
   fit: number;
-  /** No measured outcome changes dispatch; evidence is reported, not scored. */
+  /** Friday's own observed pass rate, when available. Public results are recorded in reasons. */
   pass_rate: number | null;
   samples: number;
   cost: number | null;
@@ -151,11 +154,57 @@ export interface RoutingDecision {
   registry_version: string | null;
   selected_rank: number | null;
   selected_harness: string | null;
+  effort: TaskEffort | null;
+  effort_reason: string;
   decision_model: string | null;
   decision_confidence: number | null;
   failover_policy: 'host_failure' | 'none';
   /** The readiness checks made, in the order made (ADR-0035 §2); empty without a readiness source. */
   readiness: ReadinessCheck[];
+}
+
+function taskEffort(task: RouteInput['task'], role: string | null): { effort: TaskEffort; reason: string } {
+  if (task.risk_level === 'high') return { effort: 'high', reason: 'high task risk' };
+  if (role === 'system_architect') return { effort: 'high', reason: 'architecture and system-wide trade-offs' };
+  const writes = task.scope?.write ?? [];
+  const paths = [...writes, ...(task.scope?.read ?? [])];
+  if (new Set(paths.map((file) => file.split('/').slice(0, -1).slice(0, 2).join('/'))).size >= 4) {
+    return { effort: 'high', reason: 'broad task scope' };
+  }
+  if (role === 'code_reviewer_and_security') return { effort: 'medium', reason: 'independent code review' };
+  if (
+    task.risk_level === 'low' &&
+    paths.length <= 2 &&
+    paths.length > 0 &&
+    !paths.some((file) => /[*?[\]{]/.test(file))
+  ) {
+    return { effort: 'low', reason: 'localized low-risk task' };
+  }
+  return { effort: 'medium', reason: 'standard implementation or investigation' };
+}
+
+const SWE_LANGUAGE: Readonly<Record<string, string>> = {
+  c: 'ccpp',
+  cc: 'ccpp',
+  cpp: 'ccpp',
+  h: 'ccpp',
+  hpp: 'ccpp',
+  cs: 'csharp',
+  go: 'go',
+  java: 'java',
+  ts: 'tsjs',
+  tsx: 'tsjs',
+  js: 'tsjs',
+  jsx: 'tsjs',
+  rs: 'rust',
+};
+
+function sweCategory(task: RouteInput['task']): string {
+  const paths = task.scope?.write.length ? task.scope.write : (task.scope?.read ?? []);
+  const languages = new Set(
+    paths.map((file) => SWE_LANGUAGE[file.split('.').at(-1)?.toLowerCase() ?? '']).filter(Boolean),
+  );
+  return languages.size === 1 ? ([...languages][0] ?? 'verified') : 'verified';
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -280,6 +329,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   const binding = input.model_control === 'set';
   const assigned = input.assigned_by_human === true && input.vendor !== null;
   const observed = input.observed_model ?? null;
+  const effortPolicy = taskEffort(task, role ? canonicalRole(role, registry) : null);
   const assemble = (
     model: string | null,
     source: RoutingDecision['source'],
@@ -312,6 +362,8 @@ export function decideRoute(input: RouteInput): RoutingDecision {
     registry_version: registry.version,
     selected_rank: null,
     selected_harness: null,
+    effort: null,
+    effort_reason: 'host default',
     decision_model: null,
     decision_confidence: null,
     failover_policy: model === null ? 'none' : 'host_failure',
@@ -324,6 +376,16 @@ export function decideRoute(input: RouteInput): RoutingDecision {
    */
   const result = (...args: Parameters<typeof assemble>): RoutingDecision => {
     const d = assemble(...args);
+    const host = input.vendor ?? d.selected_harness;
+    if (
+      !d.blocked &&
+      (d.model || d.source === 'assignment') &&
+      supportsTaskEffort(host) &&
+      ((binding && input.effort_control === 'task') || input.vendor === null)
+    ) {
+      d.effort = effortPolicy.effort;
+      d.effort_reason = effortPolicy.reason;
+    }
     if (d.blocked || d.model === null || binding || !constraints.length) return d;
     const meets = observed !== null && (sensitive ? observed === d.model : constrained.some((m) => m.id === observed));
     if (meets && observed !== null) {
@@ -339,6 +401,8 @@ export function decideRoute(input: RouteInput): RoutingDecision {
       ...d,
       model: null,
       binding: false,
+      effort: null,
+      effort_reason: 'host default',
       blocked: true,
       source: 'none',
       failover_policy: 'none',
@@ -449,7 +513,12 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   }
   if (assigned) codes.push('assignment.human');
 
-  const registryCandidates = [...(definition?.candidates ?? [])].sort((a, b) => a.rank - b.rank);
+  const registryCandidates = benchmarkOrder(
+    definition?.candidates ?? [],
+    input.vendor === null || input.effort_control === 'task' ? registryRole : null,
+    effortPolicy.effort,
+    sweCategory(task),
+  );
   const selected: { candidate: RoleRegistryCandidate; row: Candidate }[] = [];
   for (const candidate of registryCandidates) {
     if (!candidate.declared_dispatchable) {
@@ -502,9 +571,15 @@ export function decideRoute(input: RouteInput): RoutingDecision {
         score: preference,
         fit: preference,
         pass_rate: null,
-        samples: 0,
+        samples: candidate.benchmark?.samples ?? 0,
         cost: null,
-        reasons: [`registry.rank(${candidate.rank})`, `registry.harness(${candidate.harness})`],
+        reasons: [
+          `registry.rank(${candidate.rank})`,
+          `registry.harness(${candidate.harness})`,
+          ...(candidate.benchmark
+            ? [`benchmark.${candidate.benchmark.source}(${candidate.benchmark.measured_at})`]
+            : []),
+        ],
       },
     });
   }
@@ -520,7 +595,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
         return blocked(`a person gave this task to this agent, but ${host.reason}`);
       }
       codes.push('assignment.own_model');
-      return assemble(
+      return result(
         null,
         'assignment',
         `a person gave this task to this agent, and the ranking names no model for it on ${input.vendor}: it runs with the agent's own model${aside}`,

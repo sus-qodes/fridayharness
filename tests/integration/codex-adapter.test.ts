@@ -52,7 +52,7 @@ function codex(
   td: TestDaemon,
   agent: string,
   script: Script,
-  opts: { harnessKey?: string; dir?: string; bootstrap?: DaemonClient; stateDir?: string } = {},
+  opts: { harnessKey?: string; dir?: string; bootstrap?: DaemonClient; stateDir?: string; effort?: string } = {},
 ) {
   const sent: string[] = [];
   const dir = opts.dir ?? path.join(ws().root, `codex-${agent}`);
@@ -74,6 +74,7 @@ function codex(
     host: { command: process.execPath, args: [FAKE], version: '0.162.1' },
     hostEnv: { ...process.env, FAKE_CODEX_SCRIPT: scriptFile, FAKE_CODEX_LOG: log, FAKE_CODEX_WORK: work },
     sandbox: 'workspace-write',
+    ...(opts.effort ? { effort: opts.effort } : {}),
     ...(opts.harnessKey ? { harnessKey: opts.harnessKey } : {}),
     // FRIDAY_TEST_DEBUG=1 shows what the adapter saw.
     ...(process.env.FRIDAY_TEST_DEBUG ? { log: (m: string) => console.error(`[${agent}] ${m}`) } : {}),
@@ -137,6 +138,48 @@ const lastTotal = (c: ReturnType<typeof codex>) =>
     .entries()
     .filter((e) => e.tokenUsage)
     .at(-1)?.tokenUsage as Record<string, number> | undefined;
+
+it('carries high effort for a cross-module architecture task into its Codex turn', async () => {
+  const td = await startTestDaemon(ws(), { git: true, brain: false });
+  const c = codex(
+    td,
+    'cx-architecture',
+    {
+      turns: [
+        [
+          {
+            op: 'final',
+            status: 'completed',
+            summary: 'Mapped the migration and rollback boundaries',
+            changed_paths: [],
+          },
+        ],
+      ],
+    },
+    { effort: 'low' },
+  );
+  await c.adapter.start();
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'Design a staged migration from synchronous queue writes to a transactional outbox',
+    kind: 'research',
+    role: 'architecture',
+    ready: true,
+    scope: { write: [], read: ['apps/api/**', 'packages/state/**', 'packages/events/**'] },
+    acceptance_criteria: ['Identify the write boundary, replay handling, and rollback plan'],
+  });
+  await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'cx-architecture' });
+  const turn = await eventually(
+    () => c.entries().find((entry) => entry.request === 'turn/start'),
+    Boolean,
+    'architecture turn',
+  );
+  expect(turn?.params).toMatchObject({ model: 'gpt-6-astra', effort: 'high' });
+  expect(td.daemon.state.q.routingDecisions(td.project.project_id, { task_id: task.task_id })[0]).toMatchObject({
+    task_class: 'system_architect',
+    effort: 'high',
+    effort_reason: 'architecture and system-wide trade-offs',
+  });
+});
 
 /** The usage record every host's spend is recorded in, from the host's count (none: unknown, never 0). */
 const usageFrom = (total: Record<string, number> | undefined, model: string) => ({

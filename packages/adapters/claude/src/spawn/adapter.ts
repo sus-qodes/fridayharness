@@ -137,6 +137,7 @@ interface Attempt {
   done: boolean;
   /** The spending cap this attempt's session runs with, and whether it is the agent's own. */
   budget?: { cap_usd: number; own: boolean };
+  requestedEffort: string | null;
 }
 
 /** What a person reads when a session ended its turn with no answer at all. */
@@ -252,6 +253,7 @@ export class ClaudeSpawnAdapter {
         context_request: true,
         reconnect: true,
         model_control: 'set',
+        effort_control: 'task',
         hooks: true,
         // The session has none of Friday's MCP tools: its packets name none (ADR-0032 §8).
         friday_tools: false,
@@ -391,6 +393,7 @@ export class ClaudeSpawnAdapter {
     );
     const ownCap = this.#ownCap();
     const budget = sessionBudgetUsd(ownCap, p.budget_usd);
+    const effort = p.effort ?? this.opts.effort;
     const args = (resumes: boolean) => [
       ...(this.opts.host.args ?? []),
       '-p',
@@ -420,7 +423,7 @@ export class ClaudeSpawnAdapter {
       '--json-schema',
       JSON.stringify(FINAL_SCHEMA),
       ...(p.model ? ['--model', p.model] : []),
-      ...(this.opts.effort ? ['--effort', this.opts.effort] : []),
+      ...(effort ? ['--effort', effort] : []),
       ...(budget === undefined ? [] : ['--max-budget-usd', String(budget)]),
     ];
     const group = this.#groups.create();
@@ -445,6 +448,7 @@ export class ClaudeSpawnAdapter {
       sessionId,
       group,
       proc: launch(mode !== 'start', group),
+      requestedEffort: effort ?? null,
       continuing: mode === 'continue',
       files: [dir],
       relayed: new Map(),
@@ -738,6 +742,8 @@ export class ClaudeSpawnAdapter {
       permission_mode: m.permissionMode ?? null,
       model: m.model ?? null,
       host_version: m.claude_code_version ?? this.opts.host.version ?? null,
+      requested_effort: a.requestedEffort,
+      reasoning_effort: str(m.effort) ?? null,
       repository_config: 'ignored',
     });
     if (str(m.model)) void this.#event(a, 'model.observed', { model: m.model, basis: 'reported' });

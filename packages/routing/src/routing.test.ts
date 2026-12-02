@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applicablePins,
   assessReadiness,
+  type BenchmarkResult,
   DEFAULT_ROUTING,
   decideRoute,
   loadModelCatalog,
@@ -14,6 +15,7 @@ import {
   ROLE_REGISTRY_SOURCE,
   type RouteInput,
   type RoutingPin,
+  withBenchmarkResults,
   withProjectRoleCandidates,
 } from './index.js';
 
@@ -62,6 +64,84 @@ describe('the model catalog', () => {
 });
 
 describe('decideRoute', () => {
+  it('uses comparable task-role evidence and keeps architecture and review on their own roles', () => {
+    const evidence: BenchmarkResult[] = [
+      {
+        source: 'swe-bench-live',
+        model: 'Claude Sonnet 5.5',
+        harness: 'claude-code',
+        effort: 'low',
+        category: 'tsjs',
+        metric: 'resolved_rate',
+        value: 0.4,
+        lower: 0.35,
+        upper: 0.46,
+        samples: 500,
+        rank: null,
+        measured_at: '2026-11-23',
+      },
+      {
+        source: 'swe-bench-live',
+        model: 'GPT-6.1-Sol',
+        harness: 'codex',
+        effort: 'low',
+        category: 'tsjs',
+        metric: 'resolved_rate',
+        value: 0.8,
+        lower: 0.74,
+        upper: 0.85,
+        samples: 500,
+        rank: null,
+        measured_at: '2026-11-23',
+      },
+      {
+        source: 'arena-code',
+        model: 'Claude Opus 5.5',
+        harness: null,
+        effort: 'high',
+        category: 'code',
+        metric: 'index_score',
+        value: 1500,
+        lower: 1480,
+        upper: 1520,
+        samples: 500,
+        rank: 1,
+        measured_at: '2026-11-23',
+      },
+    ];
+    const role_registry = withBenchmarkResults(ROLE_REGISTRY_SOURCE, evidence, 'fixture');
+    const input = base({ vendor: null, role_registry });
+    expect(decideRoute(input)).toMatchObject({
+      model: 'openai/gpt-6.1-sol',
+      selected_rank: 1,
+      effort: 'low',
+      registry_version: 'fixture',
+    });
+    expect(decideRoute({ ...input, task: { ...input.task, risk_level: 'medium' } })).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+    });
+    expect(decideRoute({ ...input, task: { ...input.task, kind: 'research', role: 'architecture' } })).toMatchObject({
+      model: 'claude-opus-5-5',
+      task_class: 'system_architect',
+      effort: 'high',
+    });
+    expect(decideRoute({ ...input, task: { ...input.task, kind: 'review', role: 'review' } })).toMatchObject({
+      model: 'claude-opus-5-5',
+      task_class: 'code_reviewer_and_security',
+      effort: 'medium',
+    });
+    expect(role_registry.roles.system_architect?.candidates.every((candidate) => !candidate.benchmark_results)).toBe(
+      true,
+    );
+    expect(
+      role_registry.roles.code_reviewer_and_security?.candidates.every((candidate) => !candidate.benchmark_results),
+    ).toBe(true);
+    expect(
+      decideRoute({ ...input, vendor: 'antigravity', task: { ...input.task, kind: 'review', role: 'review' } }),
+    ).toMatchObject({ binding: false, effort: null });
+  });
+
   it('uses static role rank for production dispatch and records the host-failure fallback', () => {
     const d = decideRoute(base());
     expect(d).toMatchObject({

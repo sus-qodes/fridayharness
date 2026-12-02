@@ -227,7 +227,8 @@ describe.each<DriverName>(['better-sqlite3', 'node:sqlite'])('memory search snap
     expect(linked[0]?.contradicts).toEqual(['mem_fixture_109']);
     expect(linked).toEqual(referenceSearch(state, HUMAN, { query: 'item108', limit: 1 }));
     expect(++comparisons).toBe(245);
-  }, 30_000);
+    // The full-view reference takes over 50 seconds on Windows with node:sqlite under suite load.
+  }, 120_000);
 
   it('applies authority before the limit and preserves the database order for exact ties', () => {
     const ids = ['mem_fixture_1', 'mem_fixture_2', 'mem_fixture_3'];

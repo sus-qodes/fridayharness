@@ -1,3 +1,4 @@
+import type { BenchmarkResult } from './benchmarks.js';
 import type { ModelRecord } from './registry.js';
 
 /**
@@ -45,6 +46,8 @@ export interface RoleRegistryCandidate {
   last_checked: string | null;
   cost: RoleCandidateCostProvenance | null;
   benchmark: RoleCandidateBenchmarkProvenance | null;
+  /** Versioned public results loaded by the daemon. The shipped registry needs no external data. */
+  benchmark_results?: readonly BenchmarkResult[];
 }
 
 export interface RoleRegistryRole {

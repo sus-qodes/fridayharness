@@ -265,6 +265,7 @@ export class CodexAdapter {
         context_request: true,
         reconnect: true,
         model_control: 'set',
+        effort_control: 'task',
         approval_policy: 'untrusted',
         approvals_reviewer: 'user',
         sandbox: o.sandbox,
@@ -572,7 +573,7 @@ export class CodexAdapter {
       approval_policy: opened.approvalPolicy ?? null,
       approvals_reviewer: opened.approvalsReviewer ?? null,
       service_tier: opened.serviceTier ?? null,
-      reasoning_effort: this.opts.effort ?? opened.reasoningEffort ?? null,
+      reasoning_effort: opened.reasoningEffort ?? null,
       instruction_sources: Array.isArray(opened.instructionSources) ? opened.instructionSources.length : null,
       mcp_servers_disabled: disabled,
       repository_config: 'untrusted',
@@ -606,12 +607,13 @@ export class CodexAdapter {
     // The turn counts from the moment the host is asked for it: a turn that ends at once (a failed
     // one) is heard before the answer to this request is handled, and its usage record counts it.
     a.turns += 1;
+    const effort = p.effort ?? this.opts.effort;
     const started = await a.rpc
       .request<{ turn?: { id?: string } }>('turn/start', {
         threadId: a.threadId,
         input: [{ type: 'text', text, text_elements: [] }],
         ...(p.model ? { model: codexModelName(p.model) } : {}),
-        ...(this.opts.effort ? { effort: this.opts.effort } : {}),
+        ...(effort ? { effort } : {}),
         // Codex's structured output is strict: every field required (plan M13.4).
         outputSchema: STRICT_FINAL_SCHEMA,
       })
@@ -621,6 +623,7 @@ export class CodexAdapter {
         throw e;
       });
     a.turnId = str(started.turn?.id) ?? null;
+    if (effort) void this.#event(a, 'host.effort', { requested: effort, accepted: true });
   }
 
   /** Messages for this agent reach the running turn as peer input (ADR-0032 §8). */

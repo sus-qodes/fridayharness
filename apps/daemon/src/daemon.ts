@@ -12,10 +12,8 @@ import {
   type ModelRecord,
   type ModelRecordInput,
   mergeModels,
-  ROLE_REGISTRY_SOURCE,
   type RoutingSettings,
   validateRoleRegistry,
-  withProjectRoleCandidates,
 } from '@friday/routing';
 import {
   type DaemonDiscovery,
@@ -34,6 +32,7 @@ import { FridayState, type StateConfig } from '@friday/state';
 import { serve } from '@hono/node-server';
 import type { Hono } from 'hono';
 import { buildApp } from './app.js';
+import { BenchmarkRefresh } from './benchmark-refresh.js';
 import { type BrainHandle, createMasterBrain } from './brain.js';
 import { reloadingConfig } from './config-reload.js';
 import { type CompileInput, createContextService } from './context.js';
@@ -70,6 +69,8 @@ export interface DaemonOptions {
   tickMs?: number;
   /** Poll interval for long-polls and streams. */
   pollIntervalMs?: number;
+  /** Inject benchmark reads for integration tests. False uses the disk cache only. */
+  benchmarkFetch?: typeof fetch | false;
   logLevel?: Level;
   /** Write logs to `.friday/logs/daemon.jsonl` (default true). */
   logToFile?: boolean;
@@ -182,11 +183,6 @@ function routingRegistry(cfg: FridayConfig): ModelRecord[] {
   return mergeModels(loadModelCatalog().models, cfg.routing.models as ModelRecordInput[], cfg.master_brain);
 }
 
-/** Friday's static role candidates plus the project's `routing.role_candidates` extensions. */
-function routingRoles(cfg: FridayConfig) {
-  return withProjectRoleCandidates(ROLE_REGISTRY_SOURCE, cfg.routing.role_candidates);
-}
-
 /**
  * Routing copied its settings and registries when it was made (routing.ts); a changed config.yaml
  * brings the one instance every reader holds up to date in place, so the next decision uses it.
@@ -194,7 +190,7 @@ function routingRoles(cfg: FridayConfig) {
 function applyRouting(routing: RoutingService, cfg: FridayConfig): void {
   const r = cfg.routing;
   const models = routingRegistry(cfg);
-  const roles = routingRoles(cfg);
+  const roles = routing.buildRoleRegistry(r.role_candidates);
   validateRoleRegistry(roles, models);
   Object.assign(routing.settings, {
     must_use_local: r.must_use_local,
@@ -374,6 +370,13 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   const setup = new SetupManager({ state, project, graph, logger, enabled: () => project.config.setup.graph });
   // Every new run is routed in its own transaction (ADR-0031 §6): set before anything can create one.
   const routing = new RoutingService({ state, project, logger });
+  const benchmarks = new BenchmarkRefresh({
+    dir: privateDir,
+    fetcher: opts.benchmarkFetch ?? (process.env.NODE_ENV === 'test' ? false : fetch),
+    logger,
+    now: () => new Date().toISOString(),
+    apply: (snapshot) => routing.applyBenchmarks(snapshot),
+  });
   state.setRouter(routing.router);
   // config.yaml, read again whenever it changes (plan M11.2): `project.config`, which every service
   // holds, becomes the configuration in force, so a key read where it is used applies at the next
@@ -383,7 +386,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     initial: project.config,
     check: (next) => {
       const models = routingRegistry(next);
-      validateRoleRegistry(routingRoles(next), models);
+      validateRoleRegistry(routing.buildRoleRegistry(next.routing.role_candidates), models);
     },
     onApply: (change) => {
       project.config = change.config;
@@ -703,7 +706,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           policy: currentPolicy,
           modelFit: (task, agentId) => routing.fitFor(task, agentId),
           ...(opts.brain && opts.brain.model !== undefined ? { model: opts.brain.model } : {}),
-          ...(opts.brain && opts.brain.claudeCode ? { claudeCode: opts.brain.claudeCode } : {}),
+          ...(opts.brain?.claudeCode ? { claudeCode: opts.brain.claudeCode } : {}),
           ...(opts.brain?.codex ? { codex: opts.brain.codex } : {}),
         });
 
@@ -919,6 +922,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       : undefined;
   const sweep = setInterval(() => state.bus.sweepIdempotency(), 60 * 60 * 1000);
   sweep.unref();
+  benchmarks.start();
   // A goal merged into the open branch outside Friday is recorded as landed (2026-11-18).
   const noticeLandings = landingWatch(state, project);
   const notice = () =>
@@ -962,6 +966,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   async function close(reason = 'shutdown'): Promise<void> {
     if (closing) return closing;
     closing = (async () => {
+      benchmarks.stop();
       // Extensions first, while requests are still answered (their children disconnect over RPC).
       if (extensionClosers.length) {
         const all = Promise.allSettled(extensionClosers.map((close) => close()));

@@ -14,6 +14,7 @@ import {
   Vendor,
   VerificationStatus,
   WaitingReason,
+  WorkerEffort,
 } from './enums.js';
 import { Actor } from './envelope.js';
 
@@ -334,6 +335,8 @@ export const RoutingDecisionView = z.object({
   registry_version: z.string().nullable().default(null),
   selected_rank: z.number().int().nullable().default(null),
   selected_harness: z.string().nullable().default(null),
+  effort: WorkerEffort.nullable().optional(),
+  effort_reason: z.string().optional(),
   decision_model: z.string().nullable().default(null),
   decision_confidence: z.number().nullable().default(null),
   failover_policy: z.enum(['host_failure', 'none']).default('none'),

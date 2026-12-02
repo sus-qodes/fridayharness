@@ -5,6 +5,7 @@
  */
 export const PACKAGE_NAME = '@friday/routing';
 
+export * from './benchmarks.js';
 export * from './decide.js';
 export * from './readiness.js';
 export * from './registry.js';

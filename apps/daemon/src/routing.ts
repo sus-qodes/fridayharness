@@ -6,24 +6,29 @@ import {
   type TaskView,
 } from '@friday/protocol';
 import {
+  benchmarkOrder,
   decideRoute,
   loadModelCatalog,
   type ModelRecord,
   type ModelRecordInput,
   mergeModels,
   modelCostClass,
+  type ProjectRoleCandidate,
   ROLE_REGISTRY_SOURCE,
   type RoleRegistry,
   type RouteInput,
   type RoutingDecision,
   type RoutingPin,
   type RoutingSettings,
+  type TaskEffort,
   validateRoleRegistry,
+  withBenchmarkResults,
   withProjectRoleCandidates,
 } from '@friday/routing';
 import type { ProjectRef } from '@friday/sdk';
 import type { FridayState, HarnessRecord, RunRouter } from '@friday/state';
 import { checksVersion } from '@friday/verification';
+import type { BenchmarkSnapshot } from './benchmark-refresh.js';
 import type { Logger } from './log.js';
 
 /**
@@ -36,6 +41,7 @@ export class RoutingService {
   readonly settings: RoutingSettings;
   /** Friday's candidates plus the project's `routing.role_candidates` extensions. */
   roleRegistry: RoleRegistry;
+  #benchmarks: BenchmarkSnapshot | undefined;
 
   constructor(private readonly deps: { state: FridayState; project: ProjectRef; logger: Logger }) {
     const catalog = loadModelCatalog();
@@ -46,8 +52,69 @@ export class RoutingService {
       must_use_local: r.must_use_local,
       sensitive: r.sensitive,
     };
-    this.roleRegistry = withProjectRoleCandidates(ROLE_REGISTRY_SOURCE, r.role_candidates);
+    this.roleRegistry = this.buildRoleRegistry(r.role_candidates);
     validateRoleRegistry(this.roleRegistry, this.models);
+  }
+
+  buildRoleRegistry(extensions: Readonly<Record<string, readonly ProjectRoleCandidate[]>>): RoleRegistry {
+    const snapshot = this.#benchmarks;
+    const base = snapshot?.version
+      ? withBenchmarkResults(
+          ROLE_REGISTRY_SOURCE,
+          snapshot.results,
+          `${ROLE_REGISTRY_SOURCE.version}+${snapshot.version}`,
+        )
+      : ROLE_REGISTRY_SOURCE;
+    return withProjectRoleCandidates(base, extensions);
+  }
+
+  applyBenchmarks(snapshot: BenchmarkSnapshot): void {
+    const previous = this.#benchmarks;
+    this.#benchmarks = snapshot;
+    try {
+      const next = this.buildRoleRegistry(this.deps.project.config.routing.role_candidates);
+      validateRoleRegistry(next, this.models);
+      this.roleRegistry = next;
+    } catch (error) {
+      this.#benchmarks = previous;
+      throw error;
+    }
+  }
+
+  benchmarkReport() {
+    const registry = this.roleRegistry;
+    const efforts = ['low', 'medium', 'high'] as const satisfies readonly TaskEffort[];
+    const roles = Object.values(registry.roles).map(({ role, candidates }) => ({
+      role,
+      matches: candidates
+        .filter((candidate) => candidate.benchmark_results?.length)
+        .map((candidate) => ({
+          model: candidate.model,
+          harness: candidate.harness,
+          shipped_rank: candidate.rank,
+          evidence: candidate.benchmark_results,
+        })),
+      rank_changes: efforts.flatMap((effort) =>
+        benchmarkOrder(candidates, role, effort).flatMap((candidate) => {
+          const original = candidates.find(
+            (entry) => entry.model === candidate.model && entry.harness === candidate.harness,
+          );
+          return original && original.rank !== candidate.rank
+            ? [
+                {
+                  effort,
+                  model: candidate.model,
+                  harness: candidate.harness,
+                  from: original.rank,
+                  to: candidate.rank,
+                  source: candidate.benchmark?.source ?? null,
+                },
+              ]
+            : [];
+        }),
+      ),
+    }));
+    return { registry_version: registry.version, sources: this.#benchmarks?.sources ?? [], roles };
   }
 
   private get pid() {
@@ -63,13 +130,18 @@ export class RoutingService {
   checksVersion = (kind: string): string => checksVersion(this.deps.project.config.verification.checks, kind);
 
   private input(task: TaskView, harness: HarnessRecord | null, assigned = false): RouteInput {
-    const caps = (harness?.capabilities ?? {}) as { models?: unknown; model_control?: unknown };
+    const caps = (harness?.capabilities ?? {}) as {
+      models?: unknown;
+      model_control?: unknown;
+      effort_control?: unknown;
+    };
     const declared = Array.isArray(caps.models) ? caps.models.filter((m): m is string => typeof m === 'string') : null;
     return {
       task,
       vendor: harness?.vendor ?? null,
       harness_models: declared,
       model_control: caps.model_control === 'set' ? 'set' : 'none',
+      ...(caps.effort_control === 'task' ? { effort_control: 'task' as const } : {}),
       observed_model: harness?.observed_model ?? null,
       models: this.models,
       settings: this.settings,
