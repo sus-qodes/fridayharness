@@ -67,6 +67,7 @@ export {
   importedByCursor,
   importedCursorCall,
   launcherArgs,
+  patchFiles,
   runsFridayLauncher,
   webFetchUrls,
   wireHook,

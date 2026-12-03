@@ -2,6 +2,26 @@
 
 All notable changes, one section per milestone tag. Format: what changed for someone using or building Friday.
 
+## Unreleased — Connect a Codex you open
+
+Claude Code and Antigravity could be opened by their person and connected to Friday; Codex could only be started by Friday. A Codex you open yourself (the VS Code extension, the Codex app, or `codex` in a terminal) now works through Friday too.
+
+- **Agents → Codex → Connect a Codex you open.** Friday previews, then writes, Codex's project files: its hooks in `.codex/hooks.json`, Friday's tools in `.codex/config.toml` (a marked block; the rest of your file is kept as it is), and Friday's guidance in `AGENTS.md` (shared with Antigravity's setup). The dialog then lists the steps left in Codex: open the project's own folder, trust it, approve Friday's hooks with `/hooks` (Codex asks once; Friday keeps them the same across updates), allow Friday's tools, and say "take your Friday task". Also `friday harness config codex [--agent] [--remove] [--print]`.
+- **Its own name.** A Codex you open works as `codex-ide-1`, so it never takes the name of the Codex Friday starts (`codex-1`). The Codex card shows it with the same rows as Antigravity's: taking tasks, whether Friday sees what it does, and what Friday can stop.
+- **What Friday's hooks do in it.** They refuse what Friday's rules forbid (secrets, protected files, risky commands, out-of-scope edits) and leave everything else to Codex's own approvals. A Codex hook cannot ask a person, so what you must decide is refused there with the approval Friday opened for you, and passes once you approve. File changes (`apply_patch`) are judged by every file the patch names.
+- **Checked live on Codex 0.173** (the VS Code extension's, Windows): a refusal blocks the step; a hook that crashed or took too long lets the step run, so such a session counts as degraded, never enforcing (`--require-enforcing` is refused for Codex). Codex also never ran a hook group whose matcher was `"*"`, though its documentation calls that "match every tool", so Friday's groups have no matcher. Codex's own web search runs no hook, so Friday cannot judge it.
+- **"take your Friday task"** in a connected Codex (or Antigravity) does one task: it continues the one it holds, else claims the next.
+- The hook launcher is now 0.3.1 (Codex's input and replies).
+
+## Unreleased — Antigravity's models in Settings → Models
+
+Settings → Models listed Claude Code's and Codex's models only. For Antigravity, Friday's catalogue named one model, Gemini 3.8 Flash, which Antigravity stopped offering within two weeks.
+
+- **Friday reads Antigravity's models from Antigravity.** Each time Friday looks for installed agents, it keeps the list `agy models` gives (no model call, none of your limit) as the Antigravity models offered on this computer. Settings → Models shows them, named as people read them ("Gemini 4 Hydrogen (High) (Antigravity)"), next to Claude Code's and Codex's, with "Antigravity, with its own choice of model". Not signed in or offline: the last list is kept. Antigravity uninstalled: its models leave the list.
+- **A model picked for a kind of work runs on a Friday-started Antigravity**, before the agent's own model from Start an agent, as for Claude Code and Codex. Antigravity tells routing which models it offers when it starts, and the routed one is passed as `agy --model`.
+- **Google renaming a model never stops the work.** A pick of an Antigravity model it no longer offers is set aside on Antigravity, which then uses its own choice, and the decision says so ("antigravity does not offer it now, so its own choice runs"). The pick shows "not offered now" in Settings → Models. A pick of another agent's model is not Antigravity's to replace: as with Codex, that work goes to the agent that runs it.
+- **Friday's ranking names "Antigravity's own choice"** (`antigravity-default`) for Antigravity, instead of a model that may disappear. Gemini 3.8 Flash stays in the catalogue for Gemini CLI only.
+
 ## Unreleased — Claude Code, Codex and Antigravity on equal terms
 
 - **How hard to think reaches Antigravity too.** A task's effort (low, medium, high, chosen by routing since the benchmark routing) went to Claude Code and Codex only. Antigravity now takes it as well (`agy --effort`), although it runs the model its person chose; its own setting stays the fallback.

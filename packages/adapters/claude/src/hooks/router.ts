@@ -49,12 +49,14 @@ export const TOOLS_STARTING_MS = 60_000;
 
 /**
  * Whether a prompt is the `/friday` command (2026-11-19): typed as such, or as Antigravity may pass
- * it, expanded into Friday's skill (its marker, or the sentence it opens with). Nothing else counts.
+ * it, expanded into Friday's skill (its marker, or the sentence it opens with). In words, where the
+ * host has no /friday command (Codex, 2026-12-03): "take your Friday task", alone. Nothing else counts.
  */
 export function isFridayCommand(prompt: string): boolean {
   const p = prompt.trimStart();
   return (
     /^\/friday(\s|$)/i.test(p) ||
+    /^(?:please\s+)?take\s+(?:your|my|the)\s+(?:next\s+)?friday\s+task[.!]?\s*$/i.test(p) ||
     p.includes('<!-- friday:skill -->') ||
     /^The user asked you to work on their Friday task\./.test(p)
   );

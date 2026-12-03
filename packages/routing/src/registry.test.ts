@@ -93,7 +93,7 @@ describe('the static role registry', () => {
       [3, 'deepseek-flash', 'deepseek', false],
       [4, 'openai/gpt-6.1-sol', 'codex', true],
       [5, 'z-ai/glm-5.3', 'opencode', true],
-      [6, 'gemini-3.8-flash', 'antigravity', true],
+      [6, 'antigravity-default', 'antigravity', true],
     ]);
     expect(order('frontend_engineer')).toEqual([
       [1, 'gemini-4-argon', 'cursor', true],
@@ -101,7 +101,7 @@ describe('the static role registry', () => {
       [3, 'gemini-4-argon', 'gemini', true],
       [4, 'claude-opus-5-5', 'claude-code', true],
       [5, 'openai/gpt-6.1-sol', 'codex', true],
-      [6, 'gemini-3.8-flash', 'antigravity', true],
+      [6, 'antigravity-default', 'antigravity', true],
     ]);
     // Every agent Friday can start, and the one a person attaches, has a place in every working
     // role (2026-11-17): a kind of work no connected agent may take waits for good.
@@ -139,15 +139,17 @@ describe('the static role registry', () => {
       expect(ag, role).toHaveLength(1);
       expect(definition.candidates.at(-1), role).toMatchObject({
         harness: 'antigravity',
-        model: 'gemini-3.8-flash',
+        // "Antigravity's own choice" (2026-12-03): Google renames Antigravity's models.
+        model: 'antigravity-default',
         rank: definition.candidates.length,
         declared_dispatchable: true,
-        last_checked: '2026-11-16',
+        last_checked: '2026-12-03',
         cost: null,
         benchmark: null,
       });
     }
-    expect(models.find((m) => m.id === 'gemini-3.8-flash')?.vendors).toEqual(['gemini', 'antigravity']);
+    expect(models.find((m) => m.id === 'gemini-3.8-flash')?.vendors).toEqual(['gemini']);
+    expect(models.find((m) => m.id === 'antigravity-default')?.vendors).toEqual(['antigravity']);
     expect(order('devops_and_terminal')?.[0]).toEqual([1, 'gemini-3.8-flash', 'gemini', true]);
     expect(ROLE_REGISTRY_SOURCE.roles.backend_engineer?.candidates[0]).toMatchObject({
       rank: 1,

@@ -134,6 +134,7 @@ describe('registerPanels', () => {
       'antigravity-setup',
       'change-goal',
       'claude-setup',
+      'codex-connect',
       'edit-agent',
       'land',
       'new-goal',

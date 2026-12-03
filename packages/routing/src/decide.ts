@@ -1,4 +1,10 @@
-import { benchmarkOrder, effortWithoutModelBinding, supportsTaskEffort, type TaskEffort } from './benchmarks.js';
+import {
+  benchmarkOrder,
+  effortWithoutModelBinding,
+  pinFallsBackWhenNotOffered,
+  supportsTaskEffort,
+  type TaskEffort,
+} from './benchmarks.js';
 import { type ReadinessAssessment, readinessReasonCode } from './readiness.js';
 import type { ModelRecord } from './registry.js';
 import { canonicalRole, ROLE_REGISTRY_SOURCE, type RoleRegistry, type RoleRegistryCandidate } from './role-registry.js';
@@ -440,21 +446,32 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   // model (it cannot be given one), and for a task a person gave to this agent (the more specific
   // of their two decisions). Never for sensitive work, where the pin is the consent.
   const pinRunsHere = pinned !== null && eligible.some((m) => m.id === pinned);
-  const setAside: 'assignment' | 'advisory' | null =
+  // A pin of this host's own model that it no longer offers (renamed by its maker): its own choice.
+  const pinnedRecord = pinned === null ? undefined : known.get(pinned);
+  const notOffered =
+    pinned !== null &&
+    !runnableIds.has(pinned) &&
+    pinFallsBackWhenNotOffered(input.vendor) &&
+    (pinnedRecord === undefined || pinnedRecord.vendors.includes(input.vendor ?? ''));
+  const setAside: 'assignment' | 'advisory' | 'not_offered' | null =
     pinned === null || pinRunsHere || sensitive
       ? null
       : assigned
         ? 'assignment'
         : input.vendor !== null && !binding
           ? 'advisory'
-          : null;
+          : notOffered
+            ? 'not_offered'
+            : null;
   let aside = '';
   if (setAside && pinned) {
     codes.push(`pin.set_aside.${setAside}`);
     aside =
       setAside === 'assignment'
         ? `; the pin of ${pinned} is set aside: a person gave this task to this agent, which cannot run it`
-        : `; the pin of ${pinned} is set aside: this session chooses its own model and does not run it`;
+        : setAside === 'not_offered'
+          ? `; the pin of ${pinned} is set aside: ${input.vendor} does not offer it now, so its own choice runs`
+          : `; the pin of ${pinned} is set aside: this session chooses its own model and does not run it`;
   }
   const wanted = setAside ? null : pinned;
   if (wanted) {

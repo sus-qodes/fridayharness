@@ -40,7 +40,48 @@ const load = (vendor: OtherVendor, name: string) => {
 };
 
 /** What each fixture must become: the fields that matter, everything else as the module says. */
+// A Codex its person opens (2026-12-03), from fixtures written from Codex's hooks documentation.
+const CODEX_EXPECTED: Record<string, Partial<NormalizedHook>> = {
+  SessionStart: {
+    event: 'SessionStart',
+    session_id: 'codex-session-fixture-1',
+    model: 'gpt-5.6-luna',
+    source: 'startup',
+  },
+  'PreToolUse.bash': {
+    event: 'PreToolUse',
+    tool_name: 'Shell',
+    host_tool_name: 'Bash',
+    command: 'npm test',
+    can_ask: false,
+    judging: 'full',
+  },
+  // Every file a patch touches, from the session's folder; never its bodies.
+  'PreToolUse.apply_patch': {
+    event: 'PreToolUse',
+    tool_name: 'Edit',
+    host_tool_name: 'apply_patch',
+    paths: [p('src', 'a.ts'), p('src', 'b.ts')],
+    shape_error: null,
+  },
+  'PreToolUse.apply_patch.move': {
+    tool_name: 'Edit',
+    paths: [p('src', 'old.ts'), p('src', 'new.ts'), p('src', 'gone.ts')],
+  },
+  'PreToolUse.mcp': {
+    tool_name: 'mcp__github__get_issue',
+    tool_input: { owner: 'shop', repo: 'shop', issue_number: 1 },
+  },
+  'PreToolUse.mcp-friday': { tool_name: 'mcp__friday__friday_whoami' },
+  'PreToolUse.update_plan': { event: 'PreToolUse', tool_name: null, host_tool_name: 'update_plan' },
+  'PostToolUse.bash': { event: 'PostToolUse', tool_name: 'Shell', command: 'npm test' },
+  UserPromptSubmit: { event: 'UserPromptSubmit', prompt: 'take your Friday task' },
+  Stop: { event: 'Stop', stop_hook_active: false, stop_completed: null },
+  SessionEnd: { event: 'SessionEnd', reason: 'other' },
+};
+
 const EXPECTED: Record<OtherVendor, Record<string, Partial<NormalizedHook>>> = {
+  codex: CODEX_EXPECTED,
   cursor: {
     sessionStart: {
       event: 'SessionStart',
@@ -507,6 +548,47 @@ describe('host modules write their hosts’ replies', () => {
       decision: 'continue',
       reason: 'Friday: report',
     });
+  });
+
+  it('Codex: a refusal in hookSpecificOutput; ask becomes a refusal, since Codex would run the call; allow and none say nothing', () => {
+    const deny = renderFor('codex', 'PreToolUse', { decision: 'deny', reason: 'r' });
+    expect([deny.exit_code, parsed(deny.stdout)]).toEqual([
+      0,
+      {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Friday: r',
+        },
+      },
+    ]);
+    const ask = parsed(renderFor('codex', 'PreToolUse', { decision: 'ask', reason: 'r' }).stdout) as {
+      hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string };
+    };
+    expect(ask.hookSpecificOutput.permissionDecision).toBe('deny');
+    expect(ask.hookSpecificOutput.permissionDecisionReason).toContain('Codex cannot ask a person from a hook');
+    for (const j of [{ decision: 'none' }, { decision: 'allow', reason: 'r' }] as HookJudgment[]) {
+      expect(renderFor('codex', 'PreToolUse', j)).toEqual({ stdout: '', stderr: '', exit_code: 0 });
+    }
+    expect(parsed(renderFor('codex', 'SessionStart', { decision: 'context', text: 'ctx' }).stdout)).toEqual({
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'ctx' },
+    });
+    expect(parsed(renderFor('codex', 'Stop', { decision: 'continue', reason: 'report' }).stdout)).toEqual({
+      decision: 'block',
+      reason: 'Friday: report',
+    });
+    expect(parsed(renderFor('codex', 'UserPromptSubmit', { decision: 'halt', text: 'nothing waits' }).stdout)).toEqual({
+      decision: 'block',
+      reason: 'nothing waits',
+    });
+    expect(renderFor('codex', 'PostToolUse', { decision: 'none' }).stdout).toBe('');
+    // A patch Friday cannot read is declined, never let through.
+    const unreadable = hostModule('codex').normalize(
+      { hook_event_name: 'PreToolUse', tool_name: 'apply_patch', tool_input: { command: 'not a patch' } },
+      'PreToolUse',
+      {},
+    );
+    expect(unreadable.shape_error).toContain('could not find the file');
   });
 
   it('Gemini CLI: deny with exit 2 and the reason on stderr, ask, nothing for no decision; a refused answer to continue', () => {

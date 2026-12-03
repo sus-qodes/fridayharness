@@ -92,6 +92,16 @@ export const SPAWN_REFUSED_TOOLS = [
   'send_message',
 ] as const;
 
+/**
+ * The routing catalog's name for "the model Antigravity chooses" (2026-12-03): the model its person
+ * chose for this agent, else Antigravity's default. Google renames its models, so Friday's ranking
+ * names this instead of one of them.
+ */
+export const ANTIGRAVITY_OWN_CHOICE = 'antigravity-default';
+
+/** A model id as `agy models` lists it, and as `--model` takes it: never an option. */
+const AGY_MODEL_ID = /^[a-z0-9][a-z0-9._:-]{0,99}$/i;
+
 export interface AntigravitySpawnOptions {
   /** The project's daemon, with the bootstrap token (as Friday's MCP server attaches). */
   bootstrap: DaemonClient;
@@ -106,6 +116,11 @@ export interface AntigravitySpawnOptions {
   hookLauncher: string;
   /** The model its person chose from `agy models`; else Antigravity's own choice. */
   model?: string;
+  /**
+   * The models this Antigravity offers (`agy models`, read when the agent starts). Declared to
+   * routing, so a model a person picked for a kind of work runs; one no longer offered is not.
+   */
+  models?: readonly string[];
   /** Reasoning effort (`--effort`); else Antigravity's default. */
   effort?: string;
   /** Minutes of work one attempt may take, counted while the computer is awake (default 45). */
@@ -136,6 +151,8 @@ interface Attempt {
   continuing: string | null;
   /** The effort this task asks for, else the agent's own (null: Antigravity's default). */
   effort: string | null;
+  /** The model to run: the one routed here if Antigravity offers it, else the agent's, else none. */
+  runModel: string | null;
   freshPrompt: () => Promise<string>;
   group: ProcessGroup;
   proc: InteractiveProcess | null;
@@ -386,8 +403,10 @@ export class AntigravitySpawnAdapter {
         task_cancel: true,
         context_request: true,
         reconnect: true,
-        // Antigravity runs the model its person chose for this agent, else its own: routing advises.
-        model_control: 'none',
+        // The model routing gives each task runs, when Antigravity offers it (2026-12-03); routing's
+        // own choice for Antigravity is "its own choice": the agent's model, else Antigravity's.
+        model_control: 'set',
+        models: [ANTIGRAVITY_OWN_CHOICE, ...offeredModels(o.models)],
         // How hard to think comes with each task when Friday chose it (2026-12-03, `agy --effort`).
         effort_control: 'task',
         resume_session: true,
@@ -493,6 +512,7 @@ export class AntigravitySpawnAdapter {
       conversation: continuing,
       continuing,
       effort: p.effort ?? this.opts.effort ?? null,
+      runModel: modelToRun(p.model, this.opts.models, this.opts.model),
       freshPrompt: () => this.#prompt(p, true),
       group: this.#groups.create(),
       proc: null,
@@ -578,7 +598,7 @@ export class AntigravitySpawnAdapter {
       '--mode',
       'accept-edits',
       ...(a.continuing ? ['--conversation', a.continuing] : []),
-      ...(o.model ? ['--model', o.model] : []),
+      ...(a.runModel ? ['--model', a.runModel] : []),
       ...(a.effort ? ['--effort', a.effort] : []),
       // The final answer in Friday's format (status, summary, answer, checks), returned as the
       // result's `structured_output`: a question's whole answer reaches Friday as Claude Code's does.
@@ -1039,4 +1059,23 @@ function denied(r: Record<string, unknown>): string[] {
     })
     .filter((x): x is string => x !== null)
     .slice(0, 10);
+}
+
+/** The offered models' ids that may be named to Antigravity, without repeats or "its own choice". */
+function offeredModels(models: readonly string[] | undefined): string[] {
+  return [...new Set((models ?? []).filter((m) => AGY_MODEL_ID.test(m) && m !== ANTIGRAVITY_OWN_CHOICE))];
+}
+
+/**
+ * Which model a task runs (2026-12-03): the model routing gave it (a person's pick for its kind of
+ * work) if Antigravity still offers it; else the agent's own model from Start an agent; else none,
+ * and Antigravity chooses. A model Google renamed falls back; it never fails the task.
+ */
+export function modelToRun(
+  routed: string | null | undefined,
+  offered: readonly string[] | undefined,
+  agentModel: string | undefined,
+): string | null {
+  if (routed && routed !== ANTIGRAVITY_OWN_CHOICE && offeredModels(offered).includes(routed)) return routed;
+  return agentModel && AGY_MODEL_ID.test(agentModel) ? agentModel : null;
 }

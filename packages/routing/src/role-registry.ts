@@ -165,9 +165,10 @@ const ranked = (rank: number, model: string, harness: string, options: Candidate
  */
 const codexToo = (rank: number, model: string) =>
   candidate(rank, model, 'codex', { cost: null, last_checked: '2026-11-17' });
-const ANTIGRAVITY_MODEL = 'gemini-3.8-flash';
+// "Antigravity's own choice" (2026-12-03): its models are read from Antigravity, which renames them.
+const ANTIGRAVITY_MODEL = 'antigravity-default';
 const antigravity = (rank: number) =>
-  candidate(rank, ANTIGRAVITY_MODEL, 'antigravity', { cost: null, last_checked: '2026-11-16' });
+  candidate(rank, ANTIGRAVITY_MODEL, 'antigravity', { cost: null, last_checked: '2026-12-03' });
 
 /**
  * Typed canonical role registry: the owner's static ranking, in the

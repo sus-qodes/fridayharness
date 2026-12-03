@@ -21,9 +21,13 @@ export interface ModelInfo {
 
 /**
  * The hosts Friday starts agents of and gives a model to: a choice of model applies to their work.
- * An agent a person runs in their own editor (Antigravity, Claude Code in VS Code) chooses its own.
+ * Antigravity from 2026-12-03, with the models it offers on this computer (`agy models`). An agent
+ * a person runs in their own editor (Claude Code in VS Code, the Antigravity App) chooses its own.
  */
-export const MODEL_HOSTS: readonly string[] = ['claude-code', 'codex'];
+export const MODEL_HOSTS: readonly string[] = ['claude-code', 'codex', 'antigravity'];
+
+/** Friday's name for "the model Antigravity chooses" (routing's choice for it, 2026-12-03). */
+export const ANTIGRAVITY_OWN_CHOICE = 'antigravity-default';
 
 const HOST_LABEL: Record<string, string> = {
   'claude-code': 'Claude Code',
@@ -53,13 +57,34 @@ const NAMES: readonly (readonly [id: string, name: string])[] = [
   ['gpt-5.6-luna', 'GPT-5.6 Luna'],
   ['gemini-4-argon', 'Gemini 4 Argon'],
   ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
+  [ANTIGRAVITY_OWN_CHOICE, "Antigravity's own choice"],
 ];
 const NAME = new Map(NAMES);
 const PLACE = new Map(NAMES.map(([id], i) => [id, i]));
 
-/** A model's name; its id as it is for one this page does not know. */
+/** How hard a model thinks, as Antigravity's model ids end ("-high"). */
+const STRENGTH: Record<string, string> = {
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+};
+
+/**
+ * A model's name; its id as it is for one this page does not know. Antigravity's models come from
+ * Antigravity itself, renamed by Google: "gemini-4-hydrogen-high" reads "Gemini 4 Hydrogen (High)".
+ */
 export function modelName(id: string): string {
-  return NAME.get(id) ?? id;
+  const known = NAME.get(id);
+  if (known) return known;
+  if (!/^gemini-[a-z0-9.-]+$/.test(id)) return id;
+  const words = id.split('-');
+  const last = words.at(-1) ?? '';
+  const strength = words.length > 2 ? STRENGTH[last] : undefined;
+  const name = (strength ? words.slice(0, -1) : words).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  return strength ? `${name} (${strength})` : name;
 }
 
 /** The first host of `MODEL_HOSTS` that runs the model, or null. */
@@ -69,6 +94,7 @@ export function modelHost(m: ModelInfo): string | null {
 
 /** "Claude Sonnet 5.5 (Claude Code)": the model, and the app that runs it. */
 export function modelLabel(m: ModelInfo): string {
+  if (m.id === ANTIGRAVITY_OWN_CHOICE) return 'Antigravity, with its own choice of model';
   const host = modelHost(m);
   return host ? `${modelName(m.id)} (${hostLabel(host)})` : modelName(m.id);
 }

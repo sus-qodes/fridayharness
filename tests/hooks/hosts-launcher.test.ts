@@ -67,6 +67,11 @@ function decided(vendor: OtherVendor, r: HostRun): { decision: string | null; re
   if (vendor === 'cursor') {
     return { decision: (j.permission as string | undefined) ?? null, reason: String(j.agent_message ?? '') };
   }
+  // Codex: a refusal in `hookSpecificOutput`, else nothing (Codex's own approvals decide).
+  if (vendor === 'codex') {
+    const out = (j.hookSpecificOutput ?? {}) as { permissionDecision?: string; permissionDecisionReason?: string };
+    return { decision: out.permissionDecision ?? null, reason: String(out.permissionDecisionReason ?? '') };
+  }
   // Antigravity has no reply without a decision (it reads one as a denial): a call Friday did not
   // judge is `ask` there, the person and their own permissions deciding. It is no decision of Friday's.
   if (vendor === 'antigravity' && r.stdout === ANTIGRAVITY_NO_DECISION) return { decision: null, reason: '' };
@@ -117,6 +122,16 @@ describe('every host, with no daemon', () => {
       tool_input: { command: 'cat .env' },
     });
     expect(decided('gemini', gemSecret)).toEqual({ decision: 'deny', reason: expect.stringContaining('secrets') });
+    // Codex: a patch of its own hooks file, and a read of a secret, refused with exit 0 as Codex reads it.
+    const codexHooks = await run(w, 'codex', 'PreToolUse.apply_patch', {
+      tool_input: { command: '*** Begin Patch\n*** Update File: .codex/hooks.json\n@@\n-a\n+b\n*** End Patch\n' },
+    });
+    expect([codexHooks.code, decided('codex', codexHooks)]).toEqual([
+      0,
+      { decision: 'deny', reason: expect.stringContaining('host.config') },
+    ]);
+    const codexSecret = await run(w, 'codex', 'PreToolUse.bash', { tool_input: { command: 'cat .env' } });
+    expect(decided('codex', codexSecret)).toEqual({ decision: 'deny', reason: expect.stringContaining('secrets') });
   });
 
   it('applies the failure rules in each host’s terms: edits paused, commands asked where the host can ask', async () => {
@@ -166,6 +181,12 @@ describe('every host, with no daemon', () => {
     await expectRun('gemini', 'BeforeTool.mcp', 'ask');
     for (const name of ['BeforeTool.mcp-friday', 'BeforeTool.write_todos', 'BeforeTool.read_file']) {
       expect(await run(w, 'gemini', name), name).toMatchObject({ code: 0, stdout: '' });
+    }
+    // Codex cannot ask from a hook: with Friday down, a command is declined, saying why; edits pause.
+    await expectRun('codex', 'PreToolUse.apply_patch', 'deny', 'edits are paused');
+    await expectRun('codex', 'PreToolUse.bash', 'deny', 'this hook cannot ask a human');
+    for (const name of ['PreToolUse.mcp-friday', 'PreToolUse.update_plan']) {
+      expect(await run(w, 'codex', name), name).toMatchObject({ code: 0, stdout: '' });
     }
 
     const agStart = (await run(w, 'antigravity', 'SessionStart')).json as {
@@ -378,6 +399,7 @@ describe('every host, with the daemon', () => {
       cursor: 'conv_fixture_1',
       antigravity: 'conv-fixture-1',
       gemini: 'gemini-session-fixture-1',
+      codex: 'codex-session-fixture-1',
     };
     for (const vendor of ['claude-code', ...OTHER_VENDORS] as const) {
       // The launcher's parent is this test process, as the host is the parent of its hooks.
@@ -459,6 +481,12 @@ describe('every host, with the daemon', () => {
           toolCall: { name: 'replace_file_content', args: { TargetFile: p(w, 'backend', 'x.ts') } },
         }),
       gemini: () => run(w, 'gemini', 'BeforeTool.replace', { tool_input: { file_path: p(w, 'backend', 'x.ts') } }),
+      codex: () =>
+        run(w, 'codex', 'PreToolUse.apply_patch', {
+          tool_input: {
+            command: `*** Begin Patch\n*** Update File: ${p(w, 'backend', 'x.ts')}\n@@\n-a\n+b\n*** End Patch\n`,
+          },
+        }),
     };
     const inside = {
       cursor: () => run(w, 'cursor', 'preToolUse.write', { tool_input: { path: p(w, 'src', 'cursor', 'a.ts') } }),
@@ -468,6 +496,10 @@ describe('every host, with the daemon', () => {
         }),
       gemini: () =>
         run(w, 'gemini', 'BeforeTool.write_file', { tool_input: { file_path: p(w, 'src', 'gemini', 'a.ts') } }),
+      codex: () =>
+        run(w, 'codex', 'PreToolUse.apply_patch', {
+          tool_input: { command: '*** Begin Patch\n*** Add File: src/codex/a.ts\n+x\n*** End Patch\n' },
+        }),
     };
     for (const vendor of OTHER_VENDORS) {
       const out = await outside[vendor]();
@@ -481,18 +513,19 @@ describe('every host, with the daemon', () => {
       } else {
         expect(reason, vendor).toContain(`outside the scope of ${s[vendor]?.task.task_id}`);
       }
-      if (vendor !== 'antigravity') expect(out.code, vendor).toBe(2);
+      // Antigravity and Codex read a refusal from the reply, with exit 0.
+      if (vendor !== 'antigravity' && vendor !== 'codex') expect(out.code, vendor).toBe(2);
       const ok = await inside[vendor]();
       // No decision of Friday's, except in Antigravity, which takes no reply without one: there a
       // write inside the task's scope is told to go ahead.
       expect([ok.code, decided(vendor, ok).decision], vendor).toEqual([0, vendor === 'antigravity' ? 'allow' : null]);
     }
-    // One rule decided all four, each recorded once with the session's agent as the actor.
+    // One rule decided all five, each recorded once with the session's agent as the actor.
     const evaluated = td.daemon.state.store
       .readSince(pid, 0, { types: ['policy.evaluated'], limit: 1000 })
       .map((e) => (e.payload as { rule: string }).rule);
-    expect(evaluated.filter((r) => r === 'write.outside_scope')).toHaveLength(4);
-    expect(evaluated.filter((r) => r === 'write.in_scope')).toHaveLength(3);
+    expect(evaluated.filter((r) => r === 'write.outside_scope')).toHaveLength(5);
+    expect(evaluated.filter((r) => r === 'write.in_scope')).toHaveLength(4);
 
     // A command a human decides: asked in the hosts' own way, as Claude Code is asked.
     const claudeCommit = await runLauncher(
@@ -513,11 +546,24 @@ describe('every host, with the daemon', () => {
     expect(decided('cursor', await run(w, 'cursor', 'beforeShellExecution')).decision).toBe('ask');
     expect((await run(w, 'antigravity', 'PreToolUse.run_command')).json?.decision).toBe('force_ask');
     expect(decided('gemini', await run(w, 'gemini', 'BeforeTool.run_shell_command')).decision).toBe('ask');
+    // Codex cannot ask from a hook: the person is asked in Friday, and the call waits for them.
+    expect(
+      decided(
+        'codex',
+        await run(w, 'codex', 'PreToolUse.bash', { tool_input: { command: 'git commit -m "fixture"' } }),
+      ),
+    ).toEqual({ decision: 'deny', reason: expect.stringMatching(/The person was asked in Friday \(approval apr_/) });
 
     // Each session is the host's own, linked by the host's session id, at the level its hooks give:
     // Cursor without Friday's .cursor/hooks.json is unverified, what Antigravity does with a failing
-    // hook is not documented, and Gemini CLI fails open.
-    const levels: Record<OtherVendor, string> = { cursor: 'unverified', antigravity: 'unverified', gemini: 'degraded' };
+    // hook is not documented, and Gemini CLI and Codex fail open.
+    const levels: Record<OtherVendor, string> = {
+      cursor: 'unverified',
+      antigravity: 'unverified',
+      gemini: 'degraded',
+      // Codex 0.173 ran a call whose hook crashed or timed out (live, 2026-12-03).
+      codex: 'degraded',
+    };
     for (const vendor of OTHER_VENDORS) {
       const h = td.daemon.state.q.harnessBySession(pid, vendor, s[vendor]?.sessionId as string);
       expect(h?.vendor, vendor).toBe(vendor);
@@ -543,6 +589,10 @@ describe('every host, with the daemon', () => {
     expect(agStart[0].systemMessage.systemMessage).toContain(s.antigravity?.task.task_id);
     const gemStart = (await run(w, 'gemini', 'SessionStart')).json?.hookSpecificOutput as { additionalContext: string };
     expect(gemStart.additionalContext).toContain(s.gemini?.task.task_id);
+    const codexStart = (await run(w, 'codex', 'SessionStart')).json?.hookSpecificOutput as {
+      additionalContext: string;
+    };
+    expect(codexStart.additionalContext).toContain(s.codex?.task.task_id);
 
     // Cursor's preToolUse cannot ask: a human's decision is one pending approval, and the call waits for it.
     const fetch1 = await run(w, 'cursor', 'preToolUse.webfetch');
@@ -573,6 +623,13 @@ describe('every host, with the daemon', () => {
     const gemStop = await run(w, 'gemini', 'AfterAgent');
     expect(gemStop.json).toMatchObject({ decision: 'deny', reason: expect.stringContaining('friday_report_progress') });
     expect((await run(w, 'gemini', 'AfterAgent', { stop_hook_active: true })).stdout).toBe('');
+    // Codex: the reason becomes its next prompt, once.
+    const codexStop = await run(w, 'codex', 'Stop');
+    expect(codexStop.json).toMatchObject({
+      decision: 'block',
+      reason: expect.stringContaining('friday_report_progress'),
+    });
+    expect((await run(w, 'codex', 'Stop', { stop_hook_active: true })).stdout).toBe('');
   });
 
   it('serves only the hosts it knows', async () => {
@@ -701,6 +758,35 @@ describe('/friday in Antigravity, before the model is called', () => {
     const paused = await prompt('/friday');
     expect(JSON.stringify(paused.json)).toContain('Friday is paused');
     expectAntigravityContract('PreInvocation', paused.json);
+  });
+
+  it('a Codex its person opens: "take your Friday task" with nothing to take ends before the model is called (2026-12-03)', async () => {
+    const td = await startTestDaemon(ws(), { extensions: [claudeCodeHooks()] });
+    const w = ws();
+    const pid = td.project.project_id;
+    const client = new GenericHarnessClient(td.bootstrap, {
+      harness_key: `codex:${pid}:pid:${process.pid}`,
+      vendor: 'codex',
+      name: 'codex',
+      attach_mode: 'attach',
+      project_id: pid,
+      capabilities: { hooks: true, mcp_tools: true },
+      agent_key: 'codex-ide-1',
+      host: { pid: process.pid, session_id: 'codex-session-fixture-1' },
+      enforcement_level: 'L1',
+    });
+    await client.register();
+    expect((await run(w, 'codex', 'SessionStart')).code).toBe(0);
+    const prompt = (p: string) => run(w, 'codex', 'UserPromptSubmit', { prompt: p });
+    const halted = await prompt('take your Friday task');
+    expect(halted.json).toEqual({
+      decision: 'block',
+      reason: expect.stringContaining('nothing waits for codex-ide-1'),
+    });
+    expect((await prompt('Take my Friday task.')).json?.decision).toBe('block');
+    // Any other prompt goes on as before.
+    expect((await prompt('take your Friday task and also refactor the cart')).stdout).toBe('');
+    expect((await prompt('fix the login page')).stdout).toBe('');
   });
 
   /**

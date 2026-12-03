@@ -560,6 +560,9 @@ describe('agents drawer', () => {
     expect(card.textContent).toContain('the elevated sandbox needs an administrator');
     buttonBy(card, 'Start Codex').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent', id: 'codex' });
+    // A Codex its person opens is connected from the same card (2026-12-03).
+    buttonBy(card, 'Connect a Codex you open').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'codex-connect' });
     d.destroy();
   });
 
@@ -573,9 +576,9 @@ describe('agents drawer', () => {
       'Let Friday start it',
       'Connect',
     ]);
-    buttonBy(d.el, 'Let Friday start it').click();
+    buttonBy(card as HTMLElement, 'Let Friday start it').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent', id: 'antigravity' });
-    buttonBy(d.el, 'Connect').click();
+    buttonBy(card as HTMLElement, 'Connect').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'antigravity-setup' });
     await vi.advanceTimersByTimeAsync(0);
     const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });

@@ -65,7 +65,8 @@ describe('runtime readiness', () => {
       ['codex', 'openai/gpt-6.1-sol', false],
       ['opencode', 'z-ai/glm-5.3', false],
       // Last in the role since 2026-11-16, and no more ready than the rest on a machine that has seen none.
-      ['antigravity', 'gemini-3.8-flash', false],
+      // Antigravity's own choice of model since 2026-12-03: Google renames its models too often to name one.
+      ['antigravity', 'antigravity-default', false],
     ]);
     let report = await td.operator.get<ReadinessReport>(P('/readiness'));
     const codex = report.hosts.find((h) => h.host === 'codex');

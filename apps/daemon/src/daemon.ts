@@ -371,7 +371,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   // The one-time setup: the code graph `friday init` built, or built once now when it is missing.
   const setup = new SetupManager({ state, project, graph, logger, enabled: () => project.config.setup.graph });
   // Every new run is routed in its own transaction (ADR-0031 §6): set before anything can create one.
-  const routing = new RoutingService({ state, project, logger });
+  const routing = new RoutingService({ state, project, logger, privateDir });
   const benchmarks = new BenchmarkRefresh({
     dir: privateDir,
     fetcher: opts.benchmarkFetch ?? (process.env.NODE_ENV === 'test' ? false : fetch),

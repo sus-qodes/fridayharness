@@ -1610,6 +1610,8 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   };
   app.get(`${P}/models`, allow(...OPERATOR), (c) => {
     const r = routingOf();
+    // Antigravity's models as last read on this computer (2026-12-03): Google renames them.
+    r.refreshHostModels();
     return c.json({
       models: r.models,
       // Measured outcomes under the current checks; assumed ones and other cohorts are counted apart.
@@ -1666,6 +1668,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
         note: z.string().max(500).nullable().default(null),
       })
       .parse(await c.req.json().catch(() => ({})));
+    routingOf().refreshHostModels();
     if (body.model && !routingOf().models.some((m) => m.id === body.model)) {
       throw new FridayError(
         'invalid_request',

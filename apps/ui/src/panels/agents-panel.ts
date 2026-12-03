@@ -205,7 +205,12 @@ function antigravityTaskStatus(harness: HarnessEntry | null, paused: boolean) {
 
 /** Where a session the person started themselves runs, for the row's "attached in …". */
 export function attachedPlace(host: string): string {
-  return host === 'antigravity' ? 'Antigravity' : 'VS Code';
+  return host === 'antigravity' ? 'Antigravity' : host === 'codex' ? 'Codex' : 'VS Code';
+}
+
+/** A Codex its person opened on this project and connected (2026-12-03). */
+export function codexAttachedStatus(harnesses: readonly HarnessEntry[]): AttachedStatus {
+  return attachedStatus(harnesses, 'codex');
 }
 
 interface RowView {
@@ -655,6 +660,13 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
   function renderCodex() {
     const x = codexHost;
     const said = x?.found ? signInLine(x, 'Codex') : null;
+    // A Codex its person opened and connected: shown as Antigravity's session is.
+    const board = ctx.store.select('board');
+    const own = codexAttachedStatus(board?.harnesses ?? []);
+    const ownTask = antigravityTaskStatus(own.harness, board?.control.paused ?? false);
+    const ownLevel = own.harness
+      ? enforcementWords(own.harness.enforcement_level, own.harness.enforcement_status, own.harness.enforcement_basis)
+      : null;
     replace(
       codexBox,
       h(
@@ -674,6 +686,32 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
         x?.path ? h('dd', null, pathText(x.path, 'pn-grow')) : null,
         said ? h('dt', null, 'Signed in') : null,
         said ? h('dd', null, said) : null,
+        own.harness ? h('dt', { title: 'A Codex you opened on this project' }, 'Your own Codex') : null,
+        own.harness
+          ? h(
+              'dd',
+              null,
+              `${visible(own.harness.requested_agent_key ?? 'Codex')}: ${own.connected ? 'connected' : 'seen, not connected'}`,
+            )
+          : null,
+        ownTask ? h('dt', null, 'Taking tasks') : null,
+        ownTask
+          ? h('dd', null, badge(ownTask.label, ownTask.tone), ownTask.reason ? note(plain(ownTask.reason, 600)) : null)
+          : null,
+        own.harness
+          ? h('dt', { title: 'Its hooks report each tool call to Friday' }, 'Friday sees what it does')
+          : null,
+        own.harness
+          ? h(
+              'dd',
+              null,
+              own.hooksSeen
+                ? 'yes'
+                : 'not yet: approve Friday’s hooks in Codex (/hooks); Friday gives it no task until then',
+            )
+          : null,
+        own.harness ? h('dt', null, 'What Friday can stop') : null,
+        own.harness ? h('dd', null, ownLevel ? badge(ownLevel.label, ownLevel.tone, ownLevel.title) : '—') : null,
       ),
       h(
         'div',
@@ -681,6 +719,9 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
         button([icon('play', 14), 'Start Codex'], () => openModal(ctx, { kind: 'start-agent', id: 'codex' }), {
           class: 'btn btn-primary',
           disabled: !!x && !x.found,
+        }),
+        button([icon('gear', 14), 'Connect a Codex you open'], () => openModal(ctx, { kind: 'codex-connect' }), {
+          class: 'btn',
         }),
         button([icon('rework', 14), codexChecking ? 'Checking…' : 'Check Codex'], () => void checkCodex(), {
           class: 'btn',
@@ -761,7 +802,7 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
       { class: 'pn-section pn-card' },
       h('h3', { class: 'section-title' }, 'Codex'),
       note(
-        'Friday starts Codex for its tasks, signed in as Codex already is on this computer: there is nothing to set up in the project. Check it here when it does not start.',
+        'Friday starts Codex for its tasks, signed in as Codex already is on this computer: that needs nothing in the project. Or you work in Codex yourself (the VS Code extension, the app, a terminal) and connect it, so Friday gives it tasks and checks what it does. Check Codex here when it does not start.',
       ),
       codexBox,
     ),
@@ -776,6 +817,7 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
     ctx.store.subscribe('board', () => {
       renderRows();
       renderClaude();
+      renderCodex();
       renderAntigravity();
     }),
   );

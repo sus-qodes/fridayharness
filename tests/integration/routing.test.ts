@@ -3,8 +3,11 @@
  * routed, binding where the harness applies models and advisory where it does not; a human's pin
  * wins; the model that ran is recorded; verified outcomes become evidence.
  */
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
+import { writeHostModels } from '@friday/daemon';
 import { FakePlannerModel } from '@friday/planner';
 import type { RunView, TaskRoleDecisionView, TaskStartParams, TaskView, UiSnapshot } from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
@@ -585,4 +588,52 @@ describe('model routing', () => {
       reserved_by: 'human',
     });
   }, 120_000);
+
+  it('lists the models Antigravity offers on this computer, and drops one it no longer offers (2026-12-03)', async () => {
+    const td = await startTestDaemon(ws(), { git: true });
+    type Models = { models: { id: string; vendors: string[]; notes: string | null }[] };
+    const models = () => td.operator.get<Models>(td.operator.projectPath('/models'));
+    const pinModel = (model: string) =>
+      td.operator.post(td.operator.projectPath('/routing/pins'), { scope: 'kind', target: 'implementation', model });
+    // Its own choice is always there; nothing Antigravity offers is, until it was read.
+    const before = await models();
+    expect(before.models.find((m) => m.id === 'antigravity-default')?.vendors).toEqual(['antigravity']);
+    expect(before.models.some((m) => m.id.startsWith('gemini-4-hydrogen'))).toBe(false);
+
+    // As the agent launcher saves `agy models`: an id that could pass as an option is left out.
+    writeHostModels(
+      td.daemon.privateDir,
+      'antigravity',
+      [
+        { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+        { id: '--dangerous', label: 'not a model' },
+      ],
+      '2026-12-03T10:00:00.000Z',
+    );
+    const read = await models();
+    expect(read.models.find((m) => m.id === 'gemini-4-hydrogen-high')).toMatchObject({
+      vendors: ['antigravity'],
+      notes: 'Gemini 4 Hydrogen (High): offered by Antigravity on this computer',
+    });
+    expect(read.models.some((m) => m.id === '--dangerous')).toBe(false);
+    await expect(pinModel('gemini-4-hydrogen-high')).resolves.toBeTruthy();
+
+    // Google renamed it: the next list no longer has it, so it can no longer be picked.
+    writeHostModels(
+      td.daemon.privateDir,
+      'antigravity',
+      [{ id: 'gemini-5-helium-high', label: 'Gemini 5 Helium (High)' }],
+      '2026-12-04T10:00:00.000Z',
+    );
+    const renamed = await models();
+    expect(renamed.models.some((m) => m.id === 'gemini-4-hydrogen-high')).toBe(false);
+    expect(renamed.models.some((m) => m.id === 'gemini-5-helium-high')).toBe(true);
+    await expect(pinModel('gemini-4-hydrogen-high')).rejects.toMatchObject({ code: expect.any(String) });
+
+    // A damaged file is no list: the catalog stays as it is.
+    writeFileSync(path.join(td.daemon.privateDir, 'host-models.json'), '{not json');
+    const damaged = await models();
+    expect(damaged.models.some((m) => m.id === 'antigravity-default')).toBe(true);
+    expect(damaged.models.some((m) => m.id === 'gemini-5-helium-high')).toBe(false);
+  }, 60_000);
 });

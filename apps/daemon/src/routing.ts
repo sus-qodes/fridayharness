@@ -1,3 +1,5 @@
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import {
   CostClass,
   type ReadinessAssessmentView,
@@ -10,7 +12,7 @@ import {
   decideRoute,
   loadModelCatalog,
   type ModelRecord,
-  type ModelRecordInput,
+  ModelRecordInput,
   mergeModels,
   modelCostClass,
   type ProjectRoleCandidate,
@@ -36,14 +38,65 @@ import type { Logger } from './log.js';
  * role registry, human pins and hard constraints feed one pure decision, made for every new run
  * inside its transaction, and on request as a dry run.
  */
+/** Where the models a host offers on this computer are kept (2026-12-03: Antigravity's `agy models`). */
+export const HOST_MODELS_FILE = 'host-models.json';
+
+export interface HostModels {
+  /** Per host: the models it offered when last asked, with their labels, and when. */
+  [host: string]: { models: { id: string; label: string }[]; seen_at: string };
+}
+
+/** A model id as a host lists it: no leading `-`, nothing that could become an option. */
+const HOST_MODEL_ID = /^[a-z0-9][a-z0-9._:-]{0,99}$/i;
+
+/** Saves what a host offers on this computer, for routing and pins (the agent launcher writes it). */
+export function writeHostModels(
+  privateDir: string,
+  host: string,
+  models: readonly { id: string; label: string }[],
+  now: string,
+): void {
+  const file = path.join(privateDir, HOST_MODELS_FILE);
+  let all: HostModels = {};
+  try {
+    all = JSON.parse(readFileSync(file, 'utf8')) as HostModels;
+  } catch {
+    all = {};
+  }
+  const clean = models
+    .filter((m) => HOST_MODEL_ID.test(m.id))
+    .slice(0, 50)
+    .map((m) => ({ id: m.id, label: String(m.label ?? m.id).slice(0, 100) }));
+  all[host] = { models: clean, seen_at: now };
+  writeFileSync(
+    file,
+    `${JSON.stringify(all, null, 2)}
+`,
+  );
+}
+
+/** What hosts offered on this computer, as saved; empty when nothing was saved or it cannot be read. */
+export function readHostModels(privateDir: string): HostModels {
+  try {
+    const v = JSON.parse(readFileSync(path.join(privateDir, HOST_MODELS_FILE), 'utf8')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as HostModels) : {};
+  } catch {
+    return {};
+  }
+}
+
 export class RoutingService {
   readonly models: ModelRecord[];
+  /** The saved host models' file as last read in (its time and size), so a change is read once. */
+  #hostModelsAt = '';
+  /** The ids added from the saved host models, replaced when the list changes. */
+  readonly #hostModelIds = new Set<string>();
   readonly settings: RoutingSettings;
   /** Friday's candidates plus the project's `routing.role_candidates` extensions. */
   roleRegistry: RoleRegistry;
   #benchmarks: BenchmarkSnapshot | undefined;
 
-  constructor(private readonly deps: { state: FridayState; project: ProjectRef; logger: Logger }) {
+  constructor(private readonly deps: { state: FridayState; project: ProjectRef; logger: Logger; privateDir?: string }) {
     const catalog = loadModelCatalog();
     const r = deps.project.config.routing;
     // The Master Brain's local model is in the catalog too (plan M12.1), so the locality rule knows it.
@@ -54,6 +107,47 @@ export class RoutingService {
     };
     this.roleRegistry = this.buildRoleRegistry(r.role_candidates);
     validateRoleRegistry(this.roleRegistry, this.models);
+    this.refreshHostModels();
+  }
+
+  /**
+   * The models Antigravity offers on this computer (2026-12-03), added beside the catalog as the
+   * agent launcher saved them from `agy models`: Google renames them, so Friday reads them from
+   * Antigravity instead of naming them itself. A person may pick one for a kind of work. A model no
+   * longer offered leaves the list; a pin of it is set aside on Antigravity, whose own choice runs
+   * (`pinFallsBackWhenNotOffered`).
+   */
+  refreshHostModels(): void {
+    const dir = this.deps.privateDir;
+    if (!dir) return;
+    let at = '';
+    try {
+      const st = statSync(path.join(dir, HOST_MODELS_FILE));
+      at = `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return;
+    }
+    if (at === this.#hostModelsAt) return;
+    this.#hostModelsAt = at;
+    for (let i = this.models.length - 1; i >= 0; i--) {
+      if (this.#hostModelIds.has((this.models[i] as ModelRecord).id)) this.models.splice(i, 1);
+    }
+    this.#hostModelIds.clear();
+    const saved = readHostModels(dir).antigravity;
+    for (const m of Array.isArray(saved?.models) ? saved.models : []) {
+      if (typeof m?.id !== 'string' || !HOST_MODEL_ID.test(m.id) || this.models.some((x) => x.id === m.id)) continue;
+      this.#hostModelIds.add(m.id);
+      this.models.push({
+        ...ModelRecordInput.parse({
+          id: m.id,
+          provider: 'google',
+          vendors: ['antigravity'],
+          local: false,
+          notes: `${typeof m.label === 'string' ? m.label.slice(0, 100) : m.id}: offered by Antigravity on this computer`,
+        }),
+        source: 'project',
+      });
+    }
   }
 
   buildRoleRegistry(extensions: Readonly<Record<string, readonly ProjectRoleCandidate[]>>): RoleRegistry {
@@ -130,6 +224,7 @@ export class RoutingService {
   checksVersion = (kind: string): string => checksVersion(this.deps.project.config.verification.checks, kind);
 
   private input(task: TaskView, harness: HarnessRecord | null, assigned = false): RouteInput {
+    this.refreshHostModels();
     const caps = (harness?.capabilities ?? {}) as {
       models?: unknown;
       model_control?: unknown;

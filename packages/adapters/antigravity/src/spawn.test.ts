@@ -9,7 +9,7 @@ import path from 'node:path';
 import { type HookJudgment, hostModule } from '@friday/adapter-claude';
 import { useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
-import { antigravityHostUsage, finalFrom, worktreeHooks } from './adapter.js';
+import { antigravityHostUsage, finalFrom, modelToRun, worktreeHooks } from './adapter.js';
 import { antigravityEnvironment, parseModels } from './detect.js';
 import {
   antigravitySpawnRules,
@@ -264,5 +264,22 @@ describe('what a session reports', () => {
       GEMINI_API_KEY: 'k',
     });
     expect(env).toEqual({ PATH: '/bin', FRIDAY_STATE_DIR: '/state', GEMINI_API_KEY: 'k' });
+  });
+});
+
+describe('which model a task runs (2026-12-03)', () => {
+  const offered = ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-low'];
+  it('runs the routed model while Antigravity offers it, else the agent’s own, else none', () => {
+    // A person's pick for the work beats the agent's own model.
+    expect(modelToRun('gemini-4-hydrogen-high', offered, 'gemini-4-hydrogen-low')).toBe('gemini-4-hydrogen-high');
+    // Routing's own choice for Antigravity is "its own choice": the agent's model, else none.
+    expect(modelToRun('antigravity-default', offered, 'gemini-4-hydrogen-low')).toBe('gemini-4-hydrogen-low');
+    expect(modelToRun('antigravity-default', offered, undefined)).toBeNull();
+    expect(modelToRun(null, offered, undefined)).toBeNull();
+    // Renamed by Google: no longer offered, so it never reaches --model and the task does not fail.
+    expect(modelToRun('gemini-3.8-flash', offered, undefined)).toBeNull();
+    expect(modelToRun('gemini-3.8-flash', undefined, 'gemini-4-hydrogen-low')).toBe('gemini-4-hydrogen-low');
+    // Nothing that could pass as an option.
+    expect(modelToRun('--yolo', ['--yolo'], '--yolo')).toBeNull();
   });
 });

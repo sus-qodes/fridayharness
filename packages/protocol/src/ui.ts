@@ -792,6 +792,17 @@ export interface CodexCheckResult {
   sign_in: string | null;
 }
 
+/**
+ * `GET|POST …/agent-setup/codex/connect` (2026-12-03): `harness config codex` previewed or written,
+ * for a Codex its person opens, with the steps left to do in Codex.
+ */
+export interface CodexConnectPlan {
+  agent_key: string;
+  applied: boolean;
+  changes: ClaudeSetupChange[];
+  steps: string[];
+}
+
 /** `GET …/files?dir=`: one level of the tracked files (plan §5.11). */
 export interface FilesListing {
   dir: string;

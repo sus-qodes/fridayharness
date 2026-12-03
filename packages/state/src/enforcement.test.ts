@@ -12,7 +12,7 @@ const cursor = (hook_failure: string | null, host_version: string | null) =>
 
 describe('the level of an attached session', () => {
   it('is L0 for every host until a Friday hook reaches the daemon from it, whatever the client claims', () => {
-    for (const vendor of ['claude-code', 'cursor', 'antigravity', 'gemini']) {
+    for (const vendor of ['claude-code', 'cursor', 'antigravity', 'gemini', 'codex']) {
       expect(attach(vendor, false, { claimed: 'L1' }), vendor).toMatchObject({ level: 'L0', status: 'observed' });
     }
   });
@@ -23,6 +23,21 @@ describe('the level of an attached session', () => {
 
   it('Antigravity: L1 unverified, since what it does with a failing hook is not documented', () => {
     expect(attach('antigravity', true)).toMatchObject({ level: 'L1', status: 'unverified' });
+  });
+
+  it('a Codex its person opens: L1 degraded, since Codex 0.173 ran a call whose hook crashed or timed out (2026-12-03)', () => {
+    expect(attach('codex', true)).toMatchObject({ level: 'L1', status: 'degraded' });
+    expect(attach('codex', true).basis).toContain('0.173.0');
+    // A Codex Friday starts is judged by its adapter, not by this rule.
+    expect(
+      achievedEnforcement({
+        vendor: 'codex',
+        attach_mode: 'spawn',
+        claimed: 'L1',
+        hooks_seen: false,
+        host_version: '0.169.0',
+      }).status,
+    ).not.toBe('observed');
   });
 
   it('Cursor: enforcing only with failClosed permission hooks on a version documented to honour them', () => {

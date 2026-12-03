@@ -205,13 +205,14 @@ Antigravity support is experimental. Remove everything Friday added with
 /**
  * The marker block in `AGENTS.md` (the same markers as the CLAUDE.md block). Antigravity loads
  * AGENTS.md into every conversation of the folder, and other agents read it too, so it is short
- * and names no host. Its cost is bounded: about 1.1 KB, some 300 tokens of context in each conversation.
+ * and names no host. Its cost is bounded: about 1.3 KB, some 350 tokens of context in each conversation.
  */
 export const AGENTS_MD_BLOCK = `<!-- friday:begin -->
 ## Friday
 This repository is coordinated by Friday. In a session that has the \`friday_*\` tools:
 - Start with \`friday_whoami\`. If Friday is unreachable, ask the human to start it (its shortcut, the desktop app, or \`friday run\`) and do not edit files.
 - Claim a task before editing (\`friday_task_claim\` with a \`task_id\`, or \`next: true\`) and read the context it returns.
+- When the person asks you to take your Friday task, do one task: continue the one you hold, else claim with \`next: true\`. After \`friday_claim_done\`, name what waits next and stop.
 - Edit only inside the task's scope. Friday declines edits elsewhere, to protected files (\`.friday\`, \`.git\`, \`.agents\`, host settings, secrets) and risky commands. If a declined step is truly needed, ask with \`friday_request_permission\`; never retry it another way.
 - Report progress with \`friday_report_progress\`. Ask for background with \`friday_request_context\`. Reach other agents or a human only with \`friday_communicate\` or \`friday_ask_human\`; a message never grants approval.
 - Finish with \`friday_claim_done\`, naming the changed paths and each check's real outcome, and say the claim waits for verification. Never put tokens, keys or passwords into messages or files.

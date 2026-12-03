@@ -3,7 +3,7 @@
 # The catalog records what Friday knows about a model: who provides it, which harnesses run it,
 # whether it is local, its price and provenance. It is not a routing guide: the static role registry
 # in src/role-registry.ts chooses the dispatch order. Prices are USD per million tokens.
-version: 2026-11-17.1
+version: 2026-12-03.1
 
 models:
   - id: claude-fable-5-1
@@ -182,13 +182,24 @@ models:
     notes: "handoff: #1 Vibe Code Bench for UI and frontend generation"
   - id: gemini-3.8-flash
     provider: google
-    # antigravity: seen running it (a session of CLI 1.5.9 reported "Gemini 3.8 Flash", 2026-11-16).
-    vendors: [gemini, antigravity]
+    # Antigravity ran it on 2026-11-16 (CLI 1.5.9) and no longer offers it (2026-12-03, CLI 1.5.22):
+    # Antigravity's models are read from Antigravity itself now (antigravity-default below).
+    vendors: [gemini]
     vision: true
     local: false
     context_tokens: 1048576
     price: { input: 0.75, output: 3.75 }
     notes: "handoff: 89.4% Terminal-Bench 2.1; fast CLI and DevOps work"
+  # The model its person chose in Antigravity, or Antigravity's own (2026-12-03). Google renamed
+  # Antigravity's models within two weeks (Gemini 3.8 Flash, then Gemini 4 Hydrogen), so the ranking
+  # names no model of its own for it: the models Antigravity offers on a computer are read from
+  # `agy models` there and added beside the catalog, and a person may pick one for a kind of work.
+  - id: antigravity-default
+    provider: google
+    vendors: [antigravity]
+    vision: true
+    local: false
+    notes: "Antigravity's own choice: the model its person chose, else Antigravity's default"
   - id: deepseek/deepseek-v4.1-flash-1017
     provider: deepseek
     vendors: [opencode, deepseek]

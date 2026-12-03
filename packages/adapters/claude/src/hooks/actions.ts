@@ -35,8 +35,9 @@ export function actionFromTool(toolName: string, input: Record<string, unknown>)
     };
   }
   if (WRITE_TOOLS.has(toolName)) {
-    const p = str(input.file_path) ?? str(input.notebook_path);
-    return p ? { tool: toolName, kind: 'write', paths: [p] } : null;
+    // `file_paths`: the further files of one call that changes several (Codex's apply_patch).
+    const paths = many(input.file_path ?? input.notebook_path, input.file_paths);
+    return paths.length ? { tool: toolName, kind: 'write', paths } : null;
   }
   if (COMMAND_TOOLS.has(toolName)) {
     const c = str(input.command);

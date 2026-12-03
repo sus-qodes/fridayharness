@@ -9,7 +9,7 @@ import { FridayError } from '@friday/protocol';
 import { DaemonClient, type ProjectRef, privateDirFor } from '@friday/sdk';
 import { AntigravitySpawnAdapter, DEFAULT_TIME_LIMIT_MIN } from './adapter.js';
 import { applyAntigravityPlan, planAntigravity } from './config.js';
-import { antigravityEnvironment, compareVersions, findAntigravity, SPAWN_MIN } from './detect.js';
+import { agyModels, antigravityEnvironment, compareVersions, findAntigravity, SPAWN_MIN } from './detect.js';
 import { type AntigravityCheck, type AntigravityDoctorOptions, antigravityDoctor } from './doctor.js';
 import { FAILURE_EVIDENCE, levelFromEvidence, levelReason } from './evidence.js';
 
@@ -223,6 +223,9 @@ export async function antigravityRunCli(
     );
   }
   const agentKey = flags.agent ?? process.env.FRIDAY_AGENT ?? 'antigravity-run-1';
+  // The models it offers now (no model call): a model a person picked for a kind of work runs only
+  // while Antigravity offers it. Unreadable (offline, signed out): none, so its own choice runs.
+  const offered = agyModels(cli.binary)?.map((m) => m.id) ?? [];
   const adapter = new AntigravitySpawnAdapter({
     bootstrap: DaemonClient.forProject(ref, 'bootstrap', { clientName: 'friday-antigravity' }),
     projectId: ref.project_id,
@@ -233,6 +236,7 @@ export async function antigravityRunCli(
     hostEnv: antigravityEnvironment(),
     hookLauncher: bundledHookPath(),
     ...(flags.model ? { model: flags.model } : {}),
+    ...(offered.length ? { models: offered } : {}),
     ...(flags.effort ? { effort: flags.effort } : {}),
     timeLimitMinutes: minutes,
     log: (m) => process.stderr.write(`${m}\n`),

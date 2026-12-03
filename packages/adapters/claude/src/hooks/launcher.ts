@@ -28,8 +28,9 @@ import { type HookJudgment, type HostReply, isFridayTool } from './types.js';
  * 0.3.0 (2026-12-02): a session Friday's spawn adapter started names its run (`spawn_run`), so its
  * hooks reach that run's harness and never register an attached one; Antigravity's replies there are
  * `auto_approve` or `deny`, the only answers a session without a person carries out as given.
+ * 0.3.1 (2026-12-03): Codex's hooks (`codex <event>`), for a Codex its person opens.
  */
-export const LAUNCHER_VERSION = '0.3.0';
+export const LAUNCHER_VERSION = '0.3.1';
 
 type Out = Record<string, unknown> | string | null;
 

@@ -167,7 +167,7 @@ export const NETWORK_TOOLS = new Set(['WebFetch', 'WebSearch']);
  * The hosts whose hooks the launcher reads, by the vendor id the daemon's route
  * (`/hooks/<vendor>/<event>`) and its harness records use.
  */
-export const HOOK_VENDORS = ['claude-code', 'cursor', 'antigravity', 'gemini'] as const;
+export const HOOK_VENDORS = ['claude-code', 'cursor', 'antigravity', 'gemini', 'codex'] as const;
 export type HookVendor = (typeof HOOK_VENDORS)[number];
 export const isHookVendor = (v: unknown): v is HookVendor => HOOK_VENDORS.includes(v as HookVendor);
 

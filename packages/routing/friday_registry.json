@@ -192,7 +192,7 @@
         },
         {
           "rank": 5,
-          "model": "gemini-3.8-flash",
+          "model": "antigravity-default",
           "harness": "antigravity",
           "declared_dispatchable": true,
           "reason_if_unavailable": null,
@@ -203,7 +203,7 @@
             "model_verified": true,
             "mcp_verified": true
           },
-          "last_checked": "2026-11-16",
+          "last_checked": "2026-12-03",
           "cost": null,
           "benchmark": null
         }
@@ -315,7 +315,7 @@
         },
         {
           "rank": 6,
-          "model": "gemini-3.8-flash",
+          "model": "antigravity-default",
           "harness": "antigravity",
           "declared_dispatchable": true,
           "reason_if_unavailable": null,
@@ -326,7 +326,7 @@
             "model_verified": true,
             "mcp_verified": true
           },
-          "last_checked": "2026-11-16",
+          "last_checked": "2026-12-03",
           "cost": null,
           "benchmark": null
         }
@@ -435,7 +435,7 @@
         },
         {
           "rank": 6,
-          "model": "gemini-3.8-flash",
+          "model": "antigravity-default",
           "harness": "antigravity",
           "declared_dispatchable": true,
           "reason_if_unavailable": null,
@@ -446,7 +446,7 @@
             "model_verified": true,
             "mcp_verified": true
           },
-          "last_checked": "2026-11-16",
+          "last_checked": "2026-12-03",
           "cost": null,
           "benchmark": null
         }
@@ -538,7 +538,7 @@
         },
         {
           "rank": 5,
-          "model": "gemini-3.8-flash",
+          "model": "antigravity-default",
           "harness": "antigravity",
           "declared_dispatchable": true,
           "reason_if_unavailable": null,
@@ -549,7 +549,7 @@
             "model_verified": true,
             "mcp_verified": true
           },
-          "last_checked": "2026-11-16",
+          "last_checked": "2026-12-03",
           "cost": null,
           "benchmark": null
         }
@@ -641,7 +641,7 @@
         },
         {
           "rank": 5,
-          "model": "gemini-3.8-flash",
+          "model": "antigravity-default",
           "harness": "antigravity",
           "declared_dispatchable": true,
           "reason_if_unavailable": null,
@@ -652,7 +652,7 @@
             "model_verified": true,
             "mcp_verified": true
           },
-          "last_checked": "2026-11-16",
+          "last_checked": "2026-12-03",
           "cost": null,
           "benchmark": null
         }
@@ -761,7 +761,7 @@
         },
         {
           "rank": 6,
-          "model": "gemini-3.8-flash",
+          "model": "antigravity-default",
           "harness": "antigravity",
           "declared_dispatchable": true,
           "reason_if_unavailable": null,
@@ -772,7 +772,7 @@
             "model_verified": true,
             "mcp_verified": true
           },
-          "last_checked": "2026-11-16",
+          "last_checked": "2026-12-03",
           "cost": null,
           "benchmark": null
         }

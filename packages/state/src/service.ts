@@ -304,7 +304,23 @@ const CURSOR_CLI_FAIL_CLOSED = [2026, 10, 16] as const;
  */
 const ANTIGRAVITY_SPAWN_FAIL_CLOSED = [1, 5, 15] as const;
 /** The hosts other than Claude Code whose Friday hooks reach the daemon in attach mode (plan M8b). */
-const HOOKED_HOSTS: Record<string, string> = { cursor: 'Cursor', antigravity: 'Antigravity', gemini: 'Gemini CLI' };
+const HOOKED_HOSTS: Record<string, string> = {
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+  gemini: 'Gemini CLI',
+  // A Codex its person opens, with Friday's hooks in the project's .codex/hooks.json (2026-12-03).
+  codex: 'Codex',
+};
+/**
+ * What a Codex its person opens does with a call whose Friday hook crashed or timed out, which
+ * Codex does not document (learn.chatgpt.com/docs/hooks, read 2026-12-03). Seen live on Codex
+ * 0.173.0 (the VS Code extension's, Windows, 2026-12-03): a refusal blocked the call, while a hook
+ * that exited with an error, or outlived its timeout, let the call run.
+ */
+const CODEX_HOOK_FAILURE = { behaviour: 'lets_through', version: '0.173.0' } as {
+  behaviour: 'blocks' | 'lets_through';
+  version: string;
+} | null;
 /** What reaches an enforcing level on each host whose sessions run Friday's hooks (`security.require_enforcing_hooks`). */
 const ENFORCING_FIX: Record<string, string> = {
   'claude-code': 'Update Claude Code to 2.1.295 or later.',
@@ -312,6 +328,12 @@ const ENFORCING_FIX: Record<string, string> = {
   antigravity:
     'What Antigravity does when a hook fails is not documented, so no Antigravity session counts as enforcing yet.',
   gemini: 'Gemini CLI lets a call through when a hook fails, so no Gemini CLI session counts as enforcing.',
+  codex:
+    CODEX_HOOK_FAILURE?.behaviour === 'blocks'
+      ? `Use Codex ${CODEX_HOOK_FAILURE.version} or later.`
+      : CODEX_HOOK_FAILURE
+        ? 'Codex lets a call through when a hook fails, so no Codex session you open counts as enforcing.'
+        : 'What Codex does when a hook fails is not documented, so no Codex session you open counts as enforcing yet.',
 };
 
 /**
@@ -440,6 +462,29 @@ export function achievedEnforcement(h: {
         level: 'L1',
         status: 'unverified',
         basis: 'Friday hooks from this session; what Antigravity does when a hook fails is not documented',
+      };
+    }
+    if (h.vendor === 'codex') {
+      const seen = CODEX_HOOK_FAILURE;
+      // Letting a call through is assumed of every version; blocking only of one at least as new.
+      if (seen?.behaviour === 'lets_through') {
+        return {
+          level: 'L1',
+          status: 'degraded',
+          basis: `Friday hooks from this session; Codex ${seen.version} was seen letting a call through when its hook failed`,
+        };
+      }
+      if (seen && versionAtLeast(h.host_version, seen.version.split('.').map(Number)) === true) {
+        return {
+          level: 'L1',
+          status: 'enforcing',
+          basis: `Friday hooks from this session; Codex ${seen.version} was seen blocking a call whose hook failed`,
+        };
+      }
+      return {
+        level: 'L1',
+        status: 'unverified',
+        basis: 'Friday hooks from this session; what Codex does when a hook fails is not documented',
       };
     }
     const evidence = hookEvidenceOf(h.capabilities);
@@ -4867,11 +4912,16 @@ export class FridayState {
     return this.q.harness(harnessId);
   }
 
+  /**
+   * Whether a session its person opened can take work: Antigravity's, and from 2026-12-03 a Codex's,
+   * whose hooks may register it before its Friday tools connect.
+   */
   antigravityReadiness(h: HarnessRecord, now: string): AntigravityReadiness | undefined {
-    if (h.vendor !== 'antigravity' || h.attach_mode !== 'attach') return undefined;
+    if ((h.vendor !== 'antigravity' && h.vendor !== 'codex') || h.attach_mode !== 'attach') return undefined;
+    const host = h.vendor === 'codex' ? 'Codex' : 'Antigravity';
     const hookOnly = h.capabilities?.hooks_route === true && h.capabilities.mcp_tools !== true;
     if (h.status === 'TERMINATED' || (!hookOnly && !this.q.isHarnessLive(h.harness_id, now))) {
-      return { code: 'disconnected', reason: 'Open this project in Antigravity and start a new conversation.' };
+      return { code: 'disconnected', reason: `Open this project in ${host} and start a new conversation.` };
     }
     if (h.shadow) {
       return { code: 'shadow', reason: 'Another session is using this agent name. Give this session its own name.' };
@@ -4880,7 +4930,9 @@ export class FridayState {
       return {
         code: 'tools_missing',
         reason:
-          'Friday’s tools have not connected. If they do not appear, reload the Friday MCP server in Antigravity or reopen the project.',
+          h.vendor === 'codex'
+            ? 'Friday’s tools have not connected. Allow the friday tools in Codex, or reopen the project in Codex.'
+            : 'Friday’s tools have not connected. If they do not appear, reload the Friday MCP server in Antigravity or reopen the project.',
       };
     }
     const gap = this.enforcementGap(h);

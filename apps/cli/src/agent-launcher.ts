@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { DaemonContext, DaemonOptions } from '@friday/daemon';
+import { type DaemonContext, type DaemonOptions, writeHostModels } from '@friday/daemon';
 import {
   type Actor,
   type AgentHost,
@@ -142,6 +142,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           .then((list) => {
             const checked = list.map((h) => outsideProject(h, project.root));
             hosts = { at: new Date().toISOString(), list: checked };
+            keepHostModels(checked, hosts.at);
             return checked;
           })
           .finally(() => {
@@ -149,6 +150,22 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           });
       }
       return detecting;
+    };
+
+    /**
+     * The models Antigravity offers on this computer, kept for Settings → Models and routing
+     * (2026-12-03): a new list when it was read, none when Antigravity is gone, and the last list
+     * kept when it could not be read (signed out, offline).
+     */
+    const keepHostModels = (list: AgentHost[], at: string): void => {
+      const agy = list.find((h) => h.host === 'antigravity');
+      const models = agy?.found ? agy.models : [];
+      if (!models) return;
+      try {
+        writeHostModels(ctx.privateDir, 'antigravity', models, at);
+      } catch (e) {
+        logger.warn('could not keep the models Antigravity offers', { message: (e as Error).message });
+      }
     };
 
     /** A host binary inside the project or a worktree is never run (review SEC-12). */

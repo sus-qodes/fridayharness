@@ -245,17 +245,18 @@ describe('friday harness config claude-code', () => {
 
   it('rejects a host it has no adapter for with a usage error that names every host it configures', async () => {
     await gitProject();
-    // Codex is a spawn-mode harness since M8a.2: it has a doctor, and nothing to configure in the project.
-    // October is a host Friday knows by name and has no adapter for.
+    // October is a host Friday knows by name and has no adapter for. Codex is configured since
+    // 2026-12-03, for a Codex its person opens (`harness config codex`).
     for (const args of [
       ['harness', 'config', 'october'],
-      ['harness', 'config', 'codex'],
       ['harness', 'doctor', 'october'],
     ]) {
       const res = await cli(['--project', ws().projectDir, ...args]);
       expect(res.code, args.join(' ')).toBe(2);
       for (const host of ['claude-code', 'cursor', 'antigravity', 'gemini']) expect(res.stderr).toContain(host);
     }
+    const config = await cli(['--project', ws().projectDir, 'harness', 'config', 'october']);
+    expect(config.stderr).toContain('codex');
   });
 
   it('reaches each other host’s own adapter from the host argument (plan M8b)', async () => {

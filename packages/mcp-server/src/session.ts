@@ -18,6 +18,8 @@ export const SESSION_HOSTS = {
   cursor: 'Cursor',
   antigravity: 'Antigravity',
   gemini: 'Gemini CLI',
+  // A Codex its person opens (2026-12-03); Codex Friday starts gets its tools from its adapter.
+  codex: 'Codex',
   opencode: 'OpenCode',
   generic: 'MCP client',
 } as const;

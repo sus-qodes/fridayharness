@@ -24,6 +24,7 @@ import { createAgentLauncher } from './agent-launcher.js';
 import { antigravitySetupExtension } from './antigravity-setup-ext.js';
 import { claudeSetupExtension } from './claude-setup-ext.js';
 import { doctorCodex, registerSpawnRun } from './codex.js';
+import { codexConfigCli } from './codex-attach.js';
 import { codexCheckExtension } from './codex-check-ext.js';
 import { type GlobalOptions, out, project, UsageError } from './context.js';
 import { extraDoctorChecks, renderDoctor } from './doctor.js';
@@ -35,15 +36,14 @@ import { FRIDAY_DIR_GITIGNORE } from './templates.js';
 
 /**
  * The hosts `harness config` and `harness doctor` serve, each by its own adapter (plan M8b);
- * `harness doctor` also checks codex, a spawn-mode host with nothing to write into the project.
+ * `harness config codex` (2026-12-03) connects a Codex its person opens, and `harness doctor
+ * codex` checks the Codex Friday starts.
  */
-const CONFIG_HOSTS = ['claude-code', 'cursor', 'antigravity', 'gemini', 'opencode'] as const;
+const CONFIG_HOSTS = ['claude-code', 'cursor', 'antigravity', 'gemini', 'opencode', 'codex'] as const;
 
 function requireHost(host: string): void {
   if (host !== 'claude-code') {
-    throw new UsageError(
-      `unsupported host "${host}": this command configures ${CONFIG_HOSTS.join(', ')}; codex works as a spawn-mode harness and needs no files in the project (friday harness run codex)`,
-    );
+    throw new UsageError(`unsupported host "${host}": this command configures ${CONFIG_HOSTS.join(', ')}`);
   }
 }
 
@@ -182,6 +182,7 @@ function registerHarness(program: Command): void {
       ) => {
         if (host !== 'gemini' && opts.geminiMd === false) throw new UsageError('--no-gemini-md is for gemini');
         if (host === 'antigravity') return antigravityConfigCli(project(g()), opts, hostIo(g));
+        if (host === 'codex') return codexConfigCli(project(g()), opts, hostIo(g));
         if (host === 'opencode') return opencodeConfigCli(project(g()), opts, hostIo(g));
         if (host === 'cursor') return cursorConfigCli(project(g()), opts, hostIo(g));
         if (host === 'gemini') {

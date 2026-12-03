@@ -15,6 +15,7 @@ export { countMatches, listFiles } from './files.js';
 export { GraphService } from './graph-service.js';
 export { landedGoals, landGoal, landingWatch } from './land.js';
 export { createLogger, type Level, type Logger, silentLogger } from './log.js';
+export { HOST_MODELS_FILE, type HostModels, readHostModels, writeHostModels } from './routing.js';
 export { type AuthInfo, callerFor, dispatchRpc } from './rpc.js';
 export {
   buildProjectGraph,

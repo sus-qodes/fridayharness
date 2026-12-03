@@ -13,6 +13,7 @@ export const PACKAGE_NAME = '@friday/adapter-antigravity';
 
 export { AntigravityAcpPilot, type AntigravityAcpPilotOptions } from './acp-pilot.js';
 export {
+  ANTIGRAVITY_OWN_CHOICE,
   AntigravitySpawnAdapter,
   type AntigravitySpawnOptions,
   antigravityHostUsage,
@@ -20,6 +21,7 @@ export {
   finalFrom,
   HOOK_MARK_ENV,
   MAX_FOLLOWUPS,
+  modelToRun,
   SPAWN_LAUNCHER_MIN,
   SPAWN_REFUSED_TOOLS,
   worktreeHooks,

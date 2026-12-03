@@ -15,6 +15,7 @@ import { answerModal } from './answer-panel.js';
 import { antigravitySetupModal } from './antigravity-setup.js';
 import { changeGoalModal } from './change-goal.js';
 import { claudeSetupModal } from './claude-setup.js';
+import { codexConnectModal } from './codex-connect.js';
 import { landModal } from './land-panel.js';
 import { newGoalModal } from './new-goal.js';
 import { planEditorModal } from './plan-editor.js';
@@ -36,6 +37,7 @@ export function registerPanels(ctx: AppContext): void {
   r.modal('raise-limit', raiseLimitModal);
   r.modal('claude-setup', claudeSetupModal);
   r.modal('antigravity-setup', antigravitySetupModal);
+  r.modal('codex-connect', codexConnectModal);
   r.modal('start-agent', startAgentModal);
   r.drawer('agents', agentsDrawer);
 }

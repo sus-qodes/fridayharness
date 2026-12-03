@@ -177,7 +177,12 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
               const marks = [p.sensitive ? 'sensitive work' : null, p.needs_vision ? 'needs to see images' : null]
                 .filter((v): v is string => v !== null)
                 .join(', ');
-              const what = p.model ? `→ ${modelName(plain(p.model, 80))}` : '';
+              // A model the agents here no longer offer (Antigravity's, renamed by Google): its
+              // agent's own choice runs instead, and the person sees why.
+              const gone = p.model !== null && models.length > 0 && !models.some((m) => m.id === p.model);
+              const what = p.model
+                ? `→ ${modelName(plain(p.model, 80))}${gone ? ' (not offered now: its agent chooses its own)' : ''}`
+                : '';
               return h(
                 'li',
                 { class: 'pn-item' },
@@ -293,7 +298,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
   }
 
   // One answer lists the models for both pickers.
-  async function loadModels() {
+  async function loadModels(hostsChecked = false) {
     try {
       const r = await ctx.api.models();
       if (td.done) return;
@@ -305,6 +310,14 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     renderEverything();
     renderPinForm();
     renderPins();
+    // Antigravity's models are saved when Friday looks for installed agents: look once (from the
+    // last check, so it is quick), then list again with what it found.
+    if (!hostsChecked) {
+      void ctx.api
+        .agentHosts()
+        .then(() => (td.done ? undefined : loadModels(true)))
+        .catch(() => undefined);
+    }
   }
 
   renderPinForm();

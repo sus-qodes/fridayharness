@@ -18,6 +18,7 @@ import type {
   ClaudeSetupPlan,
   ClaudeSetupResult,
   CodexCheckResult,
+  CodexConnectPlan,
   ContextExplanation,
   ContextPacket,
   ContinueResult,
@@ -817,6 +818,15 @@ export class FridayApi {
   /** Codex's own check (2026-12-03): where it was found, whether it answers, its sandbox, its sign-in. */
   codexCheck(): Promise<CodexCheckResult> {
     return this.get('/agent-setup/codex', { timeoutMs: TIMEOUTS.setup });
+  }
+
+  /** Connecting a Codex its person opens (2026-12-03): what `harness config codex` would write. */
+  codexConnectPlan(agentKey: string): Promise<CodexConnectPlan> {
+    return this.get(`/agent-setup/codex/connect?agent=${encodeURIComponent(agentKey)}`, { timeoutMs: TIMEOUTS.setup });
+  }
+
+  codexConnectApply(agentKey: string): Promise<CodexConnectPlan> {
+    return this.post('/agent-setup/codex/connect', { agent_key: agentKey }, { timeoutMs: TIMEOUTS.setup });
   }
 
   // ---- preferences: the project's copy, which outlives the page's origin (plan §6 rule 8)

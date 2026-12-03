@@ -545,6 +545,8 @@ describe('your turn: a task kept for an agent its person runs (2026-11-17)', () 
   it('names the app and what to type there', () => {
     expect([turnHost('antigravity'), turnPrompt('antigravity')]).toEqual(['Antigravity', '/friday']);
     expect([turnHost('claude-code'), turnPrompt('claude-code')]).toEqual(['Claude Code', '/friday start']);
+    // Codex has no /friday command: its person says it in words (2026-12-03).
+    expect([turnHost('codex'), turnPrompt('codex')]).toEqual(['Codex', '"take your Friday task"']);
     expect(turnHost('something-new')).toBe('your editor');
   });
 });

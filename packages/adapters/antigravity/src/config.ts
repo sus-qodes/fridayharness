@@ -209,7 +209,10 @@ export function planAntigravity(opts: AntigravityConfigOptions): FileChange[] {
 
   const agentsMd = path.join(root, 'AGENTS.md');
   const mdBefore = read(agentsMd);
-  if (install || mdBefore?.includes('<!-- friday:begin -->'))
+  // A Codex its person opens reads the same block (`harness config codex`, 2026-12-03): it stays
+  // while Codex's setup is still in the project.
+  const codexUses = (read(path.join(root, '.codex', 'hooks.json')) ?? '').includes('.friday/harness/codex/');
+  if (install || (mdBefore?.includes('<!-- friday:begin -->') && !codexUses))
     add(agentsMd, mergeAgentsMd(mdBefore, install), true, "Friday's guidance for the agent");
   return changes;
 }

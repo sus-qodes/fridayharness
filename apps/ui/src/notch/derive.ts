@@ -177,6 +177,7 @@ function toVerify(board: UiSnapshot, now: number): WaitingItem[] {
 const TURN_HOSTS: Record<string, string> = {
   antigravity: 'Antigravity',
   'claude-code': 'Claude Code',
+  codex: 'Codex',
   cursor: 'Cursor',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
@@ -189,6 +190,8 @@ export function turnHost(host: string): string {
 
 /** What they type there for the agent to take its task. */
 export function turnPrompt(host: string): string {
+  // Codex has no /friday command: its person says it in words (2026-12-03).
+  if (host === 'codex') return '"take your Friday task"';
   return host === 'claude-code' ? '/friday start' : '/friday';
 }
 

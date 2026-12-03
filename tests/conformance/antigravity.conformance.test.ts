@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AntigravitySpawnAdapter, antigravityEnvironment, SPAWN_PLUGIN_DIR } from '@friday/adapter-antigravity';
 import { bundledHookPath, claudeCodeHooks } from '@friday/adapter-claude';
+import { writeHostModels } from '@friday/daemon';
 import type { OutboundMessage, TaskStartParams, TaskView, UsageReport } from '@friday/protocol';
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
@@ -99,6 +100,8 @@ interface AgyConformanceSubject extends Omit<ConformanceSubject, 'attach'> {
     timeLimitMinutes?: number;
     env?: Record<string, string>;
     effort?: string;
+    model?: string;
+    models?: string[];
   }): Promise<AgySubject>;
 }
 
@@ -144,6 +147,8 @@ async function subject(
         },
         hookLauncher: bundledHookPath(),
         ...(o.effort ? { effort: o.effort } : {}),
+        ...(o.model ? { model: o.model } : {}),
+        ...(o.models ? { models: o.models } : {}),
         ...(o.timeLimitMinutes !== undefined ? { timeLimitMinutes: o.timeLimitMinutes, tickMs: 50 } : {}),
         workDir: path.join(dir, 'attempts'),
         // FRIDAY_TEST_DEBUG=1 shows what the adapter saw and said.
@@ -382,6 +387,48 @@ describe('harness conformance: Antigravity in spawn mode, what is particular to 
     );
     const args = first?.args ?? [];
     expect(args[args.indexOf('--effort') + 1]).toBe('high');
+  });
+
+  it('runs the model a person picked for the work while Antigravity offers it (2026-12-03)', async () => {
+    const s = await subject(
+      { turns: [[{ final: { status: 'completed', summary: 'done', checks: [] } }]] },
+      { git: true },
+    );
+    // What `agy models` listed, as the agent launcher saved it, and the pick for this kind of work.
+    writeHostModels(
+      s.td.daemon.privateDir,
+      'antigravity',
+      [
+        { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+        { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+      ],
+      new Date().toISOString(),
+    );
+    await s.td.operator.post(s.td.operator.projectPath('/routing/pins'), {
+      scope: 'kind',
+      target: 'implementation',
+      model: 'gemini-4-hydrogen-high',
+    });
+    const h = await s.attach({
+      agentKey: 'ag-8',
+      model: 'gemini-4-hydrogen-low',
+      models: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-low', '--not-a-model'],
+    });
+    // Routing is told what it may give: its own choice and what Antigravity offers, nothing else.
+    expect(h.adapter.descriptor().capabilities).toMatchObject({
+      model_control: 'set',
+      models: ['antigravity-default', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-low'],
+    });
+    const { start } = await assigned(s, h, 'ag-8', 'Fix the checkout total');
+    expect(start).toMatchObject({ model: 'gemini-4-hydrogen-high', model_binding: true });
+    const first = await eventually(
+      () => h.entries().find((e) => e.args) as { args: string[] } | undefined,
+      Boolean,
+      'the session to start',
+    );
+    const args = first?.args ?? [];
+    // The pick beats the agent's own model.
+    expect(args[args.indexOf('--model') + 1]).toBe('gemini-4-hydrogen-high');
   });
 
   it('stops a session whose first tool call no Friday hook judged', async () => {

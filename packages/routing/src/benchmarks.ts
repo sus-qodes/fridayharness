@@ -129,3 +129,12 @@ export function supportsTaskEffort(harness: string | null): boolean {
 export function effortWithoutModelBinding(harness: string | null): boolean {
   return harness === 'antigravity';
 }
+
+/**
+ * A host whose models are read from the host itself, which its maker renames (Antigravity,
+ * 2026-12-03): a pin of one of its models it no longer offers is set aside and its own choice runs,
+ * rather than the work waiting for a person. A pin of another host's model still is not.
+ */
+export function pinFallsBackWhenNotOffered(harness: string | null): boolean {
+  return harness === 'antigravity';
+}

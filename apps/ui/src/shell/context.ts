@@ -180,6 +180,8 @@ export type ModalKind =
   | 'land'
   | 'claude-setup'
   | 'antigravity-setup'
+  /** Connecting a Codex its person opens (2026-12-03). */
+  | 'codex-connect'
   | 'start-agent'
   /** A remembered agent's role, options and autostart, changed in the Start dialog; `id` is its key. */
   | 'edit-agent'

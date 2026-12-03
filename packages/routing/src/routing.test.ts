@@ -374,7 +374,7 @@ describe('decideRoute', () => {
     const antigravity = decideRoute(base({ vendor: 'antigravity', pins: claudePin }));
     expect(antigravity).toMatchObject({
       blocked: false,
-      model: 'gemini-3.8-flash',
+      model: 'antigravity-default',
       source: 'registry',
       binding: false,
       pin_id: null,
@@ -404,6 +404,65 @@ describe('decideRoute', () => {
     expect(
       decideRoute(
         base({ vendor: 'antigravity', pins: claudePin, settings: { ...DEFAULT_ROUTING, must_use_local: true } }),
+      ).blocked,
+    ).toBe(true);
+  });
+
+  it('runs the Antigravity model a person picked while Antigravity offers it, else its own choice (2026-12-03)', () => {
+    // As Friday starts Antigravity: the models `agy models` listed, and its own choice.
+    const offered = ['antigravity-default', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-low'];
+    const hydrogen = mergeModels(catalog.models, [
+      { id: 'gemini-4-hydrogen-high', provider: 'google', vendors: ['antigravity'] },
+      { id: 'gemini-4-hydrogen-low', provider: 'google', vendors: ['antigravity'] },
+    ]);
+    const agy = (extra: Partial<RouteInput> = {}) =>
+      base({ vendor: 'antigravity', model_control: 'set', harness_models: offered, models: hydrogen, ...extra });
+    // No pick: the ranking's entry, which is its own choice.
+    expect(decideRoute(agy())).toMatchObject({ model: 'antigravity-default', source: 'registry', binding: true });
+    // A pick for this kind of work runs, and is given to it.
+    const picked = decideRoute(
+      agy({ pins: [pin({ scope: 'kind', target: 'implementation', model: 'gemini-4-hydrogen-high' })] }),
+    );
+    expect(picked).toMatchObject({ model: 'gemini-4-hydrogen-high', source: 'pin', binding: true, blocked: false });
+    // Google renamed it: Antigravity no longer offers it, and it has left the list. The work goes on
+    // with Antigravity's own choice, and says why; it does not wait for a person.
+    const renamed = decideRoute(
+      agy({
+        models: catalog.models,
+        harness_models: ['antigravity-default'],
+        pins: [pin({ model: 'gemini-4-hydrogen-high' })],
+      }),
+    );
+    expect(renamed).toMatchObject({ model: 'antigravity-default', source: 'registry', blocked: false });
+    expect(renamed.reason_codes).toContain('pin.set_aside.not_offered');
+    expect(renamed.reason).toContain('antigravity does not offer it now, so its own choice runs');
+    // Still listed, but not by this agent (it started before the list changed): the same.
+    expect(
+      decideRoute(agy({ harness_models: ['antigravity-default'], pins: [pin({ model: 'gemini-4-hydrogen-low' })] })),
+    ).toMatchObject({ model: 'antigravity-default', blocked: false });
+    // Another host's model is not Antigravity's to replace: as for Codex, the work waits for that host.
+    expect(decideRoute(agy({ pins: [pin({ model: 'claude-sonnet-5-5' })] }))).toMatchObject({
+      blocked: true,
+      reason_codes: expect.arrayContaining(['pin.unavailable']),
+    });
+    // And only Antigravity falls back: Codex with a model it does not offer still waits for a person.
+    expect(
+      decideRoute(
+        base({
+          vendor: 'codex',
+          model_control: 'set',
+          harness_models: ['gpt-5.6-luna'],
+          pins: [pin({ model: 'openai/gpt-6-astra' })],
+        }),
+      ),
+    ).toMatchObject({ blocked: true });
+    // Sensitive work never falls back.
+    expect(
+      decideRoute(
+        agy({
+          harness_models: ['antigravity-default'],
+          pins: [pin({ model: 'gemini-4-hydrogen-low', sensitive: true })],
+        }),
       ).blocked,
     ).toBe(true);
   });
