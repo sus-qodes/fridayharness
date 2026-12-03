@@ -2,6 +2,16 @@
 
 All notable changes, one section per milestone tag. Format: what changed for someone using or building Friday.
 
+## Unreleased — Commands that hid a run or a write
+
+Friday's command check let some commands run without asking that run another program or write a file while looking like reads. They were found by running the command tests of GRAVITAS (github.com/udaysharmadev/Gravitas, MIT), another guard for coding agents, through Friday's check, and then checking their neighbours. Each now asks a person (or is judged by the files it writes):
+
+- **A program in a folder whose name starts with a dot** (`.venv/bin/python -c …`, `.venv/bin/pip install x`, `.git/hooks/pre-commit`): such a command was taken for PowerShell reading a property (`(…).Length`), and dropped. Now only what follows a bracket is read so.
+- **cmd's `@`** (`@del /s /q x`, `@rd /s /q build`) hid the command after it; the command is now judged.
+- **sed and awk scripts that run or write.** sed's `e` and `s///e` run a command, its `w`, `W` and `s///w` write a file, and in-place edits spelled `-ni`, `-Ei` or `--in-place` were missed; awk's `system()`, pipes to and from commands, and `print > file`. Friday now reads the script; one it cannot read (`-f file`) asks. Everyday reads (`sed -n '1,200p' f`, `sed 's/a/b/g' f`, `awk '{print $1}' f`) pass as before.
+- **A variable in front that loads code or picks the program** (`GIT_PAGER=./x git log`, `LD_PRELOAD=… ls`, `NODE_OPTIONS=--require=./x.js node -v`, `PATH=./bin:$PATH git status`, also inside `bash -c` and as `$env:` in PowerShell) makes a read ask. Tests and builds run the project's own code already, so `PYTHONPATH=src pytest` and `NODE_OPTIONS=--max-old-space-size=4096 npm run build` pass as before.
+- **ripgrep's `--pre`** runs a program; **`sort -o`**, **`uniq a b`** and **`git diff/log/show --output`** write a file; **`git branch`** with a name (create, `-m`, `-c`, `-f main HEAD~5`, `-u`) changes the repository. Listing branches still reads.
+
 ## Unreleased — Connect a Codex you open
 
 Claude Code and Antigravity could be opened by their person and connected to Friday; Codex could only be started by Friday. A Codex you open yourself (the VS Code extension, the Codex app, or `codex` in a terminal) now works through Friday too.

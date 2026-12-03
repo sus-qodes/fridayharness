@@ -145,11 +145,33 @@ function words(segment: string): string[] {
  */
 const PASS_THROUGH = new Set(['sudo', 'npx', 'call', '&', 'time', 'nohup', 'env']);
 
-/** Drops env assignments and wrappers (sudo, npx, pnpm exec, powershell -c, cmd /c, call, &). */
-function unwrap(ws: string[]): string[] {
+/**
+ * Variables that load code into the program a command starts, or name another program for it to run:
+ * set in front of a read, they make it run what no rule knows (`GIT_PAGER=./x git log`,
+ * `LD_PRELOAD=x.so ls`, `NODE_OPTIONS=--require=./x.js node -v`, `PATH=./bin:$PATH ls`). Found by
+ * running the command tests of GRAVITAS (github.com/udaysharmadev/Gravitas, MIT) through Friday.
+ */
+const CODE_VARIABLES =
+  /^(?:LD_\w+|DYLD_\w+|PATH|BASH_ENV|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|LESSOPEN|LESSCLOSE|PAGER|MANPAGER|EDITOR|VISUAL|GIT_PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_EXTERNAL_DIFF|GIT_EXEC_PATH|GIT_ASKPASS|SSH_ASKPASS|GIT_SSH|GIT_SSH_COMMAND|GIT_PROXY_COMMAND|GIT_CONFIG\w*|NPM_CONFIG_SCRIPT_SHELL)$/i;
+
+/** Whether a segment sets one of `CODE_VARIABLES` in front of what it runs. */
+function setsCodeVariable(segment: string): boolean {
+  const seen = { codeVariable: false };
+  unwrap(words(segment), seen);
+  return seen.codeVariable;
+}
+
+/**
+ * Drops env assignments and wrappers (sudo, npx, pnpm exec, powershell -c, cmd /c, call, &).
+ * `seen.codeVariable` is set when a dropped assignment is one of `CODE_VARIABLES`.
+ */
+function unwrap(ws: string[], seen?: { codeVariable: boolean }): string[] {
   let w = [...ws];
   for (let guard = 0; guard < 6; guard += 1) {
-    while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0] as string)) w = w.slice(1);
+    while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0] as string)) {
+      if (seen && CODE_VARIABLES.test((w[0] as string).split('=', 1)[0] as string)) seen.codeVariable = true;
+      w = w.slice(1);
+    }
     // A host may name the shell by its full path (`"C:\WINDOWS\…\powershell.exe" -Command …`, ADR-0032 §4).
     const head = programName(w[0] ?? '');
     if (PASS_THROUGH.has(head) && w.length > 1) {
@@ -226,7 +248,16 @@ function afterTimeout(ws: string[]): string[] | null {
 const has = (ws: string[], ...flags: string[]) => ws.some((x) => flags.includes(x.toLowerCase()));
 
 export function classifySegment(segment: string): CommandClass {
-  const ws = unwrap(words(segment));
+  const seen = { codeVariable: false };
+  const c = classifyWords(unwrap(words(segment), seen));
+  // A variable set in front that loads code or names the program to run (`CODE_VARIABLES`) makes a
+  // read run what no rule knows. A test run or a build runs the project's own code already, so
+  // `PYTHONPATH=src pytest` and `NODE_OPTIONS=--max-old-space-size=4096 npm run build` stay as they are.
+  return seen.codeVariable && (c === 'read.local' || c === 'git.read') ? 'unknown' : c;
+}
+
+/** The class of a command once its variables and wrappers are dropped (`unwrap`). */
+function classifyWords(ws: string[]): CommandClass {
   if (ws.length === 0) return 'read.local';
   const cmd = (ws[0] as string)
     .toLowerCase()
@@ -272,7 +303,10 @@ export function classifySegment(segment: string): CommandClass {
     if (sub === 'reset' && has(rest, '--hard')) return 'git.force';
     if (sub === 'clean') return 'fs.destructive';
     if ((sub === 'checkout' || sub === 'restore') && (rest.includes('--') || rest.includes('.'))) return 'git.force';
-    if (sub === 'branch' && has(rest, '-d', '-D', '--delete')) return 'git.mutate';
+    if (sub === 'branch') return gitBranchClass(rest.slice(1));
+    // `--output` writes the diff, log or show into a file instead of printing it.
+    if (['diff', 'log', 'show', 'whatchanged'].includes(sub) && rest.some((r) => /^--output(?:=|$)/.test(r)))
+      return 'file.write';
     if (['rebase', 'filter-branch', 'filter-repo', 'update-ref', 'reflog'].includes(sub)) return 'git.force';
     if (['fetch', 'pull', 'clone', 'ls-remote', 'remote'].includes(sub))
       return sub === 'remote' && rest[1] !== 'add' && rest[1] !== 'set-url' ? 'git.read' : 'network.fetch';
@@ -594,9 +628,14 @@ export function classifySegment(segment: string): CommandClass {
     return rest.every((r) => ['-process', '-begin', '-end'].includes(r)) ? 'read.local' : 'unknown';
   }
   if (readOnly.includes(cmd)) {
-    // sed -i / awk -i inplace edit files.
-    if ((cmd === 'sed' && rest.some((r) => r.startsWith('-i'))) || (cmd === 'awk' && rest.includes('inplace')))
-      return 'file.write';
+    // A sed or awk script can run commands and write files; sed -i and awk -i inplace edit files.
+    if (cmd === 'sed') return sedClass(ws.slice(1));
+    if (cmd === 'awk') return awkClass(ws.slice(1));
+    // ripgrep's --pre runs a program on every file it searches.
+    if (cmd === 'rg' && rest.some((r) => /^--pre(?:=|$)/.test(r))) return 'unknown';
+    // sort -o writes what it sorted into a file, and uniq writes into its second file.
+    if (cmd === 'sort' && rest.some((r) => /^--output(?:=|$)/.test(r) || /^-[a-z]*o/.test(r))) return 'file.write';
+    if (cmd === 'uniq' && uniqFiles(rest) >= 2) return 'file.write';
     return 'read.local';
   }
   if (
@@ -631,6 +670,345 @@ export function classifySegment(segment: string): CommandClass {
     return 'read.local';
   }
   return 'unknown';
+}
+
+/**
+ * `git branch` lists branches with no name after it, with `-l`/`--list` (the names are patterns) or
+ * with a filter (`--contains`, `--merged`, `--points-at`, `--show-current`). A name creates a branch,
+ * and renaming, copying, moving one with `-f` or setting its upstream changes the repository
+ * (`git branch -f main HEAD~5` moved main back five commits as a read).
+ */
+function gitBranchClass(args: readonly string[]): CommandClass {
+  const option = (a: string) => a.split('=', 1)[0] as string;
+  const changes = ['-d', '--delete', '-m', '--move', '-c', '--copy', '-u', '--set-upstream-to', '--set-upstream'];
+  if (args.some((a) => [...changes, '--unset-upstream', '--edit-description'].includes(option(a)))) return 'git.mutate';
+  const lists = ['-l', '--list', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at'];
+  if (args.some((a) => [...lists, '--show-current'].includes(option(a)))) return 'git.read';
+  let names = 0;
+  for (let k = 0; k < args.length; k += 1) {
+    const a = args[k] as string;
+    if (a === '--sort' || a === '--format') k += 1;
+    else if (!a.startsWith('-')) names += 1;
+  }
+  return names > 0 ? 'git.mutate' : 'git.read';
+}
+
+/** How many files `uniq` is given: a second one is where it writes. Option values are no files. */
+function uniqFiles(args: readonly string[]): number {
+  let files = 0;
+  for (let k = 0; k < args.length; k += 1) {
+    const a = args[k] as string;
+    if (['-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'].includes(a)) k += 1;
+    else if (a === '-' || !a.startsWith('-')) files += 1;
+  }
+  return files;
+}
+
+/**
+ * What a sed command line does: a script that runs a command (`e`, the `s///e` flag) is a command no
+ * rule knows, one that writes a file (`w`, `W`, the `s///w` flag) or an in-place edit in any spelling
+ * (`-i`, `-i.bak`, `-ni`, `-Ei`, `--in-place`) writes, and a script Friday cannot read (`-f file`, or
+ * one `sedEffects` cannot follow) asks a human. `--sandbox` makes sed refuse `e`, `w` and `r`.
+ */
+function sedClass(args: readonly string[]): CommandClass {
+  const scripts: string[] = [];
+  const operands: string[] = [];
+  let explicit = false;
+  let inPlace = false;
+  let sandbox = false;
+  for (let k = 0; k < args.length; k += 1) {
+    const a = args[k] as string;
+    if (a === '--') {
+      operands.push(...args.slice(k + 1));
+      break;
+    }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const name = eq < 0 ? a : a.slice(0, eq);
+      const value = eq < 0 ? undefined : a.slice(eq + 1);
+      if (name === '--expression') {
+        explicit = true;
+        scripts.push(value === undefined ? (args[++k] ?? '') : unquote(value));
+      } else if (name === '--file') return 'unknown';
+      else if (name === '--in-place') inPlace = true;
+      else if (name === '--sandbox') sandbox = true;
+      else if (name === '--line-length' && value === undefined) k += 1;
+      continue;
+    }
+    if (a.startsWith('-') && a.length > 1) {
+      // Short options run together (`-ne`, `-Ei`): `i` takes the rest as its suffix, `e` and `f`
+      // the rest or the next word as their value, `l` a line length.
+      for (let j = 1; j < a.length; j += 1) {
+        const f = a[j];
+        if (f === 'i') {
+          inPlace = true;
+          break;
+        }
+        if (f === 'f') return 'unknown';
+        if (f === 'e') {
+          explicit = true;
+          scripts.push(j + 1 < a.length ? unquote(a.slice(j + 1)) : (args[++k] ?? ''));
+          break;
+        }
+        if (f === 'l') {
+          if (j + 1 === a.length) k += 1;
+          break;
+        }
+      }
+      continue;
+    }
+    operands.push(a);
+  }
+  // Without -e, the first word that is no option is the script and the others are files.
+  if (!explicit && operands.length > 0) scripts.push(operands[0] as string);
+  let writes = inPlace;
+  if (!sandbox) {
+    for (const s of scripts) {
+      const e = sedEffects(s);
+      if (e === null || e.runs) return 'unknown';
+      if (e.writes) writes = true;
+    }
+  }
+  return writes ? 'file.write' : 'read.local';
+}
+
+/**
+ * What a sed script does besides printing: `writes` for `w`, `W` and the `s///w` flag (into a file
+ * where something is kept, not `/dev/stdout`), `runs` for `e` and the `s///e` flag. GNU sed and POSIX sed are read alike:
+ * addresses (`12`, `$`, `first~step`, `/re/I`, `\%re%`, `addr,+N`), `!`, blocks, labels, the text of
+ * `a`, `i` and `c`, the file names of `r`, `R`, `w` and `W`. Null when the script cannot be followed,
+ * so a human is asked rather than a command or a write passing as a read.
+ */
+function sedEffects(script: string): { writes: boolean; runs: boolean } | null {
+  const s = script;
+  const n = s.length;
+  let i = 0;
+  let writes = false;
+  let runs = false;
+  const fail = (): never => {
+    throw new Error('unreadable sed script');
+  };
+  const skipBlanks = () => {
+    while (s[i] === ' ' || s[i] === '\t') i += 1;
+  };
+  const toLineEnd = () => {
+    while (i < n && s[i] !== '\n') i += 1;
+  };
+  /** A file name runs to the end of the line. */
+  const fileName = () => {
+    skipBlanks();
+    const start = i;
+    toLineEnd();
+    return s.slice(start, i).trim();
+  };
+  /** The text of `a`, `i` and `c`: to the end of the line, and on while a line ends in a backslash. */
+  const text = () => {
+    while (i < n) {
+      if (s[i] === '\\') i += 2;
+      else if (s[i] === '\n') return;
+      else i += 1;
+    }
+  };
+  /** A label or a version: to `;` or the end of the line. */
+  const word = () => {
+    while (i < n && s[i] !== ';' && s[i] !== '\n') i += 1;
+  };
+  /** One delimited part (a regular expression, a replacement): past its closing delimiter. */
+  const part = (d: string) => {
+    for (;;) {
+      if (i >= n) fail();
+      if (s[i] === '\\') i += 2;
+      else if (s[i] === d) {
+        i += 1;
+        return;
+      } else i += 1;
+    }
+  };
+  /** An address, if one stands here: true when one was read. */
+  const address = (): boolean => {
+    const ch = s[i];
+    if (ch !== undefined && /[0-9]/.test(ch)) {
+      while (i < n && /[0-9~]/.test(s[i] as string)) i += 1;
+      return true;
+    }
+    if (ch === '$') {
+      i += 1;
+      return true;
+    }
+    if (ch === '/' || ch === '\\') {
+      const d = ch === '/' ? '/' : s[i + 1];
+      if (d === undefined || d === '\n' || d === '\\') fail();
+      i += ch === '/' ? 1 : 2;
+      part(d as string);
+      while (s[i] === 'I' || s[i] === 'M') i += 1;
+      return true;
+    }
+    return false;
+  };
+  try {
+    while (i < n) {
+      const ch = s[i] as string;
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === ';' || ch === '}') {
+        i += 1;
+        continue;
+      }
+      if (ch === '#') {
+        toLineEnd();
+        continue;
+      }
+      if (address()) {
+        skipBlanks();
+        if (s[i] === ',') {
+          i += 1;
+          skipBlanks();
+          if (s[i] === '+' || s[i] === '~') {
+            i += 1;
+            while (i < n && /[0-9]/.test(s[i] as string)) i += 1;
+          } else if (!address()) fail();
+        }
+      }
+      skipBlanks();
+      while (s[i] === '!') {
+        i += 1;
+        skipBlanks();
+      }
+      const c = s[i];
+      i += 1;
+      switch (c) {
+        case '{':
+          break;
+        case 's': {
+          const d = s[i];
+          if (d === undefined || d === '\n' || d === '\\') fail();
+          i += 1;
+          part(d as string);
+          part(d as string);
+          for (;;) {
+            const f = s[i];
+            if (f === 'e') {
+              runs = true;
+              i += 1;
+            } else if (f === 'w') {
+              i += 1;
+              if (!NO_FILE.test(fileName())) writes = true;
+              break;
+            } else if (f !== undefined && /[gpiImM0-9]/.test(f)) i += 1;
+            else break;
+          }
+          break;
+        }
+        case 'y': {
+          const d = s[i];
+          if (d === undefined || d === '\n' || d === '\\') fail();
+          i += 1;
+          part(d as string);
+          part(d as string);
+          break;
+        }
+        case 'w':
+        case 'W':
+          if (!NO_FILE.test(fileName())) writes = true;
+          break;
+        case 'r':
+        case 'R':
+          fileName();
+          break;
+        case 'e':
+          runs = true;
+          toLineEnd();
+          break;
+        case 'a':
+        case 'i':
+        case 'c':
+          text();
+          break;
+        case ':':
+        case 'b':
+        case 't':
+        case 'T':
+        case 'v':
+          word();
+          break;
+        case 'q':
+        case 'Q':
+        case 'l':
+        case 'L':
+          skipBlanks();
+          while (i < n && /[0-9]/.test(s[i] as string)) i += 1;
+          break;
+        case '=':
+        case 'd':
+        case 'D':
+        case 'g':
+        case 'G':
+        case 'h':
+        case 'H':
+        case 'n':
+        case 'N':
+        case 'p':
+        case 'P':
+        case 'x':
+        case 'z':
+        case 'F':
+          break;
+        default:
+          fail();
+      }
+    }
+  } catch {
+    return null;
+  }
+  return { writes, runs };
+}
+
+/**
+ * What an awk command line does: a program that runs a command (`system()`, a pipe into or out of
+ * one, `|&`, `@include`, `@load`) is a command no rule knows, one that prints into a file (`print >
+ * f`, `>> f`, not `/dev/stderr`) writes, and so does `-i inplace`. A program Friday cannot
+ * read (`-f file`, a library given with `-i`, an extension) asks a human. Strings are set aside
+ * first, so a `|` or `>` printed as text (`printf "%s | %s\n"`) is neither.
+ */
+function awkClass(args: readonly string[]): CommandClass {
+  const programs: string[] = [];
+  const operands: string[] = [];
+  let explicit = false;
+  let inPlace = false;
+  for (let k = 0; k < args.length; k += 1) {
+    const a = args[k] as string;
+    if (a === '--') {
+      operands.push(...args.slice(k + 1));
+      break;
+    }
+    const eq = a.indexOf('=');
+    const name = a.startsWith('--') && eq > 0 ? a.slice(0, eq) : a;
+    const value = a.startsWith('--') && eq > 0 ? a.slice(eq + 1) : undefined;
+    if (['-f', '--file', '-E', '--exec', '-l', '--load'].includes(name) || /^-f./.test(a)) return 'unknown';
+    if (name === '-i' || name === '--include') {
+      const lib = value ?? args[++k] ?? '';
+      if (lib !== 'inplace') return 'unknown';
+      inPlace = true;
+    } else if (name === '-e' || name === '--source') {
+      explicit = true;
+      programs.push(value === undefined ? (args[++k] ?? '') : unquote(value));
+    } else if (['-v', '-F', '--assign', '--field-separator'].includes(name) && value === undefined) k += 1;
+    else if (!a.startsWith('-') || a === '-') operands.push(a);
+  }
+  if (!explicit && operands.length > 0) programs.push(operands[0] as string);
+  let writes = inPlace;
+  for (const p of programs) {
+    const bare = p.replace(/"(?:[^"\\]|\\.)*"/g, (m) => (NO_FILE.test(m.slice(1, -1)) ? 'NOWHERE' : '"S"'));
+    if (
+      /\bsystem\s*\(/.test(bare) ||
+      /\|&/.test(bare) ||
+      /\|\s*getline\b/.test(bare) ||
+      /\bprintf?\b[^;}]*?(?<!\|)\|(?!\|)/.test(bare) ||
+      /@(?:include|load)\b/.test(bare)
+    )
+      return 'unknown';
+    // `[>\s]*` in the look-ahead: backing off to a single `>` of `>>` must not hide the target.
+    if (/\bprintf?\b[^;}]*?>{1,2}(?![>\s]*NOWHERE\b)/.test(bare)) writes = true;
+  }
+  return writes ? 'file.write' : 'read.local';
 }
 
 export interface CommandClassification {
@@ -791,7 +1169,12 @@ function expandedSegments(command: string, depth = 0, shell?: Shell): string[] {
   return splitSegments(command, shell).flatMap((s) => {
     if (depth >= 8) return [s];
     const inner = wrappedCommand(s);
-    if (inner !== null) return expandedSegments(inner, depth + 1, wrapperShell(s));
+    if (inner !== null) {
+      // A variable set in front of the shell (`BASH_ENV=./x bash -c ls`) reaches what it runs: the
+      // wrapper is judged too, with the variable.
+      const runs = expandedSegments(inner, depth + 1, wrapperShell(s));
+      return setsCodeVariable(s) ? [s, ...runs] : runs;
+    }
     const x = xargsCommand(s);
     // What `xargs` runs is judged in its place; `xargs` that runs its input is judged as written.
     if (x !== null) return 'run' in x ? expandedSegments(x.run, depth + 1, shell) : [s];
@@ -1188,11 +1571,18 @@ function partsOf(segment: string, depth: number, shell?: Shell): string[] {
   // A negation runs what it negates (`! rm -rf x` in a POSIX shell, `-not (Test-Path x)`).
   const negated = /^(!|-not\b)\s*([\s\S]*)$/i.exec(t);
   if (negated) return negated[2] ? partsOf(negated[2], depth + 1, shell) : [];
+  // cmd's `@` only keeps the command from being echoed: `@del /s /q x` deletes. In PowerShell `@`
+  // opens an array, a hashtable or a here-string.
+  if (shell !== 'powershell' && /^@[A-Za-z]/.test(t)) return partsOf(t.slice(1), depth + 1, shell);
   const call = isCall(t);
   // A PowerShell expression begins with a variable; in a POSIX shell `$x -rf build` runs whatever
   // `$x` holds, a command no rule knows (LESSONS D-45).
   const expression = shell === 'powershell' && t.startsWith('$');
   if (!call && expression && !t.startsWith('$(')) {
+    // A variable that loads code (`$env:NODE_OPTIONS = '--require ./x.js'`) changes what the
+    // commands after it run: the assignment itself is judged, as a command no rule knows.
+    const env = /^\$env:([A-Za-z_]\w*)\s*[-+]?=/i.exec(t);
+    if (env && CODE_VARIABLES.test(env[1] as string)) return [segment];
     const assign = /^\$[\w:.]*(?:\[[^\]]*\])?\s*[-+*/%]?=\s*([\s\S]*)$/.exec(t);
     if (assign) return expandedSegments(assign[1] as string, depth + 1, shell);
     const within = /^\$\w+\s+in\s+([\s\S]*)$/i.exec(t);
@@ -1217,7 +1607,15 @@ function partsOf(segment: string, depth: number, shell?: Shell): string[] {
   }
   // An expression, a value, a string PowerShell only prints, or a redirection left after a
   // construct (`done < files.txt`) runs nothing beyond its brackets; a write is judged on its own.
-  if (!frame || expression || REDIRECTS.test(frame) || VALUE.test(frame) || PRINTED.test(frame) || OPERATOR.test(frame))
+  if (
+    !frame ||
+    expression ||
+    REDIRECTS.test(frame) ||
+    VALUE.test(frame) ||
+    PRINTED.test(frame) ||
+    OPERATOR.test(frame) ||
+    (/^[@$]?[({]/.test(t) && AFTER_VALUE.test(frame))
+  )
     return inner;
   return frame === t ? [segment] : [frame, ...inner];
 }
@@ -1226,10 +1624,18 @@ function partsOf(segment: string, depth: number, shell?: Shell): string[] {
 const REDIRECTS = /^(?:[0-9&*]?[<>]{1,3}&?\s*(?:"[^"]*"|'[^']*'|[^\s<>&]+)\s*)+$/;
 
 /**
- * The continuation of an expression: an operator (`-gt 0`), an array or hashtable (`@( … )`), or a
- * member of what a bracket returned (`.Length`). A program path (`./x`, `/bin/rm`) is none of these.
+ * The continuation of an expression: an operator (`-gt 0`) or an array or hashtable (`@( … )`). A
+ * program path (`./x`, `/bin/rm`) is none of these.
  */
-const OPERATOR = /^(-[a-z]+\b|[@,+*=]|\.[A-Za-z_])/i;
+const OPERATOR = /^(-[a-z]+\b|[@,+=])/i;
+
+/**
+ * What can only follow a value in brackets: a member of what it returned (`(Get-Content x).Length`)
+ * or arithmetic (`(1..3) * 2`). Judged so only after a bracket: a segment that begins with a dotted
+ * name runs a program (`.venv/bin/python -c …`, `.git/hooks/pre-commit` passed as reads), and one
+ * that begins with `*` runs the first file the pattern matches.
+ */
+const AFTER_VALUE = /^(\.[A-Za-z_]|\*)/;
 
 /** A literal value: a number, a string without variables, `$true`, `$false`, `$null`. */
 const VALUE = /^(-?\d+(\.\d+)?|'[^']*'|"[^"$]*"|\$(true|false|null))$/i;
@@ -1446,7 +1852,9 @@ function writtenBy(cmd: string, args: readonly string[]): string[] | null {
   if (cmd === 'chmod' || cmd === 'chown') return named.length >= 2 ? named.slice(1) : null;
   if (cmd === 'sed') {
     if (args.some((a) => /^(?:-e|-f|--expression|--file)(?:=|$)/.test(a) || /^-[a-z]*[ef]$/i.test(a))) return null;
-    // The first word is the script.
+    // The first word is the script; where its `w` writes, or what its `e` runs, is not named here.
+    const script = sedEffects(named[0] ?? '');
+    if (!script || script.writes || script.runs) return null;
     return named.length >= 2 ? named.slice(1) : null;
   }
   return null;
@@ -1494,7 +1902,9 @@ export function shellWrites(command: string, shell?: Shell): ShellWrites {
       continue;
     }
     const named = [...redirected];
-    if (classifySegment(seg) === 'file.write') {
+    const cls = classifySegment(seg);
+    // A sed or awk whose script Friday cannot read, or which runs a command, may edit files as well.
+    if (cls === 'file.write' || (cls === 'unknown' && (cmd === 'sed' || cmd === 'awk'))) {
       const args = writtenBy(cmd, ws.slice(1));
       if (args === null) return { paths: [], opaque: true };
       named.push(...args);
