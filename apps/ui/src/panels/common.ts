@@ -355,7 +355,8 @@ export function plannerState(brain: BrainStatusView | null | undefined): Planner
   // steps of that one (an Anthropic key) were named to people who have Codex, another key, or
   // nothing yet. What they do first is choose.
   if (brain.planners && !brain.choice?.here) {
-    const choose = 'choose who writes your plans (Claude Code, Codex, a key of your own, or a model on this computer)';
+    const choose =
+      'choose who writes your plans (Claude Code, Codex, Antigravity, a key of your own, or a model on this computer)';
     return { ready: false, text: `Friday cannot write plans yet: ${choose}.`, fixes: [choose] };
   }
   const fixes: string[] = [];

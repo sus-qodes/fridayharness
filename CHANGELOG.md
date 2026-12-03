@@ -2,6 +2,16 @@
 
 All notable changes, one section per milestone tag. Format: what changed for someone using or building Friday.
 
+## Unreleased — Claude Code, Codex and Antigravity on equal terms
+
+- **How hard to think reaches Antigravity too.** A task's effort (low, medium, high, chosen by routing since the benchmark routing) went to Claude Code and Codex only. Antigravity now takes it as well (`agy --effort`), although it runs the model its person chose; its own setting stays the fallback.
+- **Codex is found wherever it is installed.** Besides your setting, PATH and OpenAI's installer, Friday now finds the Codex inside OpenAI's VS Code extension (the newest installed version, also in Cursor or Antigravity's editor) and inside an npm install (the `@openai/codex-win32-x64` package's `codex.exe`). An install that has only npm's `codex.cmd` shortcut is still said as such.
+- **Codex has its own card in Agents**, like Claude Code and Antigravity: where it was found, its version, how it is signed in, **Start Codex**, and **Check Codex**, which runs the same check a terminal ran (`harness doctor codex`: the app server answers, the Windows sandbox, the approval policy) and shows each finding with what to do.
+- **A time limit per try for Codex**: 45 minutes of work unless changed, counted only while the computer is awake, in Start an agent and `--time-limit`. A try that hangs ends as the work's trouble, never as Codex failing.
+- **Words name all three**: Getting started, the planner's sign-in message and "choose who writes your plans".
+- Checked live: one real plan written by Codex (18 seconds; it had been tested against a stand-in only).
+- Not changed: "Open in VS Code". On the computer checked, only VS Code registers a link Friday can open.
+
 ## Unreleased — Antigravity, the last part: plans and answers
 
 A person with only Antigravity could have Friday start it for tasks, but Friday could not plan with it, and a question Antigravity answered arrived without its answer.

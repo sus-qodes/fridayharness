@@ -41,6 +41,9 @@ export const routedModelName = (reported: string, routed: string | null | undefi
 /** The sandbox Codex applies to the commands it runs (`thread/start`'s `sandbox`). */
 export type CodexSandbox = 'read-only' | 'workspace-write' | 'danger-full-access';
 
+/** The time limit of one attempt by default: 45 minutes of work (2026-12-03, as for Antigravity). */
+export const DEFAULT_TIME_LIMIT_MIN = 45;
+
 export interface CodexAdapterOptions {
   /** The project's daemon, with the bootstrap token (as Friday's MCP server attaches). */
   bootstrap: DaemonClient;
@@ -55,6 +58,13 @@ export interface CodexAdapterOptions {
   sandbox: CodexSandbox;
   /** Reasoning effort for turns; the host's default otherwise. */
   effort?: string;
+  /**
+   * Minutes of work one attempt may take, counted while the computer is awake (2026-12-03; 45 by
+   * default, as for Antigravity): a try that hangs no longer runs until someone stops it.
+   */
+  timeLimitMinutes?: number;
+  /** How often the time limit is looked at (tests). */
+  tickMs?: number;
   /** The service tier of its threads (`default` is standard speed); the user's own setting otherwise. */
   serviceTier?: string;
   /**
@@ -138,6 +148,9 @@ interface Attempt {
   tools: FridayTool[];
   stopping: boolean;
   done: boolean;
+  /** Work time so far, counted while the computer is awake, and its clock. */
+  awakeMs: number;
+  timer: NodeJS.Timeout | null;
 }
 
 /** What `thread/start` and `thread/resume` answer (0.162.1). */
@@ -416,9 +429,12 @@ export class CodexAdapter {
       tools,
       stopping: false,
       done: false,
+      awakeMs: 0,
+      timer: null,
     };
     rpc = a.rpc;
     this.#attempts.set(p.run_id, a);
+    this.#tick(a);
     void proc.exited.then((o) => {
       a.rpc.close(`it exited (${o.exit_code ?? o.signal ?? o.spawn_error ?? 'unknown'})`);
       if (!a.done && !a.stopping) void this.#lost(a, o.stderr || o.spawn_error || 'the host exited');
@@ -875,6 +891,42 @@ export class CodexAdapter {
     await stopped.catch((e: Error) => this.#log(`worker cleanup failed: ${e.message}`));
   }
 
+  /**
+   * The attempt's time limit, counted while the computer is awake: each look adds the time since the
+   * last one, but never more than two looks' worth, so a night asleep is not hours of work.
+   */
+  #tick(a: Attempt): void {
+    const every = this.opts.tickMs ?? 5000;
+    const limit = (this.opts.timeLimitMinutes ?? DEFAULT_TIME_LIMIT_MIN) * 60_000;
+    let last = Date.now();
+    a.timer = setInterval(() => {
+      const now = Date.now();
+      a.awakeMs += Math.min(Math.max(0, now - last), every * 2);
+      last = now;
+      if (a.awakeMs >= limit && !a.done && !a.stopping) void this.#outOfTime(a, limit);
+    }, every);
+    a.timer.unref?.();
+  }
+
+  /** The try ran out of time: the work's own trouble, never Codex's, so Codex is not benched for it. */
+  async #outOfTime(a: Attempt, limitMs: number): Promise<void> {
+    if (a.done || a.stopping) return;
+    a.done = true;
+    const minutes = Math.round(limitMs / 60_000);
+    const stopped = this.#end(a.runId, true);
+    void this.#link.reports.report(
+      'error',
+      {
+        task_id: a.taskId,
+        run_id: a.runId,
+        message: `Codex stopped: it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent's time limit per try)`,
+        fatal: true,
+      },
+      { ...(a.turns > 0 ? this.#spent(a) : {}), stop: () => stopped },
+    );
+    await stopped.catch((e: Error) => this.#log(`worker cleanup failed: ${e.message}`));
+  }
+
   /** Ends every attempt's host: Friday is not heard, so a cancellation would not reach them (review M8-R02). */
   async #fence(why: string): Promise<void> {
     for (const a of this.#attempts.values()) a.done = true;
@@ -888,6 +940,7 @@ export class CodexAdapter {
       const a = this.#attempts.get(runId);
       if (!a) return;
       a.stopping = true;
+      if (a.timer) clearInterval(a.timer);
       if (cancelled && a.threadId && a.turnId) {
         // A courtesy only: the group ends the work whatever the host does with it (M3.5).
         await a.rpc.request('turn/interrupt', { threadId: a.threadId, turnId: a.turnId }, 1000).catch(() => undefined);

@@ -244,14 +244,18 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
       '--model <name>',
       'opencode: the model that server has, such as qwen2.5:7b; antigravity: a model "agy models" lists (else its own choice)',
     )
-    .option('--time-limit <minutes>', 'antigravity: minutes of work one attempt may take (default 45)')
+    .option('--time-limit <minutes>', 'antigravity, codex: minutes of work one attempt may take (default 45)')
     .action(async (host: string, o: SpawnRunOptions) => {
       if (host !== 'gemini' && o.includeDirectories?.length)
         throw new UsageError('--include-directories is for gemini');
       if (o.modelUrl && host !== 'opencode') throw new UsageError('--model-url is for opencode');
       if (o.model && host !== 'opencode' && host !== 'antigravity')
         throw new UsageError('--model is for opencode and antigravity');
-      if (o.timeLimit !== undefined && host !== 'antigravity') throw new UsageError('--time-limit is for antigravity');
+      if (o.timeLimit !== undefined && host !== 'antigravity' && host !== 'codex')
+        throw new UsageError('--time-limit is for antigravity and codex');
+      const timeLimit = o.timeLimit === undefined ? undefined : Number(o.timeLimit);
+      if (timeLimit !== undefined && (!Number.isInteger(timeLimit) || timeLimit < 1 || timeLimit > 600))
+        throw new UsageError(`--time-limit takes whole minutes from 1 to 600, not ${o.timeLimit}`);
       if (host === 'opencode' && Boolean(o.modelUrl) !== Boolean(o.model))
         throw new UsageError('opencode takes --model-url and --model together');
       if ((o.costClass || o.models) && host !== 'claude-code' && host !== 'codex')
@@ -329,6 +333,7 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
         ...(o.serviceTier ? { serviceTier: o.serviceTier } : {}),
         ...(o.windowsSandbox ? { windowsSandbox: o.windowsSandbox } : {}),
         ...routingOptions(o),
+        ...(timeLimit !== undefined ? { timeLimitMinutes: timeLimit } : {}),
         log: (m) => process.stderr.write(`${m}\n`),
       });
       const reg = await adapter.start();

@@ -66,7 +66,14 @@ export function validateOptions(host: AgentHostName, raw: unknown): AgentOptions
     }
     return out;
   }
-  for (const k of ['model', 'time_limit_minutes']) if (o[k] !== undefined) bad(k);
+  if (o.model !== undefined) bad('model');
+  // A time limit per try: Codex too (2026-12-03); Claude Code keeps its spending limit.
+  if (o.time_limit_minutes !== undefined && o.time_limit_minutes !== null) {
+    const t = o.time_limit_minutes;
+    if (host !== 'codex' || typeof t !== 'number' || !Number.isInteger(t) || t < 1 || t > 600)
+      bad('time_limit_minutes');
+    out.time_limit_minutes = t as number;
+  }
   // The Cursor CLI and Gemini CLI take none of these: their models come from routing too.
   if (host === 'cursor' || host === 'gemini') {
     for (const k of ['effort', 'max_budget_usd', 'sandbox', 'windows_sandbox', 'service_tier', 'cost_class', 'models'])
@@ -134,6 +141,7 @@ export function optionFlags(host: AgentHostName, o: AgentOptions): string[] {
     if (o.time_limit_minutes) flags.push(`--time-limit=${o.time_limit_minutes}`);
   }
   if (host === 'codex') {
+    if (o.time_limit_minutes) flags.push(`--time-limit=${o.time_limit_minutes}`);
     if (o.sandbox) flags.push(`--sandbox=${o.sandbox}`);
     if (o.windows_sandbox) flags.push(`--windows-sandbox=${o.windows_sandbox}`);
     if (o.service_tier) flags.push(`--service-tier=${o.service_tier}`);

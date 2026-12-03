@@ -33,6 +33,8 @@ import { icon } from '../ui/svg.js';
 import { ANTIGRAVITY_ATTACH_NOTE } from './antigravity-setup.js';
 import { actWithError, badge, errorOf, note, panel, pathText, plain, Teardown } from './common.js';
 import { hostBlocksNotice } from './host-blocks.js';
+import { setupChecksView } from './setup-checks.js';
+import { signInLine } from './start-agent.js';
 
 export const PROCESS_POLL_MS = 3000;
 
@@ -241,6 +243,8 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
   );
 
   function renderHosts(hosts: AgentHost[]) {
+    codexHost = hosts.find((x) => x.host === 'codex') ?? null;
+    renderCodex();
     hostsSection.hidden = hosts.some((x) => x.found);
     replace(
       hostsBox,
@@ -642,6 +646,84 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
     );
   }
 
+  // ---- Codex (2026-12-03): Friday starts it for its tasks; this card says what was found and
+  // checks it on request, as the other two cards do. Its check was terminal-only.
+  let codexHost: AgentHost | null = null;
+  let codexChecking = false;
+  const codexBox = h('div', { class: 'pn-codex' });
+  const codexResult = h('div', { class: 'pn-codex-check', aria: { live: 'polite' } });
+  function renderCodex() {
+    const x = codexHost;
+    const said = x?.found ? signInLine(x, 'Codex') : null;
+    replace(
+      codexBox,
+      h(
+        'dl',
+        { class: 'pn-kv' },
+        h('dt', null, 'Found'),
+        h(
+          'dd',
+          null,
+          !x
+            ? 'checking…'
+            : x.found
+              ? `yes${x.version ? `, ${plain(x.version, 60)}` : ''}`
+              : plain(x.reason ?? 'not found', 300),
+        ),
+        x?.path ? h('dt', null, 'Where') : null,
+        x?.path ? h('dd', null, pathText(x.path, 'pn-grow')) : null,
+        said ? h('dt', null, 'Signed in') : null,
+        said ? h('dd', null, said) : null,
+      ),
+      h(
+        'div',
+        { class: 'pn-actions pn-actions-start' },
+        button([icon('play', 14), 'Start Codex'], () => openModal(ctx, { kind: 'start-agent', id: 'codex' }), {
+          class: 'btn btn-primary',
+          disabled: !!x && !x.found,
+        }),
+        button([icon('rework', 14), codexChecking ? 'Checking…' : 'Check Codex'], () => void checkCodex(), {
+          class: 'btn',
+          disabled: codexChecking,
+        }),
+      ),
+      codexResult,
+    );
+  }
+  async function checkCodex() {
+    if (codexChecking) return;
+    codexChecking = true;
+    renderCodex();
+    const r = await actWithError(
+      ctx,
+      'Check Codex',
+      () => ctx.api.codexCheck(),
+      () => undefined,
+    );
+    codexChecking = false;
+    if (td.done) return;
+    if (r) {
+      const said = r.sign_in
+        ? signInLine(
+            {
+              ...(codexHost ?? {
+                host: 'codex',
+                found: true,
+                version: null,
+                supported: true,
+                path: null,
+                reason: null,
+              }),
+              sign_in: r.sign_in as AgentHost['sign_in'],
+            },
+            'Codex',
+          )
+        : null;
+      replace(codexResult, setupChecksView(r.doctor, 'Codex', 'configuration'), said ? note(said) : null);
+    }
+    renderCodex();
+  }
+
   // ---- the drawer
   const claudeSection = h(
     'section',
@@ -674,11 +756,21 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
     hostsSection,
     h('section', { class: 'pn-section' }, h('h3', { class: 'section-title' }, 'Agents'), listState, list),
     claudeSection,
+    h(
+      'section',
+      { class: 'pn-section pn-card' },
+      h('h3', { class: 'section-title' }, 'Codex'),
+      note(
+        'Friday starts Codex for its tasks, signed in as Codex already is on this computer: there is nothing to set up in the project. Check it here when it does not start.',
+      ),
+      codexBox,
+    ),
     antigravitySection,
   );
 
   renderRows();
   renderClaude();
+  renderCodex();
   renderAntigravity();
   td.add(
     ctx.store.subscribe('board', () => {

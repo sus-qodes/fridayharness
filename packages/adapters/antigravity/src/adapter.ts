@@ -134,6 +134,8 @@ interface Attempt {
   conversation: string | null;
   /** A conversation this attempt continues (rework or resume): started fresh once if it cannot be. */
   continuing: string | null;
+  /** The effort this task asks for, else the agent's own (null: Antigravity's default). */
+  effort: string | null;
   freshPrompt: () => Promise<string>;
   group: ProcessGroup;
   proc: InteractiveProcess | null;
@@ -386,6 +388,8 @@ export class AntigravitySpawnAdapter {
         reconnect: true,
         // Antigravity runs the model its person chose for this agent, else its own: routing advises.
         model_control: 'none',
+        // How hard to think comes with each task when Friday chose it (2026-12-03, `agy --effort`).
+        effort_control: 'task',
         resume_session: true,
         hooks: true,
         hook_failure: 'fail-closed',
@@ -488,6 +492,7 @@ export class AntigravitySpawnAdapter {
       cwd: p.working_directory,
       conversation: continuing,
       continuing,
+      effort: p.effort ?? this.opts.effort ?? null,
       freshPrompt: () => this.#prompt(p, true),
       group: this.#groups.create(),
       proc: null,
@@ -574,7 +579,7 @@ export class AntigravitySpawnAdapter {
       'accept-edits',
       ...(a.continuing ? ['--conversation', a.continuing] : []),
       ...(o.model ? ['--model', o.model] : []),
-      ...(o.effort ? ['--effort', o.effort] : []),
+      ...(a.effort ? ['--effort', a.effort] : []),
       // The final answer in Friday's format (status, summary, answer, checks), returned as the
       // result's `structured_output`: a question's whole answer reaches Friday as Claude Code's does.
       '--json-schema',
@@ -721,6 +726,7 @@ export class AntigravitySpawnAdapter {
       continued: Boolean(a.continuing),
     });
     if (a.model) void this.#event(a, 'model.observed', { model: a.model, basis: 'reported' });
+    if (a.effort) void this.#event(a, 'host.effort', { requested: a.effort, accepted: true });
     if (!a.verdict.valid) void this.#lost(a, a.verdict.why, 'turn');
   }
 

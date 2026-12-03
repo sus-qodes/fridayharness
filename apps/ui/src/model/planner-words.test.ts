@@ -44,7 +44,9 @@ describe('why the planner could not plan', () => {
   });
 
   it('says each in a sentence a person can act on, with the provider’s words only where nothing better is known', () => {
-    expect(plannerTroubleWords('sign_in', 'x')).toContain('for Claude Code or Codex: open it once and sign in');
+    expect(plannerTroubleWords('sign_in', 'x')).toContain(
+      'for Claude Code, Codex or Antigravity: open it once and sign in',
+    );
     expect(plannerTroubleWords('sign_in', 'x')).toContain('for a key: store it again in Settings → Planner');
     // A planner held to requests a day says that limit, not "spending".
     expect(

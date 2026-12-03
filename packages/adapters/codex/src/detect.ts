@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export interface CodexInstall {
@@ -28,6 +29,9 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env): CodexInstall {
   if (win && env.LOCALAPPDATA) {
     candidates.push(path.join(env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
   }
+  // Codex installed without being on PATH (2026-12-03): inside an npm install, and the one OpenAI's
+  // VS Code extension carries.
+  if (win) candidates.push(...npmCodex(env), ...extensionCodex(env));
   let shim: string | null = null;
   for (const c of candidates) {
     checked.push(c);
@@ -69,6 +73,52 @@ export function hostEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.Pr
     if (v === undefined || /^FRIDAY_/i.test(k)) continue;
     if (SECRET_NAME.test(k) && !CODEX_OWN.has(k.toUpperCase())) continue;
     out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * The Windows executable inside a global npm install of Codex: npm puts its platform package
+ * (`@openai/codex-win32-x64`, which holds `vendor/x86_64-pc-windows-msvc/bin/codex.exe` in 0.173.0)
+ * under the package, or beside it.
+ */
+export function npmCodex(env: NodeJS.ProcessEnv = process.env): string[] {
+  const appData = env.APPDATA;
+  if (!appData) return [];
+  const modules = path.join(appData, 'npm', 'node_modules', '@openai');
+  const exe = ['vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe'];
+  return [
+    path.join(modules, 'codex', 'node_modules', '@openai', 'codex-win32-x64', ...exe),
+    path.join(modules, 'codex-win32-x64', ...exe),
+  ];
+}
+
+/** `major.minor.patch` of an extension folder's name, for picking the newest. */
+const versionParts = (name: string) => (/-(\d+)\.(\d+)\.(\d+)/.exec(name) ?? []).slice(1, 4).map(Number);
+
+/**
+ * The Codex executable OpenAI's VS Code extension carries (`openai.chatgpt-<version>-win32-x64`,
+ * seen on 2026-12-03 at `bin/windows-x86_64/codex.exe`), in VS Code and the editors built on it:
+ * the newest installed version's first.
+ */
+export function extensionCodex(env: NodeJS.ProcessEnv = process.env): string[] {
+  const home = env.USERPROFILE ?? env.HOME ?? os.homedir();
+  const out: string[] = [];
+  for (const editor of ['.vscode', '.vscode-insiders', '.cursor', '.antigravity']) {
+    const dir = path.join(home, editor, 'extensions');
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir).filter((n) => /^openai\.chatgpt-\d+\.\d+\.\d+.*-win32-x64$/i.test(n));
+    } catch {
+      continue;
+    }
+    names.sort((a, b) => {
+      const x = versionParts(a);
+      const y = versionParts(b);
+      for (let i = 0; i < 3; i += 1) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+      return 0;
+    });
+    for (const n of names) out.push(path.join(dir, n, 'bin', 'windows-x86_64', 'codex.exe'));
   }
   return out;
 }

@@ -99,7 +99,8 @@ describe('agent key prefill', () => {
       host: 'codex',
       agent_key: 'codex-1',
       role: 'developer',
-      options: { sandbox: 'workspace-write' },
+      // A time limit per try, 45 minutes unless changed (2026-12-03).
+      options: { sandbox: 'workspace-write', time_limit_minutes: 45 },
       autostart: true,
     });
     // Neither a model, nor the models and cost class the dialog no longer asks for.
@@ -159,7 +160,13 @@ describe('agent key prefill', () => {
         options: { sandbox: 'read-only', effort: 'weird', service_tier: 'priority' },
       }),
     );
-    expect(cx.codex).toEqual({ sandbox: 'read-only', windows_sandbox: '', effort: '', service_tier: 'priority' });
+    expect(cx.codex).toEqual({
+      sandbox: 'read-only',
+      windows_sandbox: '',
+      effort: '',
+      service_tier: 'priority',
+      time_limit: '45',
+    });
   });
 });
 

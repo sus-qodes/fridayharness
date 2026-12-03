@@ -52,7 +52,14 @@ function codex(
   td: TestDaemon,
   agent: string,
   script: Script,
-  opts: { harnessKey?: string; dir?: string; bootstrap?: DaemonClient; stateDir?: string; effort?: string } = {},
+  opts: {
+    harnessKey?: string;
+    dir?: string;
+    bootstrap?: DaemonClient;
+    stateDir?: string;
+    effort?: string;
+    timeLimitMinutes?: number;
+  } = {},
 ) {
   const sent: string[] = [];
   const dir = opts.dir ?? path.join(ws().root, `codex-${agent}`);
@@ -75,6 +82,7 @@ function codex(
     hostEnv: { ...process.env, FAKE_CODEX_SCRIPT: scriptFile, FAKE_CODEX_LOG: log, FAKE_CODEX_WORK: work },
     sandbox: 'workspace-write',
     ...(opts.effort ? { effort: opts.effort } : {}),
+    ...(opts.timeLimitMinutes !== undefined ? { timeLimitMinutes: opts.timeLimitMinutes, tickMs: 50 } : {}),
     ...(opts.harnessKey ? { harnessKey: opts.harnessKey } : {}),
     // FRIDAY_TEST_DEBUG=1 shows what the adapter saw.
     ...(process.env.FRIDAY_TEST_DEBUG ? { log: (m: string) => console.error(`[${agent}] ${m}`) } : {}),
@@ -138,6 +146,30 @@ const lastTotal = (c: ReturnType<typeof codex>) =>
     .entries()
     .filter((e) => e.tokenUsage)
     .at(-1)?.tokenUsage as Record<string, number> | undefined;
+
+it('stops a try that runs past its time limit, as the work’s trouble and not Codex’s (2026-12-03)', async () => {
+  const td = await startTestDaemon(ws(), { git: true, brain: false });
+  // A turn that never ends: no final step.
+  const c = codex(td, 'cx-slow', { turns: [[{ op: 'message', text: 'thinking…' }]] }, { timeLimitMinutes: 0.01 });
+  await c.adapter.start();
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'A task that never ends',
+    ready: true,
+    scope: { write: ['src/**'], read: [] },
+  });
+  await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'cx-slow' });
+  const error = await eventually(
+    () =>
+      td.daemon.state.store
+        .readByRef(td.project.project_id, 'task', task.task_id, { types: ['agent.event'] })
+        .map((e) => e.payload as { event_type?: string; message?: string; failure?: unknown })
+        .find((p) => p.event_type === 'error'),
+    Boolean,
+    'the time limit',
+  );
+  expect(error?.message).toMatch(/ran out of time: \d+ minutes? of work without finishing/);
+  expect(error?.failure).toBeUndefined();
+});
 
 it('carries high effort for a cross-module architecture task into its Codex turn', async () => {
   const td = await startTestDaemon(ws(), { git: true, brain: false });

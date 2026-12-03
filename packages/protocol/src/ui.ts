@@ -778,6 +778,20 @@ export interface AntigravitySetupResult {
   } | null;
 }
 
+/**
+ * `GET …/agent-setup/codex` (2026-12-03): `harness doctor codex --json` (or `{ error }`), and how
+ * Codex is signed in on this computer (`AgentHost.sign_in`'s words), never by starting it.
+ */
+export interface CodexCheckResult {
+  doctor: {
+    achieved?: string;
+    checks?: { id: string; status: string; message?: string; fix?: string }[];
+    error?: string;
+    [key: string]: unknown;
+  } | null;
+  sign_in: string | null;
+}
+
 /** `GET …/files?dir=`: one level of the tracked files (plan §5.11). */
 export interface FilesListing {
   dir: string;

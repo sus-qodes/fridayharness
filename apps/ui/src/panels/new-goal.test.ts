@@ -88,7 +88,7 @@ describe('new goal enabling rules', () => {
       }),
     );
     expect(fresh.plannerText).toBe(
-      'Friday cannot write plans yet: choose who writes your plans (Claude Code, Codex, a key of your own, or a model on this computer).',
+      'Friday cannot write plans yet: choose who writes your plans (Claude Code, Codex, Antigravity, a key of your own, or a model on this computer).',
     );
     // A person who chose one is told its own next step, as before.
     const chosen = goalFormState(

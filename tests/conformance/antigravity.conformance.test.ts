@@ -98,6 +98,7 @@ interface AgyConformanceSubject extends Omit<ConformanceSubject, 'attach'> {
     agentKey?: string;
     timeLimitMinutes?: number;
     env?: Record<string, string>;
+    effort?: string;
   }): Promise<AgySubject>;
 }
 
@@ -142,6 +143,7 @@ async function subject(
           ...(o.env ?? {}),
         },
         hookLauncher: bundledHookPath(),
+        ...(o.effort ? { effort: o.effort } : {}),
         ...(o.timeLimitMinutes !== undefined ? { timeLimitMinutes: o.timeLimitMinutes, tickMs: 50 } : {}),
         workDir: path.join(dir, 'attempts'),
         // FRIDAY_TEST_DEBUG=1 shows what the adapter saw and said.
@@ -355,6 +357,31 @@ describe('harness conformance: Antigravity in spawn mode, what is particular to 
     const claim = s.td.daemon.state.q.findRun(start.run_id)?.claim as { summary: string; answer_preview?: string };
     expect(claim.summary).toBe('Explained where prices are rounded.');
     expect(claim.answer_preview).toBe(ANSWER);
+  });
+
+  it('takes the effort routing chose for the task over its own (2026-12-03)', async () => {
+    const s = await subject(
+      { turns: [[{ final: { status: 'completed', summary: 'mapped it', checks: [] } }]] },
+      { git: true },
+    );
+    const h = await s.attach({ agentKey: 'ag-7', effort: 'low' });
+    const task = await s.td.operator.post<TaskView>(s.td.operator.projectPath('/tasks'), {
+      summary: 'Design a staged migration from synchronous queue writes to a transactional outbox',
+      kind: 'research',
+      role: 'architecture',
+      ready: true,
+      scope: { write: [], read: ['**'] },
+      acceptance_criteria: ['Identify the write boundary, replay handling, and rollback plan'],
+    });
+    await s.td.operator.post(s.td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'ag-7' });
+    await h.waitFor('task.start', 30_000);
+    const first = await eventually(
+      () => h.entries().find((e) => e.args) as { args: string[] } | undefined,
+      Boolean,
+      'the session to start',
+    );
+    const args = first?.args ?? [];
+    expect(args[args.indexOf('--effort') + 1]).toBe('high');
   });
 
   it('stops a session whose first tool call no Friday hook judged', async () => {

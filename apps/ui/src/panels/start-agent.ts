@@ -92,6 +92,8 @@ export interface AgentForm {
     windows_sandbox: '' | 'elevated' | 'unelevated';
     effort: CodexEffort;
     service_tier: '' | 'default' | 'priority';
+    /** Minutes per try, as typed (2026-12-03). */
+    time_limit: string;
   };
   /** `model`: '' for Antigravity's own choice; `time_limit`: minutes per try, as typed. */
   antigravity: { model: string; effort: AntigravityEffort; time_limit: string };
@@ -132,7 +134,13 @@ export function defaultForm(host: HostName, taken: Iterable<string>): AgentForm 
     role: 'developer',
     autostart: true,
     claude: { effort: '', limit: 'set', max_budget_usd: String(BUDGET.default) },
-    codex: { sandbox: 'workspace-write', windows_sandbox: '', effort: '', service_tier: '' },
+    codex: {
+      sandbox: 'workspace-write',
+      windows_sandbox: '',
+      effort: '',
+      service_tier: '',
+      time_limit: String(TIME_LIMIT.default),
+    },
     antigravity: { model: '', effort: '', time_limit: String(TIME_LIMIT.default) },
   };
 }
@@ -160,6 +168,7 @@ export function formOfProfile(p: AgentProfile): AgentForm {
       windows_sandbox: oneOf(o.windows_sandbox, ['elevated', 'unelevated'] as const, ''),
       effort: oneOf(o.effort, ['minimal', 'low', 'medium', 'high'] as const, ''),
       service_tier: oneOf(o.service_tier, ['default', 'priority'] as const, ''),
+      time_limit: String(typeof o.time_limit_minutes === 'number' ? o.time_limit_minutes : TIME_LIMIT.default),
     },
     antigravity: {
       model: typeof o.model === 'string' ? o.model : '',
@@ -176,9 +185,12 @@ export function formErrors(form: AgentForm): {
   time_limit?: string;
 } {
   const errors: { agent_key?: string; role?: string; max_budget_usd?: string; time_limit?: string } = {};
-  if (form.host === 'antigravity') {
-    const t = Number(form.antigravity.time_limit);
-    if (!form.antigravity.time_limit.trim() || !Number.isInteger(t) || t < TIME_LIMIT.min || t > TIME_LIMIT.max)
+  // A time limit per try: Antigravity's, and Codex's (2026-12-03).
+  const typed =
+    form.host === 'antigravity' ? form.antigravity.time_limit : form.host === 'codex' ? form.codex.time_limit : null;
+  if (typed !== null) {
+    const t = Number(typed);
+    if (!typed.trim() || !Number.isInteger(t) || t < TIME_LIMIT.min || t > TIME_LIMIT.max)
       errors.time_limit = `whole minutes from ${TIME_LIMIT.min} to ${TIME_LIMIT.max}`;
   }
   if (!AGENT_KEY_RE.test(form.agent_key))
@@ -205,6 +217,7 @@ export function formOptions(form: AgentForm): AgentOptions {
     if (form.codex.windows_sandbox) options.windows_sandbox = form.codex.windows_sandbox;
     if (form.codex.effort) options.effort = form.codex.effort;
     if (form.codex.service_tier) options.service_tier = form.codex.service_tier;
+    options.time_limit_minutes = Number(form.codex.time_limit);
   } else if (form.host === 'antigravity') {
     if (form.antigravity.model) options.model = form.antigravity.model;
     if (form.antigravity.effort) options.effort = form.antigravity.effort;
@@ -540,6 +553,20 @@ export function startAgentModal(
           form.codex.service_tier = v;
         },
       );
+      const minutes = input({
+        type: 'number',
+        value: form.codex.time_limit,
+        min: String(TIME_LIMIT.min),
+        max: String(TIME_LIMIT.max),
+        step: '1',
+      });
+      minutes.addEventListener('input', () => {
+        form.codex.time_limit = minutes.value;
+        update();
+      });
+      timeField = field('Time limit per try (minutes)', minutes, {
+        hint: 'Friday stops a try that works longer, counting only while this computer is awake.',
+      });
       optionsBox.replaceChildren(
         h(
           'div',
@@ -548,6 +575,7 @@ export function startAgentModal(
           field('Windows sandbox', windows, { hint: 'on Windows only' }).el,
           field('Effort', effort).el,
           field('Service tier', tier).el,
+          timeField.el,
         ),
       );
     }

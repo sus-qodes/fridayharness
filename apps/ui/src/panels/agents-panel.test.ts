@@ -514,6 +514,55 @@ describe('agents drawer', () => {
     d.destroy();
   });
 
+  it('shows Codex on its own card, starts it, and checks it on request (2026-12-03)', async () => {
+    const ctx = makeContext({
+      answers: {
+        'GET /agent-hosts': {
+          hosts: [
+            {
+              host: 'codex',
+              found: true,
+              version: '0.173.0',
+              supported: true,
+              path: 'C:/Users/me/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe',
+              reason: null,
+              sign_in: 'subscription',
+            },
+          ],
+        },
+        'GET /agent-processes': { processes: [], profiles: [] },
+        'GET /agent-setup/codex': {
+          doctor: {
+            achieved: 'L2',
+            checks: [
+              { id: 'codex', status: 'ok', message: 'codex.exe (0.173.0)' },
+              {
+                id: 'codex.sandbox',
+                status: 'warn',
+                message: 'the elevated sandbox needs an administrator',
+                fix: 'use Unelevated',
+              },
+            ],
+          },
+          sign_in: 'subscription',
+        },
+      },
+    });
+    const d = agentsDrawer(ctx, { kind: 'agents' });
+    await vi.advanceTimersByTimeAsync(0);
+    const card = d.el.querySelector('.pn-codex')?.closest('section') as HTMLElement;
+    expect(card.textContent).toContain('Friday starts Codex for its tasks');
+    expect(card.textContent).toContain('yes, 0.173.0');
+    expect(card.textContent).toContain('Signed in with a subscription');
+    buttonBy(card, 'Check Codex').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.transport.to('GET', '/agent-setup/codex')).toHaveLength(1);
+    expect(card.textContent).toContain('the elevated sandbox needs an administrator');
+    buttonBy(card, 'Start Codex').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent', id: 'codex' });
+    d.destroy();
+  });
+
   it('starts Antigravity or connects it from its own card', async () => {
     const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': { processes: [], profiles: [] } } });
     const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });

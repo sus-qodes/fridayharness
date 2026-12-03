@@ -40,7 +40,7 @@ export function plannerTrouble(kind: string | null, why: string | null | undefin
 export function plannerTroubleWords(trouble: PlannerTrouble, why: string | null | undefined): string {
   switch (trouble) {
     case 'sign_in':
-      return 'The planner is not signed in, or its key was refused. Sign in to it (for Claude Code or Codex: open it once and sign in; for a key: store it again in Settings → Planner), then try again.';
+      return 'The planner is not signed in, or its key was refused. Sign in to it (for Claude Code, Codex or Antigravity: open it once and sign in; for a key: store it again in Settings → Planner), then try again.';
     case 'limit':
       return 'The planner reached a usage limit. It can be asked again once the limit resets.';
     case 'not_set_up':

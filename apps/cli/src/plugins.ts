@@ -24,6 +24,7 @@ import { createAgentLauncher } from './agent-launcher.js';
 import { antigravitySetupExtension } from './antigravity-setup-ext.js';
 import { claudeSetupExtension } from './claude-setup-ext.js';
 import { doctorCodex, registerSpawnRun } from './codex.js';
+import { codexCheckExtension } from './codex-check-ext.js';
 import { type GlobalOptions, out, project, UsageError } from './context.js';
 import { extraDoctorChecks, renderDoctor } from './doctor.js';
 import { materializeFixtureShop } from './fixture.js';
@@ -358,6 +359,7 @@ if (!registered) {
     createAgentLauncher(),
     claudeSetupExtension(),
     antigravitySetupExtension(),
+    codexCheckExtension(),
   );
   commandPlugins.push(registerHarness, registerFixture);
   extraDoctorChecks.push(async (ref) => {

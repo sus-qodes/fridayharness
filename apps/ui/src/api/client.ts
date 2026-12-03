@@ -17,6 +17,7 @@ import type {
   BrainStatusView,
   ClaudeSetupPlan,
   ClaudeSetupResult,
+  CodexCheckResult,
   ContextExplanation,
   ContextPacket,
   ContinueResult,
@@ -811,6 +812,11 @@ export class FridayApi {
 
   antigravitySetupApply(agentKey: string): Promise<AntigravitySetupResult> {
     return this.post('/agent-setup/antigravity', { agent_key: agentKey }, { timeoutMs: TIMEOUTS.setup });
+  }
+
+  /** Codex's own check (2026-12-03): where it was found, whether it answers, its sandbox, its sign-in. */
+  codexCheck(): Promise<CodexCheckResult> {
+    return this.get('/agent-setup/codex', { timeoutMs: TIMEOUTS.setup });
   }
 
   // ---- preferences: the project's copy, which outlives the page's origin (plan §6 rule 8)

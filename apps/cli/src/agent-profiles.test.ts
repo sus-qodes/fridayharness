@@ -81,7 +81,11 @@ describe('an Antigravity agent Friday starts (2026-12-02)', () => {
     for (const other of [{ max_budget_usd: 5 }, { sandbox: 'read-only' }, { models: ['x'] }, { cost_class: 'free' }])
       expect(() => validateOptions('antigravity', other), JSON.stringify(other)).toThrow(/not valid for antigravity/);
     // Nobody else takes its options.
-    expect(() => validateOptions('codex', { time_limit_minutes: 30 })).toThrow(/time_limit_minutes/);
+    // Codex takes a time limit per try too (2026-12-03); Claude Code keeps its spending limit.
+    expect(validateOptions('codex', { time_limit_minutes: 30 })).toMatchObject({ time_limit_minutes: 30 });
+    expect(optionFlags('codex', { time_limit_minutes: 30 })).toContain('--time-limit=30');
+    expect(() => validateOptions('codex', { time_limit_minutes: 0 })).toThrow(/time_limit_minutes/);
+    expect(() => validateOptions('claude-code', { time_limit_minutes: 30 })).toThrow(/time_limit_minutes/);
     expect(() => validateOptions('claude-code', { model: 'x' })).toThrow(/model/);
   });
 

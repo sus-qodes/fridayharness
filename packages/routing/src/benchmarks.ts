@@ -117,6 +117,15 @@ export function benchmarkOrder(
   return ranked;
 }
 
+/** The hosts Friday tells how hard to think for each task: Antigravity's `--effort` too, from 2026-12-03. */
 export function supportsTaskEffort(harness: string | null): boolean {
-  return harness === 'codex' || harness === 'claude-code';
+  return harness === 'codex' || harness === 'claude-code' || harness === 'antigravity';
+}
+
+/**
+ * A host that runs the model its person chose (Antigravity) still takes the task's effort when it
+ * declared `effort_control: "task"`: how hard to think does not depend on which model thinks.
+ */
+export function effortWithoutModelBinding(harness: string | null): boolean {
+  return harness === 'antigravity';
 }

@@ -1,4 +1,4 @@
-import { benchmarkOrder, supportsTaskEffort, type TaskEffort } from './benchmarks.js';
+import { benchmarkOrder, effortWithoutModelBinding, supportsTaskEffort, type TaskEffort } from './benchmarks.js';
 import { type ReadinessAssessment, readinessReasonCode } from './readiness.js';
 import type { ModelRecord } from './registry.js';
 import { canonicalRole, ROLE_REGISTRY_SOURCE, type RoleRegistry, type RoleRegistryCandidate } from './role-registry.js';
@@ -381,7 +381,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
       !d.blocked &&
       (d.model || d.source === 'assignment') &&
       supportsTaskEffort(host) &&
-      ((binding && input.effort_control === 'task') || input.vendor === null)
+      (((binding || effortWithoutModelBinding(host)) && input.effort_control === 'task') || input.vendor === null)
     ) {
       d.effort = effortPolicy.effort;
       d.effort_reason = effortPolicy.reason;
