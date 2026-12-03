@@ -39,7 +39,9 @@ import path from 'node:path';
 import { SPAWN_RUN_ENV, ToolEndpoints } from '@friday/adapter-claude';
 import {
   AttemptStops,
+  answerOf,
   classifyHostFailure,
+  FINAL_SCHEMA,
   type GenericHarnessClient,
   type HarnessDescriptor,
   type HostFailureSite,
@@ -545,7 +547,7 @@ export class AntigravitySpawnAdapter {
     };
     const prompt = continuing
       ? // Why it continues: the human's decision, or why verification refused the claim.
-        `${p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.'}\n\nWhen you are done, end again with one last message that is only the JSON object with status and summary (and blocked_reason when blocked).`
+        `${p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.'}\n\nWhen you are done, give your final answer again in the structured format you were given.`
       : await this.#prompt(p, true);
     const go = () => {
       if (a.done || a.stopping) return;
@@ -573,6 +575,10 @@ export class AntigravitySpawnAdapter {
       ...(a.continuing ? ['--conversation', a.continuing] : []),
       ...(o.model ? ['--model', o.model] : []),
       ...(o.effort ? ['--effort', o.effort] : []),
+      // The final answer in Friday's format (status, summary, answer, checks), returned as the
+      // result's `structured_output`: a question's whole answer reaches Friday as Claude Code's does.
+      '--json-schema',
+      this.#schemaFile(a),
     ];
     a.turnEnded = false;
     a.current = null;
@@ -600,6 +606,13 @@ export class AntigravitySpawnAdapter {
       if (a.continuing && !a.verdict) return void this.#fresh(a, why);
       void this.#lost(a, why);
     });
+  }
+
+  /** The attempt's copy of Friday's final-answer schema, for `--json-schema` (a file: no quoting on any shell). */
+  #schemaFile(a: Attempt): string {
+    const file = path.join(a.dir, 'final-schema.json');
+    if (!existsSync(file)) writeFileSync(file, JSON.stringify(FINAL_SCHEMA));
+    return file;
   }
 
   /** One user message on the session's standard input (stream-json). */
@@ -770,7 +783,7 @@ export class AntigravitySpawnAdapter {
           a.turnEnded = false;
           this.#say(
             a,
-            `${items.map((i) => relayedMessage(i)).join('\n\n')}\n\nWhen you are done, end again with one last message that is only the JSON object with status and summary (and blocked_reason when blocked).`,
+            `${items.map((i) => relayedMessage(i)).join('\n\n')}\n\nWhen you are done, give your final answer again in the structured format you were given.`,
           );
           return;
         }
@@ -822,7 +835,10 @@ export class AntigravitySpawnAdapter {
         spent,
       );
     } else if (status === 'SUCCESS') {
-      const final = finalFrom(str(r.response) ?? '');
+      // The structured answer Antigravity was asked for, else what its last message said.
+      const structured = r.structured_output;
+      const final =
+        structured && typeof structured === 'object' ? parseFinal(structured) : finalFrom(str(r.response) ?? '');
       if (final.status === 'blocked') {
         void reports.report(
           'result',
@@ -852,6 +868,8 @@ export class AntigravitySpawnAdapter {
               .filter((x) => !x.replaceAll('\\', '/').startsWith(`${SPAWN_PLUGIN_DIR}/`))
               .slice(0, 200),
             checks: final.checks,
+            // A question's answer: the field it was asked for, else what the session last wrote.
+            ...answerOf(final, str(r.response) ?? ''),
           },
           spent,
         );

@@ -100,3 +100,26 @@ describe('who writes the plans, in words (2026-11-17)', () => {
     expect(keyWords('something new')).toBe('something new');
   });
 });
+
+describe('planning with Antigravity (2026-12-03)', () => {
+  it('says Antigravity reads the project, and names a model only when one was picked', async () => {
+    const { plannerWords } = await import('./planner-words.js');
+    expect(plannerWords({ provider: 'antigravity', model: 'auto' })).toBe(
+      'Antigravity, reading your project, through your Antigravity sign-in',
+    );
+    expect(plannerWords({ provider: 'antigravity', model: 'gemini-4-hydrogen-high' })).toContain(
+      'in Antigravity, reading your project',
+    );
+  });
+
+  it('offers 20 plans a day for Antigravity, 50 for the others, and says a plan takes minutes there', async () => {
+    const { requestsFor } = await import('../panels/planner-choices.js');
+    const { planningWords } = await import('../nodes/goal-node.js');
+    expect(requestsFor('antigravity')).toBe(20);
+    expect(requestsFor('codex')).toBe(50);
+    expect(planningWords(true)).toBe(
+      'Antigravity is reading your project and writing the plan. It usually takes 1 to 3 minutes; you review it before anything starts.',
+    );
+    expect(planningWords(false)).toContain('10 to 30 seconds');
+  });
+});

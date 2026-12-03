@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { evaluateSensitive } from '@friday/policy';
+import { canonicalize, evaluateSensitive } from '@friday/policy';
 import { actionFromTool, stripHookPayload } from './actions.js';
 import { claudeHookOutput } from './hosts/claude-code.js';
 import { failureJudgment, wireHook, wireHost } from './hosts/common.js';
@@ -179,6 +179,34 @@ function importedFromCursor(raw: Record<string, unknown>, env: NodeJS.ProcessEnv
   return 0;
 }
 
+/**
+ * The judgment for a session that may only read its own folder (`FRIDAY_READ_ONLY_SESSION`): a read,
+ * a search or a listing inside it passes unless the path is a sensitive one (secrets, Friday's own
+ * state); every other call is refused, Friday's own tools included, since such a session has none.
+ * Events other than a tool call get nothing.
+ */
+export function readOnlyJudgment(
+  input: ReturnType<ReturnType<typeof hostModule>['normalize']>,
+  env: NodeJS.ProcessEnv,
+): HookJudgment {
+  if (input.host_event !== 'PreToolUse') return { decision: 'none' };
+  const refuse = (why: string): HookJudgment => ({
+    decision: 'deny',
+    reason: `${why} This session only reads the project to plan: change nothing, run nothing, and answer with what you found.`,
+  });
+  const toolName = input.tool_name;
+  if (!toolName) return { decision: 'none' };
+  const action = actionFromTool(toolName, input.tool_input ?? {});
+  if (!action || (action.kind !== 'read' && action.kind !== 'search')) return refuse(`${toolName} is not reading.`);
+  const root = input.project_dir || input.cwd || process.cwd();
+  for (const p of action.paths ?? []) {
+    if (!canonicalize(p, { projectRoot: root }).relative) return refuse(`${p} is outside the project.`);
+  }
+  const local = evaluateSensitive(action, { projectRoot: root, mainRoot: root, stateDir: stateDirFromEnv(env) });
+  if (local) return { decision: 'deny', reason: local.reason };
+  return { decision: 'allow', reason: 'reading the project to plan' };
+}
+
 export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   // Windows looks for a program started by its bare name (git) in the current folder before PATH;
   // a hook runs in the repository, whose content it does not trust (LESSONS D-52).
@@ -205,6 +233,9 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
   // with a daemon of any version; every other host's reply is built here from Friday's judgment.
   const answer = (j: HookJudgment): number => write(host.render(j, input));
   const none = (): number => (claude ? 0 : answer({ decision: 'none' }));
+  // A session that may only read (Antigravity planning a goal, 2026-12-03): decided here, without
+  // the daemon, so the guard holds whatever happens to Friday meanwhile.
+  if (env.FRIDAY_READ_ONLY_SESSION) return answer(readOnlyJudgment(input, env));
   // A host event Friday does nothing with, or a call another of the host's hooks carries in full.
   if (!event || input.judging === 'defer') return none();
   // Friday's own MCP tools are judged by the protocol behind them (ADR-0030 §1): nothing to add.

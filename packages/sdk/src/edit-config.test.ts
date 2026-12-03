@@ -69,7 +69,7 @@ describe('editConfigText', () => {
     // And a value that had a comment after it keeps the comment.
     const provider = editConfigText(before, { 'master_brain.provider': 'none' }).text;
     expect(provider).toContain(
-      '  provider: none   # anthropic | claude-code | codex | openai | gemini | deepseek | openrouter | local | fake | none',
+      '  provider: none   # anthropic | claude-code | codex | antigravity | openai | gemini | deepseek | openrouter | local | fake | none',
     );
     expect(provider.split('\n')).toHaveLength(was.length);
   });
@@ -155,7 +155,7 @@ describe('editConfigText', () => {
         'providers.anthropic.allow_remote',
         'providers.anthropic.daily_budget_usd',
         // Planning without Claude (2026-11-23): whether the project allows it, and its requests a day.
-        ...['codex', 'openai', 'gemini', 'deepseek', 'openrouter'].flatMap((p) => [
+        ...['codex', 'antigravity', 'openai', 'gemini', 'deepseek', 'openrouter'].flatMap((p) => [
           `providers.${p}.allow_remote`,
           `providers.${p}.daily_calls`,
         ]),

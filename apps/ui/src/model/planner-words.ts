@@ -79,6 +79,11 @@ export function plannerWords(brain: { provider: string; model: string }): string
     case 'codex':
       // No model named: the one the person's account uses by default, which Codex does not say.
       return brain.model === 'auto' ? 'Codex, through your Codex sign-in' : `${model}, through your Codex sign-in`;
+    case 'antigravity':
+      // It reads a copy of the project, then plans (2026-12-03); its own model unless one was picked.
+      return brain.model === 'auto'
+        ? 'Antigravity, reading your project, through your Antigravity sign-in'
+        : `${model}, in Antigravity, reading your project`;
     case 'openai':
       return `${model}, with your OpenAI API key`;
     case 'gemini':

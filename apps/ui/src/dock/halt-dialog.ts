@@ -26,7 +26,7 @@ export const HALT_DOES = [
 ];
 
 export const HALT_DOES_NOT = [
-  'Stop agents connected from an editor (Claude Code in VS Code): they keep running, but cannot change anything while Friday is paused.',
+  'Stop agents you opened yourself (Claude Code in VS Code, Antigravity): they keep running, but cannot change anything while Friday is paused.',
   'Cancel any task, remove any task folder, or interrupt a verification.',
 ];
 

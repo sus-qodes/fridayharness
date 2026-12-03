@@ -21,7 +21,8 @@ export function attachedSessions(board: UiSnapshot | null): number {
   return board.harnesses.filter((h) => h.attach_mode === 'attach' && h.status !== 'TERMINATED').length;
 }
 
-export const ATTACHED_NOTE = 'Agents connected from VS Code continue when you prompt them there.';
+export const ATTACHED_NOTE =
+  'Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.';
 
 /** What a pause did, in one sentence. */
 export function pauseText(result: ControlResult): string {

@@ -98,6 +98,8 @@ export interface DaemonOptions {
         claudeCode?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
         /** The installed Codex and the environment it signs in with, for `master_brain.provider: codex` (the CLI finds it). */
         codex?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
+        /** The installed Antigravity CLI and Friday's hook launcher, for `master_brain.provider: antigravity`. */
+        antigravity?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv; hookLauncher: string };
       };
   /** The interface's built bundle (`apps/ui/dist`), served at /ui/ (M9); `friday run` passes it. */
   uiDir?: string;
@@ -708,6 +710,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           ...(opts.brain && opts.brain.model !== undefined ? { model: opts.brain.model } : {}),
           ...(opts.brain?.claudeCode ? { claudeCode: opts.brain.claudeCode } : {}),
           ...(opts.brain?.codex ? { codex: opts.brain.codex } : {}),
+          ...(opts.brain?.antigravity ? { antigravity: opts.brain.antigravity } : {}),
         });
 
   let closing: Promise<void> | undefined;

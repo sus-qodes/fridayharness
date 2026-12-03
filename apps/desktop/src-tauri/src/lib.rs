@@ -823,6 +823,7 @@ fn planner_account(provider: &str) -> Option<(&'static str, bool)> {
         "anthropic" => ("your Anthropic API key", true),
         "claude-code" => ("your Claude Code sign-in (your subscription or key, as Claude Code uses it)", true),
         "codex" => ("your Codex sign-in (your ChatGPT plan or key, as Codex uses it)", false),
+        "antigravity" => ("your Antigravity sign-in (your Google AI plan, as Antigravity uses it)", false),
         "openai" => ("your OpenAI API key", false),
         "gemini" => ("your Google Gemini API key", false),
         "deepseek" => ("your DeepSeek API key", false),
@@ -1832,6 +1833,7 @@ mod tests {
             ("gemini", "your Google Gemini API key"),
             ("deepseek", "your DeepSeek API key"),
             ("openrouter", "your OpenRouter API key"),
+            ("antigravity", "your Antigravity sign-in (your Google AI plan, as Antigravity uses it)"),
         ] {
             let (text, _) = spending_words("shop", provider, 0.0, Some(10)).unwrap();
             assert!(text.contains(whose), "{provider}");

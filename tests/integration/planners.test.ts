@@ -67,6 +67,8 @@ describe('every way to plan, and where each stands on this machine', () => {
     expect(s.planners.map((p) => [p.id, p.kind])).toEqual([
       ['claude-code', 'program'],
       ['codex', 'program'],
+      // Antigravity plans by reading a copy of the project (2026-12-03); not handed to this daemon here.
+      ['antigravity', 'program'],
       ['anthropic', 'key'],
       ['openai', 'key'],
       ['gemini', 'key'],

@@ -112,6 +112,7 @@ export const PLANNER_CHOICES = [
   'anthropic',
   'claude-code',
   'codex',
+  'antigravity',
   'openai',
   'gemini',
   'deepseek',

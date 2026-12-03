@@ -170,7 +170,9 @@ describe('halt dialog', () => {
     expect(text).toContain('2 operations stopped');
     expect(text).toContain('refs/friday/preserved/task_api/attempt-1');
     expect(text).toContain('Add the subscription API');
-    expect(text).toContain('Agents connected from VS Code continue when you prompt them there.');
+    expect(text).toContain(
+      'Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.',
+    );
     // "Stop sent" is not "stopped": no agent is reported stopped.
     expect(text).not.toMatch(/(agents?|tasks?|sessions?) (were |was )?stopped/i);
     // After the halt, Enter and Escape close the dialog.
@@ -243,7 +245,9 @@ describe('haltSummary', () => {
       { ...RESULT, tasks: [], operations_stopped: 0 },
       makeSnapshot({ harnesses: [makeHarness({ attach_mode: 'attach' })] }),
     );
-    expect(attached.notes).toEqual(['Agents connected from VS Code continue when you prompt them there.']);
+    expect(attached.notes).toEqual([
+      'Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.',
+    ]);
   });
 
   it('renders hostile task summaries and refs as text', () => {

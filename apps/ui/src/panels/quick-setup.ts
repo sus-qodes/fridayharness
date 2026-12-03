@@ -18,7 +18,7 @@
  * (`master_brain.auto_approve`) is the same kind of switch (2026-11-17), and both turn off again.
  */
 import type { BrainStatusView, UiSnapshot } from '@friday/protocol';
-import type { AppContext } from '../shell/context.js';
+import { type AppContext, openDrawer } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
 import { badge, copyLine, input, linkButton, note, restartBlocked, type Teardown } from './common.js';
@@ -91,6 +91,13 @@ export function plannerQuickSetup(ctx: AppContext, td: Teardown): HTMLElement {
     h('div', { class: 'pn-qs-title' }, 'Plan with your Claude Code sign-in'),
     note(
       'Friday writes the plan for each goal using the Claude Code installed on this computer, signed in as it already is: no API key. Plans still wait for your approval. This is your own choice, kept on this computer.',
+    ),
+    // Claude Code is one way among several (2026-12-03): the others are one click away.
+    h(
+      'div',
+      { class: 'pn-qs-other-planners' },
+      'Plan with Codex, Antigravity or a key instead? ',
+      linkButton('Choose who writes your plans', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' })),
     ),
     body,
   );

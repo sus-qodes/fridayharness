@@ -183,12 +183,21 @@ export function integrationText(i: GoalGroup['integration']): string | null {
 export function planNeed(
   g: Pick<GoalGroup, 'goal' | 'active' | 'proposed'>,
   board: Pick<UiSnapshot, 'brain' | 'brain_jobs'> | null,
-): { planning: boolean; brain: boolean } | null {
+): { planning: boolean; brain: boolean; reading: boolean } | null {
   if (g.goal.status !== 'OPEN' || g.active || g.proposed) return null;
   const planning = (board?.brain_jobs ?? []).some(
     (j) => j.goal_id === g.goal.goal_id && (j.kind === 'plan' || j.kind === 'replan'),
   );
-  return { planning, brain: !planning && !!board?.brain?.planner_available };
+  // Antigravity reads a copy of the project before it plans (2026-12-03): minutes, not seconds.
+  const reading = board?.brain?.provider === 'antigravity';
+  return { planning, brain: !planning && !!board?.brain?.planner_available, reading };
+}
+
+/** What the card says while its plan is written. */
+export function planningWords(reading: boolean): string {
+  return reading
+    ? 'Antigravity is reading your project and writing the plan. It usually takes 1 to 3 minutes; you review it before anything starts.'
+    : 'Friday is writing the plan. It usually takes 10 to 30 seconds; you review it before anything starts.';
 }
 
 export function createGoalNode(ctx: AppContext, initial: GoalCardModel): NodeView<GoalCardModel> {
@@ -430,7 +439,7 @@ export function createGoalNode(ctx: AppContext, initial: GoalCardModel): NodeVie
             'p',
             { class: 'nd-planning', role: 'status' },
             h('span', { class: 'nd-planning-dot', aria: { hidden: 'true' } }),
-            'Friday is writing the plan. It usually takes 10 to 30 seconds; you review it before anything starts.',
+            planningWords(need.reading),
           )
         : null,
       story.length ? storyList(story) : null,

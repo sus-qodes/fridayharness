@@ -579,9 +579,12 @@ export function registerGoalCommands(program: Command, g: () => GlobalOptions): 
           `Plans need your approval: ${s.auto_approve ? 'no (auto_approve)' : 'yes'}`,
           `Escalates after ${s.escalate_after_failures} verification failures; at most ${s.max_replans} revisions per goal`,
           // A model on this machine costs nothing and has no budget: the figure is null, never $0 (B31).
-          s.daily_budget_usd === null
-            ? `Spent today: ${usd(Number(s.spent_today_usd))}; budget: none (the model runs on this machine)`
-            : `Spent today: ${usd(Number(s.spent_today_usd))} of ${usd(Number(s.daily_budget_usd))}`,
+          // A remote planner without a price (Codex, Antigravity, a key service) is held to requests a day.
+          (s.requests as { today: number; limit: number } | null | undefined)
+            ? `Requests today: ${(s.requests as { today: number }).today} of ${(s.requests as { limit: number }).limit} (no price is known, so requests are counted)`
+            : s.daily_budget_usd === null
+              ? `Spent today: ${usd(Number(s.spent_today_usd))}; budget: none (the model runs on this machine)`
+              : `Spent today: ${usd(Number(s.spent_today_usd))} of ${usd(Number(s.daily_budget_usd))}`,
           `Events read: ${s.cursor} of ${s.head}`,
         ]
           .filter(Boolean)

@@ -326,12 +326,15 @@ const MasterBrainConfig = z
     /**
      * `codex`: the installed Codex, headless, signed in as it is on this machine. `openai`,
      * `gemini`, `deepseek`, `openrouter`: that service, with the person's own key (2026-11-23).
+     * `antigravity`: the installed Antigravity CLI as an agent that reads a read-only copy of the
+     * project and answers with the plan (2026-12-03; never as a bare model, per Google's terms).
      */
     provider: z
       .enum([
         'anthropic',
         'claude-code',
         'codex',
+        'antigravity',
         'openai',
         'gemini',
         'deepseek',
@@ -721,6 +724,7 @@ export const EDITABLE_SETTINGS = {
     'anthropic',
     'claude-code',
     'codex',
+    'antigravity',
     'openai',
     'gemini',
     'deepseek',
@@ -739,6 +743,9 @@ export const EDITABLE_SETTINGS = {
   // allows it, and its requests a day (no price is known there, so no dollars are counted).
   'providers.codex.allow_remote': z.boolean(),
   'providers.codex.daily_calls': z.number().int().min(0).max(10_000),
+  // Planning with Antigravity (2026-12-03): plans a day, its own limit, no price.
+  'providers.antigravity.allow_remote': z.boolean(),
+  'providers.antigravity.daily_calls': z.number().int().min(0).max(10_000),
   'providers.openai.allow_remote': z.boolean(),
   'providers.openai.daily_calls': z.number().int().min(0).max(10_000),
   'providers.gemini.allow_remote': z.boolean(),
@@ -1085,7 +1092,7 @@ setup:
 # project allows remote calls here AND you allowed it on your machine ("friday brain allow-remote");
 # store the key with "friday secrets set anthropic".
 master_brain:
-  provider: anthropic   # anthropic | claude-code | codex | openai | gemini | deepseek | openrouter | local | fake | none (none: you write the plans)
+  provider: anthropic   # anthropic | claude-code | codex | antigravity | openai | gemini | deepseek | openrouter | local | fake | none (none: you write the plans)
                         # claude-code: the installed Claude Code plans, signed in as on this machine (a subscription works)
   model: auto           # claude-opus-5-5; for provider local, the model's name on your server (qwen2.5:7b)
   auto_approve: false   # a human approves each plan version with "friday plan approve"

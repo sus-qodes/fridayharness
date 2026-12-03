@@ -73,6 +73,18 @@ export {
   wrapProjectContext,
 } from './providers/anthropic.js';
 export {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  ANTIGRAVITY_PLAN_TIMEOUT_MS,
+  ANTIGRAVITY_PLANNING_BRIEF,
+  ANTIGRAVITY_UNNAMED_MODEL,
+  AntigravityPlannerModel,
+  type AntigravityPlannerOptions,
+  classifyAntigravityFailure,
+  PLAN_PLUGIN_DIR,
+  prepareCopy,
+  usageFromAntigravity,
+} from './providers/antigravity.js';
+export {
   ClaudeCodePlannerModel,
   type ClaudeCodePlannerOptions,
   usageFromClaude,

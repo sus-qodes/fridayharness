@@ -2,6 +2,16 @@
 
 All notable changes, one section per milestone tag. Format: what changed for someone using or building Friday.
 
+## Unreleased — Antigravity, the last part: plans and answers
+
+A person with only Antigravity could have Friday start it for tasks, but Friday could not plan with it, and a question Antigravity answered arrived without its answer.
+
+- **Settings → Planner → Antigravity.** Antigravity writes the plans, signed in as it already is, as Codex can. It plans the way Google's terms allow: as an agent, not as a bare model. Friday makes a fresh read-only copy of the project (the last saved version, as agents get it), starts Antigravity there in its own plan mode with Friday's map of the project (the code graph, the project's rules and intent, earlier lessons), and Antigravity opens the files that matter itself before it answers with the plan in Friday's format. Reads, searches and listings inside the copy go ahead; secrets, edits, commands, the web, subagents and everything else are refused by Friday's hook launcher on its own, and a session whose first step no guard judged is stopped. The project's own Antigravity hooks and plugins are left out of the copy, and the copy is deleted after each plan. The same goes for a revised plan and the project-intent draft. Each plan takes about 1 to 3 minutes (5 at most, then it is said), and the goal card says so. 20 plans a day unless changed: it uses your Antigravity plan's limits, and no price is guessed.
+- **The one-line "which kind of agent" question is not sent to Antigravity**: that is a bare model use, which Google's terms rule out. Friday asks you instead, as it does with no planner.
+- **Ask works with Antigravity.** A question Antigravity answered reached Friday as a one-line summary: its whole answer now comes back, through the structured final answer Antigravity is asked for (`--json-schema`), as with Claude Code.
+- **Wording.** "Agents connected from VS Code" now says "Agents you opened yourself (in VS Code or Antigravity)"; the quick "Plan with your Claude Code sign-in" switch links to the full planner choice.
+- Not done: Antigravity's models in Settings → Models. Friday's model catalogue knows only an Antigravity model that Antigravity no longer offers; the model is chosen per Antigravity agent in Start an agent instead.
+
 ## Unreleased — Friday starts Antigravity itself
 
 Antigravity was the one agent Friday could not start: its person opened it, typed `/friday` for every task, and its tasks waited ("Your turn in Antigravity") whenever they were away. Google's new terms allow another harness to start the unmodified Antigravity, so now Friday does, as it starts Claude Code and Codex.

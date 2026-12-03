@@ -126,7 +126,7 @@ describe('core commands', () => {
     await run(ctx, 'resume');
     expect(ctx.transport.to('POST', '/control/resume')).toHaveLength(1);
     expect(ctx.toasts.at(-1)?.text).toBe(
-      'Friday runs again. Agents connected from VS Code continue when you prompt them there.',
+      'Friday runs again. Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.',
     );
   });
 

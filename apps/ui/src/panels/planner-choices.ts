@@ -25,12 +25,18 @@ import { clampNumber } from './settings.js';
 
 /** The requests a day offered when a person allows a planner that has no price. */
 export const DEFAULT_REQUESTS = 50;
+/** Plans a day offered for Antigravity: each one is a session of the person's own plan (2026-12-03). */
+export const ANTIGRAVITY_REQUESTS = 20;
+/** The requests a day a planner starts at. */
+export const requestsFor = (id: string) => (id === 'antigravity' ? ANTIGRAVITY_REQUESTS : DEFAULT_REQUESTS);
 
 /** What each way to plan is, in a line under its name. */
 const WHAT: Record<string, string> = {
   'claude-code': 'The Claude Code installed on this computer, signed in as it already is. No key.',
   codex:
     'The Codex installed on this computer, signed in as it already is (your ChatGPT plan or key). No key to store.',
+  antigravity:
+    'The Antigravity installed on this computer, signed in as it already is. It reads a copy of your project, then plans: about 1 to 3 minutes, and it uses your Antigravity plan’s limits. It plans from the last saved version of your project.',
   anthropic: 'Claude, with your own Anthropic API key.',
   openai: 'An OpenAI model, with your own OpenAI API key.',
   gemini: 'A Gemini model, with your own Google Gemini API key.',
@@ -151,7 +157,7 @@ export function plannerChoices(
   const approve = (o: PlannerOptionView) =>
     work(async () => {
       if (!native) return;
-      const calls = requests.get(o.id) ?? Math.min(DEFAULT_REQUESTS, o.project_calls ?? DEFAULT_REQUESTS);
+      const calls = requests.get(o.id) ?? Math.min(requestsFor(o.id), o.project_calls ?? requestsFor(o.id));
       const done = await ctx.act(`Allow planning with ${o.label}`, () => native.allowSpending(0, o.id, calls));
       if (done) {
         ctx.toast({
@@ -166,7 +172,15 @@ export function plannerChoices(
     work(async () => {
       models.set(o.id, null);
       render();
-      const got = await ctx.act('Read the models', () => ctx.api.plannerModels(o.id));
+      // Antigravity's own list (`agy models`, no model call), as the Start dialog reads it.
+      const got =
+        o.id === 'antigravity'
+          ? await ctx.act('Read the models', async () => ({
+              models: ((await ctx.api.agentHosts(true)).hosts.find((x) => x.host === 'antigravity')?.models ?? []).map(
+                (m) => m.id,
+              ),
+            }))
+          : await ctx.act('Read the models', () => ctx.api.plannerModels(o.id));
       if (got) models.set(o.id, got.models);
       else models.delete(o.id);
     });
@@ -225,7 +239,7 @@ export function plannerChoices(
   /** The model of a planner that names one: its own default first where it has one. */
   function modelPicker(o: PlannerOptionView): HTMLElement {
     const listed = models.get(o.id);
-    if (o.kind === 'program') {
+    if (o.kind === 'program' && o.id !== 'antigravity') {
       // Codex lists no models to an outsider: its own default, or a name the person types.
       const field = input({
         value: o.model ?? '',
@@ -246,8 +260,12 @@ export function plannerChoices(
         ),
       );
     }
+    // Antigravity may also keep its own choice; the others need a model named.
+    const own = o.id === 'antigravity';
     const options = [
-      { value: '', label: o.model ? 'Choose another…' : 'Choose a model…', disabled: true },
+      own
+        ? { value: '', label: 'Antigravity’s own choice' }
+        : { value: '', label: o.model ? 'Choose another…' : 'Choose a model…', disabled: true },
       ...[...new Set([...(o.model ? [o.model] : []), ...(listed ?? [])])].map((m) => ({
         value: m,
         label: plain(m, 100),
@@ -264,7 +282,11 @@ export function plannerChoices(
       h(
         'span',
         { class: 'pn-planner-step-what' },
-        o.model ? `Model: ${plain(o.model, 100)}.` : 'Choose the model that writes the plans.',
+        o.model
+          ? `Model: ${plain(o.model, 100)}.`
+          : own
+            ? 'Model: Antigravity’s own choice, unless you pick one.'
+            : 'Choose the model that writes the plans.',
       ),
       h(
         'div',
@@ -376,7 +398,7 @@ export function plannerChoices(
         min: '1',
         max: '10000',
         step: '1',
-        value: String(requests.get(o.id) ?? Math.min(DEFAULT_REQUESTS, o.project_calls ?? DEFAULT_REQUESTS)),
+        value: String(requests.get(o.id) ?? Math.min(requestsFor(o.id), o.project_calls ?? requestsFor(o.id))),
         class: 'input pn-qs-budget',
         aria: { label: `Requests a day for ${o.label}` },
       });
@@ -405,7 +427,7 @@ export function plannerChoices(
       );
     }
     if (o.kind === 'local') out.push(addressRow(o));
-    if (o.needs_model || o.id === 'codex') out.push(modelPicker(o));
+    if (o.needs_model || o.id === 'codex' || o.id === 'antigravity') out.push(modelPicker(o));
     // The last step, once nothing else is left: this person plans with it.
     const ready = left.length === 0;
     if (state === 'restart') {

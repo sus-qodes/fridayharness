@@ -470,7 +470,7 @@ describe('what Settings sets besides (2026-11-17)', () => {
 
     // Taking it back only tightens: the page may, and it holds at once.
     await expect(td.operator.post(P('/brain/deny-remote'), { provider: 'somewhere' })).rejects.toThrow(
-      /provider is one of claude-code, codex, anthropic, openai, gemini, deepseek, openrouter/,
+      /provider is one of claude-code, codex, antigravity, anthropic, openai, gemini, deepseek, openrouter/,
     );
     // A model on this machine sends nothing anywhere: there is no approval of it to take back.
     await expect(td.operator.post(P('/brain/deny-remote'), { provider: 'local' })).rejects.toThrow(

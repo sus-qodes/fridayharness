@@ -322,6 +322,41 @@ describe('harness conformance: Antigravity in spawn mode, what is particular to 
     expect(h.adapter.running(start.run_id)).toBe(false);
   });
 
+  it('hands a question’s whole answer to Friday, from the structured result it was asked for', async () => {
+    const ANSWER = 'Prices are rounded in src/cart.ts by roundPrice(), to the cent, after discounts.';
+    const s = await subject({
+      turns: [
+        [
+          { tool: 'read_file', args: { Path: 'README.md' } },
+          {
+            final: { status: 'completed', summary: 'Explained where prices are rounded.', answer: ANSWER, checks: [] },
+          },
+        ],
+      ],
+    });
+    const h = await s.attach({ agentKey: 'ag-6' });
+    const pid = s.td.project.project_id;
+    const task = await s.td.operator.post<TaskView>(s.td.operator.projectPath('/tasks'), {
+      summary: 'How are prices rounded?',
+      kind: 'research',
+      scope: { write: [], read: ['**'] },
+      ready: true,
+    });
+    await s.td.operator.post(s.td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'ag-6' });
+    const start = (await h.waitFor('task.start', 30_000)).params as TaskStartParams;
+    await eventually(
+      () => s.td.daemon.state.q.task(pid, task.task_id).status,
+      (x) => x === 'READY_FOR_VERIFICATION' || x === 'COMPLETED' || x === 'VERIFYING',
+      'the answer',
+    );
+    // Antigravity was asked for Friday's final-answer format.
+    const first = h.entries().find((e) => e.args) as { args: string[] };
+    expect(first.args).toContain('--json-schema');
+    const claim = s.td.daemon.state.q.findRun(start.run_id)?.claim as { summary: string; answer_preview?: string };
+    expect(claim.summary).toBe('Explained where prices are rounded.');
+    expect(claim.answer_preview).toBe(ANSWER);
+  });
+
   it('stops a session whose first tool call no Friday hook judged', async () => {
     const s = await subject({
       turns: [

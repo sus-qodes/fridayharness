@@ -168,7 +168,8 @@ export const antigravity: HostModule = {
   normalize(raw, hostEvent, env): NormalizedHook {
     const e = hostEvent || str(raw.hook_event_name) || 'unknown';
     // A session Friday's spawn adapter started: nobody is at it to answer a question.
-    const spawned = Boolean(env?.FRIDAY_SPAWN_RUN);
+    // A planning session (`FRIDAY_READ_ONLY_SESSION`, 2026-12-03) has nobody at it either.
+    const spawned = Boolean(env?.FRIDAY_SPAWN_RUN || env?.FRIDAY_READ_ONLY_SESSION);
     // Before each model call (2026-11-19). Only the first of a turn (`invocationNum` 0) is the
     // person's prompt; every later one is the agent's own step, answered here with nothing sent.
     if (e === 'PreInvocation') {

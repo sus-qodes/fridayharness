@@ -1,7 +1,11 @@
-import { existsSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { worktreesDir } from '@friday/git';
 import {
   AnthropicPlannerModel,
+  AntigravityPlannerModel,
   type BrainSettings,
   ClaudeCodePlannerModel,
   CODEX_DEFAULT_MODEL,
@@ -354,6 +358,11 @@ export function createMasterBrain(input: {
   claudeCode?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
   /** The installed Codex and the environment it signs in with (`master_brain.provider: codex`); the CLI finds it. */
   codex?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
+  /**
+   * The installed Antigravity CLI (`master_brain.provider: antigravity`, 2026-12-03), its
+   * environment, and Friday's built hook launcher, which keeps its planning sessions read-only.
+   */
+  antigravity?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv; hookLauncher: string };
   /** The effective policy: whether plans are approved without a human comes from it (ADR-0028). */
   policy?: () => { auto_approve: boolean };
   /** The model routing would run on an agent's harness for a task (ADR-0031 §9). */
@@ -377,7 +386,8 @@ export function createMasterBrain(input: {
   const provider: ProviderConfig = project.config.providers[providerName] ?? {
     allow_remote: false,
     daily_budget_usd: 5,
-    daily_calls: 50,
+    // Antigravity: 20 plans a day unless changed (the owner's choice, 2026-12-03); it uses the person's plan limits.
+    daily_calls: providerName === 'antigravity' ? 20 : 50,
     cache_ttl: '5m',
   };
   const projectCalls = provider.daily_calls;
@@ -464,6 +474,22 @@ export function createMasterBrain(input: {
         effort: () => current().effort,
       });
     }
+  } else if (started.provider === 'antigravity') {
+    // The installed Antigravity CLI plans as an agent in a read-only copy of the project, signed in
+    // as it is on this machine (2026-12-03).
+    const host = input.antigravity;
+    if (!host) {
+      reason = 'the Antigravity CLI (agy, 1.5.15 or newer) was not found on this computer';
+    } else {
+      model = new AntigravityPlannerModel({
+        command: host.command,
+        ...(host.args ? { args: host.args } : {}),
+        env: host.env ?? env,
+        hookLauncher: host.hookLauncher,
+        workspace: () => planningCopy(project.root, env),
+        effort: () => current().effort,
+      });
+    }
   } else if (service) {
     model = new KeyedCompatibleModel(service, env, (key) => state.redactor.addSecret(key));
   } else {
@@ -478,7 +504,7 @@ export function createMasterBrain(input: {
   const claudeFamily = started.provider === 'anthropic' || started.provider === 'claude-code';
   // Codex, a key service and a local server each keep their own model on this machine too
   // (2026-11-23): a Claude model's name means nothing to them.
-  const ownChoice = started.provider === 'codex' || Boolean(service) || local;
+  const ownChoice = started.provider === 'codex' || started.provider === 'antigravity' || Boolean(service) || local;
   const ownModelApplies = claudeFamily || ownChoice;
   let modelHere = input.model === undefined ? plannerModelChoice(project, env, started.provider) : null;
   const modelId = () => {
@@ -522,7 +548,8 @@ export function createMasterBrain(input: {
   const keyState = (): BrainStatus['key'] => {
     const remote = model?.remote ?? false;
     // Claude Code and Codex sign in themselves: no key of Friday's.
-    if (!remote || viaClaudeCode || started.provider === 'codex') return 'not needed';
+    if (!remote || viaClaudeCode || started.provider === 'codex' || started.provider === 'antigravity')
+      return 'not needed';
     return service ? keyOf(service.id, service.key_env) : keyOf('anthropic', 'ANTHROPIC_API_KEY');
   };
   /**
@@ -631,7 +658,7 @@ export function createMasterBrain(input: {
           ? keyedEndpoint(service, env)
           : local
             ? localBaseUrl(project, env)
-            : remote && !viaClaudeCode && started.provider !== 'codex'
+            : remote && !viaClaudeCode && started.provider !== 'codex' && started.provider !== 'antigravity'
               ? anthropicEndpoint(env)
               : null,
         ignored_base_url: local ? null : (provider.base_url ?? null),
@@ -733,6 +760,7 @@ export function createMasterBrain(input: {
         false,
       ),
       remote('codex', 'program', 'Codex', Boolean(input.codex ?? env.CODEX_BIN?.trim()), 'not needed', true, false),
+      remote('antigravity', 'program', 'Antigravity', Boolean(input.antigravity), 'not needed', true, false),
       remote('anthropic', 'key', 'Anthropic', null, keyOf('anthropic', 'ANTHROPIC_API_KEY'), false, false),
       ...KEYED_PLANNERS.map((k) => remote(k.id, 'key', k.label, null, keyOf(k.id, k.key_env), true, true)),
       {
@@ -769,4 +797,37 @@ export function createMasterBrain(input: {
       },
     ];
   }
+}
+
+const run = promisify(execFile);
+
+/**
+ * A fresh read-only copy of the project for one planning request (Antigravity, 2026-12-03): the
+ * last saved version (HEAD), as agents get it, in Friday's own folder for task copies. Deleted
+ * when the request ends.
+ */
+export async function planningCopy(
+  root: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ dir: string; release: () => Promise<void> }> {
+  const base = path.join(worktreesDir(env), 'planning');
+  mkdirSync(base, { recursive: true });
+  const dir = path.join(base, `plan-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  const git = (...args: string[]) => run('git', ['-C', root, ...args], { windowsHide: true, timeout: 120_000 });
+  try {
+    await git('worktree', 'add', '--detach', dir, 'HEAD');
+  } catch (e) {
+    throw new FridayError(
+      'internal_error',
+      `Friday could not make a copy of the project to plan in: ${(e as Error).message}`,
+    );
+  }
+  return {
+    dir,
+    release: async () => {
+      await git('worktree', 'remove', '--force', dir).catch(() => undefined);
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await git('worktree', 'prune').catch(() => undefined);
+    },
+  };
 }

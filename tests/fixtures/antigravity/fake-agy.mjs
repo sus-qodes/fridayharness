@@ -306,7 +306,7 @@ async function runTurn(text) {
   turns += 1;
   lastUserInput = text;
   if (!prompt0) prompt0 = text;
-  log({ turn: turns, chars: text.length, text: text.slice(0, 400) });
+  log({ turn: turns, chars: text.length, text: text.slice(0, 8000) });
   if (continuing && !continuable) {
     emit({ event: 'result', result: { conversation_id: conversation, status: 'ERROR', error: `conversation ${continuing} not found`, num_turns: turns, usage } });
     return;
@@ -326,7 +326,11 @@ async function runTurn(text) {
       break;
     }
     if (s.say) turn.response += s.say;
-    if (s.final) turn.response = typeof s.final === 'string' ? s.final : JSON.stringify(s.final);
+    if (s.final) {
+      turn.response = typeof s.final === 'string' ? s.final : JSON.stringify(s.final);
+      // With --json-schema the final object comes back as structured_output (CLI 1.5.x).
+      if (flags['--json-schema'] && typeof s.final === 'object') turn.structured = s.final;
+    }
     if (s.tool) {
       const r = await tool(s, turn);
       if (r === 'ended') {
@@ -355,6 +359,7 @@ async function runTurn(text) {
       num_turns: turns,
       usage: { ...usage },
       ...(turn.denied.length ? { denied_actions: turn.denied } : {}),
+      ...(turn.structured && !error ? { structured_output: turn.structured } : {}),
     },
   });
 }

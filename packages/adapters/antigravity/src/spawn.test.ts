@@ -189,7 +189,8 @@ describe('the plugin Friday writes for an attempt', () => {
     expect(rules).toMatch(/^You are working on a task that Friday assigned/);
     expect(rules).toContain('There is nothing to claim, and no /friday command to type.');
     expect(rules).toContain('friday_friday');
-    expect(rules).toContain('{"status": "completed", "summary": "<what you did>"}');
+    expect(rules).toContain('give your final answer in the structured format you were given');
+    expect(rules).toContain('put the whole answer in answer');
     expect(antigravitySpawnRules(false)).not.toContain('friday_communicate');
   });
 });
