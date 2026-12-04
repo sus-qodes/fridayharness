@@ -9,7 +9,15 @@ import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
 import { writeHostModels } from '@friday/daemon';
 import { FakePlannerModel } from '@friday/planner';
-import type { RunView, TaskRoleDecisionView, TaskStartParams, TaskView, UiSnapshot } from '@friday/protocol';
+import type {
+  RunView,
+  TaskRoleDecisionView,
+  TaskStartParams,
+  TaskView,
+  UiSnapshot,
+  WorkerRoutingPreview,
+  WorktreeView,
+} from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeSession } from '../helpers/claude-session.js';
@@ -34,6 +42,37 @@ const inspect = (td: TestDaemon, id: string) =>
   td.operator.get<{ task: TaskView; runs: RunView[] }>(td.operator.projectPath(`/tasks/${id}`));
 
 describe('model routing', () => {
+  it('uses the worker preference shown in Settings in the managed task start', async () => {
+    const td = await startTestDaemon(ws(), { git: true });
+    const op = td.operator;
+    const fake = await FakeHarness.connect(td, {
+      vendor: 'codex',
+      agentKey: 'codex-worker',
+      capabilities: { task_start: true, model_control: 'set', effort_control: 'task', models: ['openai/gpt-6.1-sol'] },
+    });
+    const selected = { model: 'openai/gpt-6.1-sol', effort: 'high' };
+    const updated = await op.post<{ workers: WorkerRoutingPreview[] }>(op.projectPath('/routing/preferences'), {
+      role: 'backend_engineer',
+      preference: selected,
+    });
+    expect(updated.workers.find((entry) => entry.role === 'backend_engineer')).toMatchObject({
+      ...selected,
+      connection: 'codex',
+      personal: selected,
+    });
+    const task = await op.post<TaskView>(op.projectPath('/tasks'), {
+      summary: 'Update the checkout calculation',
+      kind: 'implementation',
+      scope: { write: ['src/**'], read: [] },
+      ready: true,
+    });
+    await op.post(op.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'codex-worker' });
+    expect((await fake.waitFor('task.start', 30_000)).params).toMatchObject({
+      ...selected,
+      model_binding: true,
+    });
+  }, 120_000);
+
   it('dispatches by static role registry and preserves a pin over registry rank', async () => {
     const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
     // A dry run judges each candidate on its own host; this machine has seen Claude Code (ADR-0035).
@@ -90,6 +129,7 @@ describe('model routing', () => {
   it('binds a harness that applies models, advises one that does not, and follows a human pin', async () => {
     const td = await startTestDaemon(ws(), {
       git: true,
+      legacyWorkspace: true,
       extensions: [claudeCodeHooks()],
     });
     const dir = ws().projectDir;
@@ -403,6 +443,16 @@ describe('model routing', () => {
 
     // 2. An attached Claude Code session (its hooks reached Friday) chooses its own model, and no
     // model it can run is local: its claim is refused too.
+    const t2 = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Tidy the docs',
+      kind: 'docs',
+      scope: { write: ['docs/**'], read: [] },
+      ready: true,
+    });
+    const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+      td.operator.projectPath(`/tasks/${t2.task_id}/worktree`),
+      {},
+    );
     const cc = new GenericHarnessClient(td.bootstrap, {
       harness_key: `claude-code:${pid}:pid:8701`,
       vendor: 'claude-code',
@@ -414,21 +464,15 @@ describe('model routing', () => {
       capabilities: { hooks: true },
       agent_key: 'cc-1',
       role: 'developer',
-      host: { pid: 8701, session_id: 'sess-f01', cwd: ws().projectDir },
+      host: { pid: 8701, session_id: 'sess-f01', cwd: worktree.path },
     });
     await cc.register();
     await postHook(
       { url: td.url, projectId: pid, token: td.daemon.tokens.bootstrap },
       'SessionStart',
-      { session_id: 'sess-f01', cwd: ws().projectDir, hook_event_name: 'SessionStart', source: 'startup' },
+      { session_id: 'sess-f01', cwd: worktree.path, hook_event_name: 'SessionStart', source: 'startup' },
       { claudePid: 8701 },
     );
-    const t2 = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-      summary: 'Tidy the docs',
-      kind: 'docs',
-      scope: { write: ['docs/**'], read: [] },
-      ready: true,
-    });
     await expect(cc.claim({ task_id: t2.task_id })).rejects.toMatchObject({ code: 'COS-7003' });
     expect((await inspect(td, t2.task_id)).task.status).toBe('READY');
 

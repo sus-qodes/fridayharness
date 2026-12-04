@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   SPAWN_MIN as AGY_SPAWN_MIN,
+  agyModels,
   antigravityEnvironment,
   compareVersions as compareAgyVersions,
   findAntigravity,
@@ -54,7 +55,14 @@ export async function runDaemon(opts: RunOptions): Promise<void> {
     ...(claude ? { claudeCode: { command: claude.binary, env: claudeEnvironment() } } : {}),
     ...(codex ? { codex: { command: codex, env: hostEnvironment() } } : {}),
     ...(agy && agyPlans && hookLauncher
-      ? { antigravity: { command: agy.binary, env: antigravityEnvironment(), hookLauncher } }
+      ? {
+          antigravity: {
+            command: agy.binary,
+            env: antigravityEnvironment(),
+            hookLauncher,
+            models: agyModels(agy.binary, 4_000),
+          },
+        }
       : {}),
   };
   let daemon: Daemon;

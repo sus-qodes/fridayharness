@@ -132,7 +132,7 @@ class CursorSubject implements ConformanceHarness {
 
 runHarnessConformance('Cursor in spawn mode (scripted Cursor CLI)', async () => {
   const clock = new FakeClock(new Date().toISOString());
-  const td = await startTestDaemon(ws(), { clock, extensions: [claudeCodeHooks()] });
+  const td = await startTestDaemon(ws(), { clock, git: true, extensions: [claudeCodeHooks()] });
   // One folder for every harness of the case, so a second harness can resume the first one's chat.
   const dir = path.join(ws().root, 'cursor');
   return {

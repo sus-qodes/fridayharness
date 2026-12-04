@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { FridayError } from '@friday/protocol';
-import { type ProjectRef, privateDirFor, writePrivateFile } from './discovery.js';
+import { type ProjectRef, privateDirFor, stateDir, writePrivateFile } from './discovery.js';
 import { credentialsDir } from './secrets.js';
 
 /**
@@ -225,6 +225,55 @@ export function choosePlanner(
 
 /** A model id as a provider names one: no leading dash, so it never reads as an option of a command. */
 const PLANNER_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
+
+export type SavedBrainChoice = { provider: Exclude<PlannerChoice, 'none'>; model: string };
+
+export function parseBrainChoice(value: unknown): SavedBrainChoice | null {
+  if (!value || typeof value !== 'object') return null;
+  const { provider, model } = value as Record<string, unknown>;
+  if (
+    provider === 'none' ||
+    !(PLANNER_CHOICES as readonly unknown[]).includes(provider) ||
+    typeof model !== 'string' ||
+    !PLANNER_MODEL.test(model)
+  )
+    return null;
+  return { provider: provider as SavedBrainChoice['provider'], model };
+}
+
+const PC_BRAIN = 'brain-choice.json';
+
+export function pcBrainChoice(env: NodeJS.ProcessEnv = process.env): SavedBrainChoice | null {
+  try {
+    return parseBrainChoice(JSON.parse(readFileSync(path.join(stateDir(env), PC_BRAIN), 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+export function setPcBrainChoice(choice: SavedBrainChoice | null, env: NodeJS.ProcessEnv = process.env): void {
+  if (choice) writePrivateFile(stateDir(env), PC_BRAIN, JSON.stringify(choice));
+  else rmSync(path.join(stateDir(env), PC_BRAIN), { force: true });
+}
+
+export function projectBrainChoice(
+  ref: Pick<ProjectRef, 'project_key'>,
+  env: NodeJS.ProcessEnv,
+): SavedBrainChoice | null {
+  return parseBrainChoice(readPlannerFile(ref, env).brain);
+}
+
+/** Keep legacy provider/model preferences intact so existing clients and saved setups remain usable. */
+export function setProjectBrainChoice(
+  ref: Pick<ProjectRef, 'project_key'>,
+  choice: SavedBrainChoice | null,
+  env: NodeJS.ProcessEnv,
+): void {
+  const data = readPlannerFile(ref, env);
+  if (choice) data.brain = choice;
+  else delete data.brain;
+  writePlannerFile(ref, env, data);
+}
 
 /**
  * The model this person's planner uses on this machine (2026-11-17), kept beside how they plan and

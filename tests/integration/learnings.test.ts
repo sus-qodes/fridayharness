@@ -4,7 +4,7 @@
  * human approves or rejects what verification did not decide.
  */
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { ContextPacket, LearningProposalView, TaskView } from '@friday/protocol';
+import type { ContextPacket, LearningProposalView, TaskView, WorktreeView } from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli } from '../helpers/cli.js';
@@ -22,7 +22,11 @@ afterEach(() => {
   else process.env.FRIDAY_STATE_DIR = saved;
 });
 
-async function attach(td: TestDaemon, key: string) {
+async function attach(td: TestDaemon, key: string, task: TaskView) {
+  const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+    td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+    {},
+  );
   const h = new GenericHarnessClient(td.bootstrap, {
     harness_key: `learnings:${key}`,
     vendor: 'generic',
@@ -32,6 +36,7 @@ async function attach(td: TestDaemon, key: string) {
     agent_key: key,
     capabilities: { models: TEST_HOST_MODELS },
     enforcement_level: 'L1',
+    host: { cwd: worktree.path },
   });
   await h.register();
   return h;
@@ -49,8 +54,8 @@ describe('learnings', () => {
   it('reach the next agent once the proposing task passes verification', async () => {
     const td = await startTestDaemon(ws(), { git: true, brain: false });
     const dir = ws().projectDir;
-    const one = await attach(td, 'be-1');
     const first = await task(td, 'Fix migrations', 'db/**', 'be-1');
+    const one = await attach(td, 'be-1', first);
     const claim = await one.claim({ next: true });
     expect(claim.task.task_id).toBe(first.task_id);
 
@@ -80,8 +85,8 @@ describe('learnings', () => {
     expect(learned.memory_id).toMatch(/^mem_/);
 
     // The next agent working on the same area meets it as a checked learning.
-    const two = await attach(td, 'be-2');
-    await task(td, 'Add a migration', 'db/**', 'be-2');
+    const second = await task(td, 'Add a migration', 'db/**', 'be-2');
+    const two = await attach(td, 'be-2', second);
     const next = await two.claim({ next: true });
     const packet = next.context as ContextPacket;
     const learnings = packet.sections.find((s) => s.kind === 'learnings.relevant')?.content ?? '';
@@ -92,8 +97,8 @@ describe('learnings', () => {
   it('lets a human approve or reject what verification did not decide', async () => {
     const td = await startTestDaemon(ws(), { git: true, brain: false });
     const dir = ws().projectDir;
-    const one = await attach(td, 'be-1');
-    await task(td, 'Tidy config', 'config/**', 'be-1');
+    const first = await task(td, 'Tidy config', 'config/**', 'be-1');
+    const one = await attach(td, 'be-1', first);
     await one.claim({ next: true });
     const a = (
       await one.call('learning.propose', {

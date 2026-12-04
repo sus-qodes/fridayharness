@@ -1188,3 +1188,36 @@
 .dr-grant-target {
   overflow-wrap: anywhere;
 }
+.dr-project-setup {
+  display: grid;
+  gap: 12px;
+}
+
+.dr-setup-section {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+}
+
+.dr-setup-section h3,
+.dr-setup-section h4,
+.dr-setup-section p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dr-setup-section progress {
+  width: 100%;
+  accent-color: var(--cyan);
+}
+
+.dr-setup-section > .btn {
+  justify-self: start;
+}
+
+.dr-setup-intent {
+  display: grid;
+  gap: 6px;
+}

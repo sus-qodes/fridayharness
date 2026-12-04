@@ -47,7 +47,7 @@ function dependencies(root: string): string {
   return dir;
 }
 async function subject(flags: Record<string, unknown> = {}, checkTimeoutMs = 4000) {
-  const td = await startTestDaemon(ws(), { brain: false });
+  const td = await startTestDaemon(ws(), { brain: false, legacyWorkspace: true });
   const dir = path.join(ws().root, `opencode-${++next}`);
   mkdirSync(dir, { recursive: true });
   mkdirSync(path.join(ws().projectDir, 'src'), { recursive: true });

@@ -16,7 +16,7 @@ import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
 import { materializeFixtureShop } from '@friday/cli';
 import { createDaemon, type Daemon } from '@friday/daemon';
-import type { TaskView, VerificationView } from '@friday/protocol';
+import type { TaskView, VerificationView, WorktreeView } from '@friday/protocol';
 import { DaemonClient } from '@friday/sdk';
 import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -41,6 +41,12 @@ afterEach(() => {
 });
 
 const text = (f: string) => readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+
+const prepareTaskWorktree = (td: TestDaemon, taskId: string) =>
+  td.operator.post<{ worktree: WorktreeView; warnings: string[] }>(
+    td.operator.projectPath(`/tasks/${taskId}/worktree`),
+    {},
+  );
 
 function wrap(daemon: Daemon): TestDaemon {
   const base = { baseUrl: daemon.url, projectId: daemon.project.project_id };
@@ -224,8 +230,10 @@ describe('a plan with a task for Antigravity, beside an agent Friday runs', () =
     });
     expect(free.received.filter((m) => m.method === 'task.start')).toHaveLength(1);
 
-    // The person opens Antigravity and types /friday: it takes its task.
-    const ag = await antigravitySession(root);
+    // The person opens Antigravity in the docs task's worktree and types /friday.
+    const docs = byKey().get('docs') as TaskView;
+    const { worktree } = await prepareTaskWorktree(td, docs.task_id);
+    const ag = await antigravitySession(worktree.path);
     await ag.hook('SessionStart');
     const claim = await ag.friday('friday_task_claim', { next: true });
     expect(claim.ok, claim.text).toBe(true);
@@ -236,10 +244,10 @@ describe('a plan with a task for Antigravity, beside an agent Friday runs', () =
 
 describe('an Antigravity session, rehearsed', () => {
   it.each([
-    ['with Fridayâ€™s files committed, as the Connect dialog asks', true],
-    ['with Fridayâ€™s files not committed yet, as the Connect dialog leaves them', false],
+    ['with the connection files committed', true],
+    ['with the connection files still uncommitted', false],
   ])(
-    'connects, takes the task reserved for it, edits inside its scope without a prompt, claims it, and Friday verifies it: %s',
+    'reports where to work and verifies a change when the editor is ready: %s',
     async (_state, committed) => {
       // A project as the Connect dialog leaves it: Friday's files for Antigravity, and one task a
       // person reserved for this session. A person who has not committed those files yet (the first
@@ -274,8 +282,21 @@ describe('an Antigravity session, rehearsed', () => {
         assign_agent_key: 'dev-1',
       });
 
-      // The person opens Antigravity on the folder and types /friday.
-      const ag = await antigravitySession(root);
+      if (!committed) {
+        const ag = await antigravitySession(root);
+        await ag.hook('SessionStart');
+        const claim = await ag.friday('friday_task_claim', { next: true });
+        expect(claim.ok).toBe(false);
+        expect(claim.text).toContain('Create a worktree for this task');
+        expect(daemon.state.q.task(pid, task.task_id).status).toBe('READY');
+        const { worktree, warnings } = await prepareTaskWorktree(td, task.task_id);
+        expect(warnings.some((warning) => warning.includes('harness files have uncommitted changes'))).toBe(true);
+        expect(existsSync(path.join(worktree.path, '.agents', 'mcp_config.json'))).toBe(false);
+        return;
+      }
+
+      const { worktree } = await prepareTaskWorktree(td, task.task_id);
+      const ag = await antigravitySession(worktree.path);
       const started = await ag.hook('SessionStart');
       const context = (started.json.injectSteps as [{ systemMessage: { systemMessage: string } }])[0].systemMessage
         .systemMessage;
@@ -294,7 +315,7 @@ describe('an Antigravity session, rehearsed', () => {
       expect(daemon.state.q.task(pid, task.task_id).status).toBe('RUNNING');
       const run = daemon.state.q.findRun(daemon.state.q.task(pid, task.task_id).current_run_id as string);
       const where = run?.execution_root as string;
-      expect(where, 'where the claim says to work').toBeTruthy();
+      expect(where, 'where the claim says to work').toBe(worktree.path);
 
       if (committed) {
         const address = daemon.url;
@@ -466,18 +487,23 @@ describe('an Antigravity session that stops, or asks in its own window (2026-11-
         (t) => t.task_id === task.task_id,
       )?.attention ?? null;
 
-    const ag = await antigravitySession(root);
+    const { worktree } = await prepareTaskWorktree(td, task.task_id);
+    const ag = await antigravitySession(worktree.path);
     await ag.hook('SessionStart');
     const claim = await ag.friday('friday_task_claim', { next: true });
     expect(claim.ok, claim.text).toBe(true);
-    const readme = path.join(root, 'README.md');
+    const readme = path.join(worktree.path, 'README.md');
     expect((await ag.tool('read_file', { Path: readme })).decision).toBe('allow');
     // While it works, nothing is said of it.
     expect(await attention()).toBeNull();
 
     // A rule of Friday's makes its host ask its person: the question is in Antigravity's window,
     // and Friday, whose rule it is, now says so too.
-    const install = { id: 'call_install', name: 'run_command', args: { CommandLine: 'npm install', Cwd: root } };
+    const install = {
+      id: 'call_install',
+      name: 'run_command',
+      args: { CommandLine: 'npm install', Cwd: worktree.path },
+    };
     const pre = await ag.hook('PreToolUse', { toolCall: install, stepIdx: 90 });
     // Antigravity's own word for it: its person is asked every time.
     expect(pre.decision).toBe('force_ask');

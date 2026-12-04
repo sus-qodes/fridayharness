@@ -148,6 +148,21 @@ describe('the task inspector: tabs', () => {
 });
 
 describe('the task inspector: Overview', () => {
+  it('prepares a blocked task worktree on request and displays its path and branch', async () => {
+    const folder = 'C:/worktrees/isolated-task';
+    const branch = `friday/${TID}`;
+    const ctx = makeContext({
+      snapshot: boardWith('READY', { waits_for: 'worktree', delegation_note: 'Open this task in its worktree.' }),
+      answers: { [`POST /tasks/${TID}/worktree`]: { worktree: { path: folder, branch }, created: true, warnings: [] } },
+    });
+    const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
+    expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(0);
+    buttonNamed(drawer.el, 'Prepare worktree')?.click();
+    await vi.waitFor(() => expect(drawer.el.textContent).toContain(folder));
+    expect(drawer.el.textContent).toContain(branch);
+    expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(1);
+    drawer.destroy();
+  });
   it('renders hostile task text as text, scopes and conflicts with visible marks', () => {
     const ctx = makeContext({
       snapshot: boardWith('WAITING', { waiting_reason: 'blocked', waiting_note: `Need ${IMG}` }),

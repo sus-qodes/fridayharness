@@ -41,16 +41,6 @@ import type { OperationManager } from './operations.js';
 import type { ToolJudge } from './tool-policy.js';
 import { taskBase } from './workspaces.js';
 
-/** The commit a checkout is at, or null where git cannot read one (a folder outside git). */
-async function checkoutHead(cwd: string | null): Promise<string | null> {
-  if (!cwd) return null;
-  try {
-    return (await (await GitRoot.open(cwd)).refs()).head || null;
-  } catch {
-    return null;
-  }
-}
-
 export interface AuthInfo {
   token_class: TokenClass;
   harness_id: string | null;
@@ -251,9 +241,16 @@ async function patchSymbol(
         reason: `${rel} changed while the patch was planned; read it again and patch once more (nothing was written)`,
       });
     }
+    const run = task?.current_run_id ? state.q.findRun(task.current_run_id) : undefined;
+    if (state.config.requireWorktreeForWrites && task) {
+      const block =
+        run && run.run_id === judged.task?.current_run_id && run.harness_id === c.harness_id
+          ? state.workspaceMutationBlock(task, run)
+          : 'This session no longer holds the task attempt.';
+      if (block) return base({ status: 'denied', reason: block });
+    }
     await replaceFile(abs, plan.new_source);
     // Recorded as any editor's write is (the hooks' PostToolUse): the attempt's changed path, and the call.
-    const run = task?.current_run_id ? state.q.findRun(task.current_run_id) : undefined;
     const mine = run && run.harness_id === c.harness_id && run.status === 'ACTIVE' ? run : undefined;
     if (mine) state.observePaths(pid, { kind: 'harness', id: mine.harness_id }, mine.run_id, [rel]);
     state.recordObservation(
@@ -723,7 +720,20 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
       checkClaim();
       // Where an attached session's work starts: the commit its checkout is at now (LESSONS D-41).
       const harness = state.q.harness(harnessId);
-      let head = harness.attach_mode === 'spawn' ? null : await checkoutHead(harness.host_cwd);
+      const cwd = harness.attach_mode !== 'spawn' ? harness.host_cwd : null;
+      const checkout = cwd
+        ? await GitRoot.open(cwd)
+            .then((root) => root.refs())
+            .catch(() => null)
+        : null;
+      let head = checkout?.head ?? null;
+      const tree = cwd && checkout?.linked && checkout.head ? state.q.worktreeAt(pid, cwd) : undefined;
+      const confirmedWorktree =
+        tree &&
+        checkout?.branch === tree.branch &&
+        state.q.worktreeAt(pid, checkout.root)?.worktree_id === tree.worktree_id
+          ? tree.worktree_id
+          : null;
       // A session in the project folder builds on the goal's finished work (2026-11-17): what the
       // goal branch gained is written into the folder before it takes a task of that goal, never
       // over a file its person changed. With nothing in the way the attempt starts from the goal's
@@ -733,7 +743,7 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
         harness.attach_mode !== 'spawn' &&
         harness.host_cwd !== null &&
         path.resolve(harness.host_cwd).toLowerCase() === path.resolve(project.root).toLowerCase();
-      if (inFolder && head) {
+      if (!state.config.requireWorktreeForWrites && inFolder && head) {
         const wanted = p.task_id ?? state.nextTaskFor(pid, c.agent_id)?.task_id;
         const tip = wanted ? await taskBase(state, project, wanted).catch(() => undefined) : undefined;
         const goalId = wanted ? (state.q.findTask(pid, wanted)?.goal_id ?? null) : null;
@@ -762,7 +772,7 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
         pid,
         c,
         { task_id: p.task_id, next: p.next },
-        { idempotency_key: p.idempotency_key, head },
+        { idempotency_key: p.idempotency_key, head, confirmedWorktree },
       );
       // The claim is committed: the agent holds the task whatever happens to its context. A packet
       // that cannot be compiled or recorded (the context evals of plan M12.6 found one whose record

@@ -22,7 +22,14 @@ import {
   type PlannerModel,
   priceEntry,
 } from '@friday/planner';
-import { type CostClass, FridayError, type PlannerOptionView, type TaskView } from '@friday/protocol';
+import {
+  type BrainCatalogEntry,
+  type CostClass,
+  FridayError,
+  type PlannerOptionView,
+  type TaskView,
+} from '@friday/protocol';
+import { brainCatalog, brainModelFor, loadModelCatalog, type ModelRecord } from '@friday/routing';
 import {
   choosePlanner,
   choosePlannerModel,
@@ -34,12 +41,16 @@ import {
   type PlannerChoice,
   type ProjectRef,
   type ProviderConfig,
+  pcBrainChoice,
   plannerChoice,
   plannerModelChoice,
+  projectBrainChoice,
   providerApproval,
   providerEndpoint,
   resolveSecret,
   revokeProvider,
+  type SavedBrainChoice,
+  setProjectBrainChoice,
   setProviderEndpoint,
   stateDir,
 } from '@friday/sdk';
@@ -311,6 +322,7 @@ export interface BrainStatus {
   spending: { provider: string; approved: boolean; yours_usd: number | null; project_usd: number };
   /** Every way to plan this machine can choose, with where each stands now (2026-11-23). */
   planners: PlannerOptionView[];
+  brain_choice: { saved: SavedBrainChoice | null; source: 'project' | 'personal' | 'pc'; restart_required: boolean };
   /** For a running planner held to requests a day: the limit, today's count, this machine's and the project's. */
   requests: { limit: number; today: number; yours: number | null; project: number } | null;
 }
@@ -320,6 +332,8 @@ export interface BrainHandle {
   status(): BrainStatus;
   /** Sets this machine's own choice of planner, or with null hands it back to the project's. */
   choosePlanner(provider: PlannerChoice | null): void;
+  catalog(): BrainCatalogEntry[];
+  chooseBrain(choice: SavedBrainChoice | null): void;
   /**
    * Sets the model this machine's planner uses, or with null hands it back to the project's
    * `master_brain.model`. Refused for a model Friday has no price for: a call it cannot count
@@ -365,6 +379,7 @@ export function createMasterBrain(input: {
   antigravity?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv; hookLauncher: string };
   /** The effective policy: whether plans are approved without a human comes from it (ADR-0028). */
   policy?: () => { auto_approve: boolean };
+  modelCatalog?: () => readonly ModelRecord[];
   /** The model routing would run on an agent's harness for a task (ADR-0031 §9). */
   modelFit?: (
     task: TaskView,
@@ -372,11 +387,27 @@ export function createMasterBrain(input: {
   ) => { fit: number; cost: number; cost_class?: CostClass | null; blocked?: string } | null;
 }): BrainHandle {
   const { state, project, env, logger } = input;
+  const catalogModels = input.modelCatalog ?? (() => loadModelCatalog().models);
+  const selection = () => {
+    const personal = projectBrainChoice(project, env);
+    const legacy = plannerChoice(project, env);
+    if (personal) return { pair: personal, source: 'personal' as const, provider: personal.provider };
+    if (legacy || plannerModelChoice(project, env, project.config.master_brain.provider))
+      return { pair: null, source: 'personal' as const, provider: legacy };
+    const pc = pcBrainChoice(env);
+    return { pair: pc, source: pc ? ('pc' as const) : ('project' as const), provider: pc?.provider ?? null };
+  };
+  const active = input.model === undefined ? selection() : { pair: null, provider: null };
+  const pairedWireModel = () => {
+    if (!active.pair) return null;
+    const record = catalogModels().find((entry) => entry.id === active.pair?.model);
+    return record ? brainModelFor(record, active.pair.provider) : null;
+  };
   /**
    * The provider Friday started with (restart-only): this machine's own choice when it made one
    * (`friday`'s private `planner.json`), else `master_brain.provider` of config.yaml.
    */
-  const chosenAtStart = input.model === undefined ? plannerChoice(project, env) : null;
+  const chosenAtStart = active.provider;
   const started = chosenAtStart
     ? { ...project.config.master_brain, provider: chosenAtStart }
     : project.config.master_brain;
@@ -508,6 +539,7 @@ export function createMasterBrain(input: {
   const ownModelApplies = claudeFamily || ownChoice;
   let modelHere = input.model === undefined ? plannerModelChoice(project, env, started.provider) : null;
   const modelId = () => {
+    if (active.pair) return pairedWireModel() ?? active.pair.model;
     if (modelHere && ownModelApplies) return modelHere;
     const m = current().model;
     if (ownChoice) {
@@ -562,6 +594,9 @@ export function createMasterBrain(input: {
     const consent = remotePolicy();
     return (
       reason ??
+      (active.pair && !pairedWireModel()
+        ? `${active.pair.model} is unavailable through ${active.pair.provider}. Choose another brain or write the plan yourself.`
+        : null) ??
       (remote && !consent.allowRemote
         ? (consent.refusal ?? 'remote calls are off')
         : keyState() === 'missing'
@@ -602,7 +637,33 @@ export function createMasterBrain(input: {
 
   return {
     brain,
-    choosePlanner: (provider) => choosePlanner(project, provider, env),
+    choosePlanner: (provider) => {
+      setProjectBrainChoice(project, null, env);
+      choosePlanner(project, provider, env);
+    },
+    catalog: () => {
+      const models = catalogModels();
+      const options = new Map(plannerOptions().map((option) => [option.id, option]));
+      return brainCatalog(models, (connection, model) => {
+        const option = options.get(connection);
+        if (!option || option.found === false) return 'Connection needs setup';
+        if (option.key === 'missing') return 'Add an API key in connection settings';
+        if (
+          (connection === 'claude-code' || connection === 'anthropic') &&
+          !priceEntry(model.id, project.config.providers[connection]?.prices)
+        )
+          return 'Needs a configured model price';
+        if (!option.allowed || !option.approved) return 'Project permission or spending approval needed';
+        return null;
+      });
+    },
+    chooseBrain: (choice) => {
+      const record = choice && catalogModels().find((model) => model.id === choice.model);
+      if (choice && (!record || !brainModelFor(record, choice.provider))) {
+        throw new FridayError('invalid_request', `${choice.model} cannot plan through ${choice.provider}`);
+      }
+      setProjectBrainChoice(project, choice, env);
+    },
     listModels: (name) => listPlannerModels(project, name, env),
     setLocalEndpoint: (baseUrl) => {
       if (baseUrl !== null) {
@@ -639,9 +700,18 @@ export function createMasterBrain(input: {
       const dayStart = `${state.clock.now().slice(0, 10)}T00:00:00.000Z`;
       const consent = remotePolicy();
       const unavailable = whyUnavailable();
+      const wanted = selection();
       return {
         provider: model?.provider ?? started.provider,
         model: modelId(),
+        brain_choice: {
+          saved: wanted.pair,
+          source: wanted.source,
+          restart_required:
+            wanted.pair?.model !== active.pair?.model ||
+            wanted.pair?.provider !== active.pair?.provider ||
+            (wanted.provider ?? current().provider) !== started.provider,
+        },
         // The choice the Claude planners share, and whether it is the one used: Codex, a key
         // service and a local server keep their own (`planners[].model`).
         model_choice: {
@@ -676,7 +746,7 @@ export function createMasterBrain(input: {
         cursor: state.q.brainCursor(pid),
         head: state.store.head(pid),
         choice: (() => {
-          const here = plannerChoice(project, env);
+          const here = wanted.provider;
           const ofProject = project.config.master_brain.provider;
           return { here, project: ofProject, wanted: here ?? ofProject };
         })(),

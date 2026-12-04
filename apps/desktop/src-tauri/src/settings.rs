@@ -2,11 +2,18 @@
 //! (`%APPDATA%\dev.friday.desktop`): the last project opened, whether the Notch shows, the global
 //! shortcuts and the monitor the Notch lives on. No secret is ever stored here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PcSetup {
+    pub complete: bool,
+    pub disabled_connections: BTreeSet<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -15,6 +22,7 @@ pub struct Settings {
     pub last_project: Option<PathBuf>,
     /// The project folders opened lately, newest first (2026-11-18): the project menu lists them.
     pub recent_projects: Vec<PathBuf>,
+    pub pc_setup: PcSetup,
     /// The tray's "Show Notch".
     pub show_notch: bool,
     /// Shortcut id -> accelerator ("Ctrl+Alt+Shift+F"); missing ids use the defaults.
@@ -28,6 +36,7 @@ impl Default for Settings {
         Settings {
             last_project: None,
             recent_projects: Vec::new(),
+            pc_setup: PcSetup::default(),
             show_notch: true,
             shortcuts: BTreeMap::new(),
             notch_monitor: None,
@@ -61,6 +70,8 @@ impl Settings {
     /// Whether a folder is one of the recent projects.
     pub fn is_recent(&self, root: &Path) -> bool {
         self.recent_projects.iter().any(|p| same_folder(p, root))
+            || (self.recent_projects.is_empty()
+                && self.last_project.as_deref().is_some_and(|p| same_folder(p, root)))
     }
 
     /// Reads the settings; a missing or broken file gives the defaults.
@@ -112,6 +123,8 @@ mod tests {
         s.last_project = Some(PathBuf::from(r"C:\work\shop"));
         s.show_notch = false;
         s.shortcuts.insert("studio".into(), "Ctrl+Alt+Shift+S".into());
+        s.pc_setup.complete = true;
+        s.pc_setup.disabled_connections.insert("codex".into());
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
         fs::write(dir.join(FILE), "{not json").unwrap();

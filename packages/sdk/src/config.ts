@@ -441,8 +441,9 @@ export const FridayConfig = z
       })
       .prefault({}),
     /**
-     * Task worktrees (ADR-0023). `per_task`: each spawn-mode run works in its task's own checkout
-     * beside Friday's state directory; `off`: everything works in the main checkout.
+     * Task worktrees (ADR-0023). `per_task` lets Friday prepare isolated checkouts for managed
+     * write tasks. `off` disables automatic preparation. An attached editor can use a confirmed
+     * task worktree, and read-only work can use the project folder in either mode.
      */
     worktrees: z
       .object({

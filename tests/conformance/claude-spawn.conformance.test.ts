@@ -69,7 +69,7 @@ class ClaudeSpawnSubject implements ConformanceHarness {
 
 runHarnessConformance('Claude Code in spawn mode (scripted Claude Code)', async () => {
   const clock = new FakeClock(new Date().toISOString());
-  const td = await startTestDaemon(ws(), { clock, extensions: [claudeCodeHooks()] });
+  const td = await startTestDaemon(ws(), { clock, git: true, extensions: [claudeCodeHooks()] });
   const dir = path.join(ws().root, 'claude');
   mkdirSync(dir, { recursive: true });
   const scriptFile = path.join(dir, 'script.json');

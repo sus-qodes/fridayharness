@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
-import type { TaskStartParams, TaskView, WorktreeView } from '@friday/protocol';
+import type { GoalView, TaskStartParams, TaskView, UiSnapshot, WorktreeView } from '@friday/protocol';
 import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli } from '../helpers/cli.js';
@@ -52,6 +52,138 @@ const createTask = (td: TestDaemon, summary: string, extra: Record<string, unkno
 const taskOf = (td: TestDaemon, id: string) =>
   td.operator.get<{ task: TaskView }>(td.operator.projectPath(`/tasks/${id}`)).then((r) => r.task);
 
+describe('first write isolation', () => {
+  it('keeps Do queued before a first commit and starts Ask in the opened folder', async () => {
+    const td = await startTestDaemon(ws(), { brain: { autoStart: false } });
+    const op = td.operator;
+    const writer = await op.post<GoalView>(op.projectPath('/goals'), { request: 'Fix the README', mode: 'do' });
+    const reader = await op.post<GoalView>(op.projectPath('/goals'), { request: 'Where are the tests?', mode: 'ask' });
+    const pid = td.project.project_id;
+    const write = td.daemon.state.q.goalTasks(pid, writer.goal_id)[0] as TaskView;
+    const read = td.daemon.state.q.goalTasks(pid, reader.goal_id)[0] as TaskView;
+    const worker = await FakeHarness.connect(td, { agentKey: 'mixed-worker' });
+    ws().track({ close: () => worker.close() });
+    await expect(
+      op.post(op.projectPath(`/tasks/${write.task_id}/assign`), { agent_key: 'mixed-worker' }),
+    ).rejects.toMatchObject({ errorName: 'worktree_required' });
+    const board = await op.get<UiSnapshot>(op.projectPath('/ui/snapshot'));
+    expect(board.tasks.find((task) => task.task_id === write.task_id)).toMatchObject({
+      status: 'READY',
+      waits_for: 'worktree',
+      delegation_note: expect.stringContaining('first Git version'),
+    });
+    expect(td.daemon.state.q.runs(write.task_id)).toEqual([]);
+    await op.post(op.projectPath(`/tasks/${read.task_id}/assign`), { agent_key: 'mixed-worker' });
+    const start = (await worker.waitFor('task.start', 30_000)).params as TaskStartParams;
+    expect(start.task_id).toBe(read.task_id);
+    expect(start.working_directory).toBe(td.project.root);
+    expect(td.daemon.state.q.worktrees(pid)).toEqual([]);
+    await eventually(
+      () => taskOf(td, read.task_id),
+      (task) => task.status === 'RUNNING',
+      'Ask to start',
+    );
+    const checking = (action: { kind: 'read' | 'write'; paths: string[] }) =>
+      worker.client.call('tool.check', { tool: 'fileAccess', action });
+    expect((await checking({ kind: 'read', paths: ['README.md'] })).decision).toBe('allow');
+    expect((await checking({ kind: 'write', paths: ['README.md'] })).decision).toBe('deny');
+  });
+
+  it('skips an unisolated write on next, and claims it in a confirmed editor worktree after restart', async () => {
+    const td = await project();
+    const dir = td.project.root;
+    const write = await createTask(td, 'Edit src', { ready: true, priority: 'urgent' });
+    const read = await createTask(td, 'Read src', {
+      kind: 'research',
+      scope: { write: [], read: ['**'] },
+      ready: true,
+    });
+    const main = await FakeHarness.connect(td, { agentKey: 'editor', mode: 'attach', cwd: dir });
+    ws().track({ close: () => main.close() });
+    await expect(main.client.claim({ task_id: write.task_id })).rejects.toMatchObject({
+      errorName: 'worktree_required',
+    });
+    const ask = await main.client.claim({ next: true });
+    expect(ask.task.task_id).toBe(read.task_id);
+    expect(td.daemon.state.q.run(ask.run_id).execution_root).toBe(dir);
+    const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+      td.operator.projectPath(`/tasks/${write.task_id}/worktree`),
+      {},
+    );
+    await main.close();
+    await td.daemon.close('restart with prepared task worktree');
+
+    const again = await startTestDaemon(ws(), { initialized: true, brain: { autoStart: false } });
+    const editor = await FakeHarness.connect(again, { agentKey: 'task-editor', mode: 'attach', cwd: worktree.path });
+    ws().track({ close: () => editor.close() });
+    const git = deterministicGit(worktree.path);
+    await git.run(['switch', '--detach']);
+    await expect(editor.client.claim({ task_id: write.task_id })).rejects.toMatchObject({
+      errorName: 'worktree_required',
+    });
+    expect((await taskOf(again, write.task_id)).current_run_id).toBeNull();
+    await git.run(['switch', worktree.branch]);
+    const claim = await editor.client.claim({ task_id: write.task_id });
+    expect(again.daemon.state.q.run(claim.run_id)).toMatchObject({
+      workspace: 'ready',
+      execution_root: worktree.path,
+      branch_ref: worktree.branch,
+    });
+  });
+
+  it('releases independent plan tasks into separate worktrees when approved', async () => {
+    const td = await startTestDaemon(ws(), { git: true, brain: { autoStart: false } });
+    const op = td.operator;
+    const goal = await op.post<GoalView>(op.projectPath('/goals'), { request: 'Update two modules', plan: false });
+    const plan = await op.post<{ plan_id: string; version: number }>(op.projectPath(`/goals/${goal.goal_id}/plans`), {
+      draft: {
+        objective: 'Update two modules',
+        summary: 'Independent edits',
+        tasks: ['api', 'ui'].map((key) => ({
+          key,
+          kind: 'implementation',
+          role: 'developer',
+          summary: `Update ${key}`,
+          scope: { write: [`${key}/**`], read: ['**'] },
+          acceptance_criteria: [`${key} works`],
+        })),
+      },
+    });
+    const one = await FakeHarness.connect(td, { agentKey: 'dev-1' });
+    const two = await FakeHarness.connect(td, { agentKey: 'dev-2' });
+    ws().track({ close: () => one.close() });
+    ws().track({ close: () => two.close() });
+    expect(td.daemon.state.q.goalTasks(td.project.project_id, goal.goal_id)).toEqual([]);
+    await op.post(op.projectPath(`/plans/${plan.plan_id}/versions/${plan.version}/approve`), {});
+    await op.post(op.projectPath('/brain/run-once'), {});
+    const starts = await Promise.all([one.waitFor('task.start', 30_000), two.waitFor('task.start', 30_000)]);
+    const roots = new Set(starts.map((m) => (m.params as TaskStartParams).working_directory));
+    expect(roots.size).toBe(2);
+    expect(roots.has(td.project.root)).toBe(false);
+  });
+
+  it('refuses to activate a delivered write task if its worktree changes branch', async () => {
+    const td = await startTestDaemon(ws(), { git: true, brain: { autoStart: false } });
+    const task = await createTask(td, 'Edit after acknowledgement', { ready: true });
+    const worker = await FakeHarness.connect(td, { agentKey: 'guarded-worker', loop: false });
+    ws().track({ close: () => worker.close() });
+    await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'guarded-worker' });
+    const messages = await eventually(
+      () => worker.client.poll(),
+      (items) => items.some((m) => m.method === 'task.start'),
+      'task.start',
+      30_000,
+    );
+    const start = messages.find((m) => m.method === 'task.start');
+    if (!start) throw new Error('the worker received no task.start');
+    const { working_directory } = start.params as TaskStartParams;
+    await deterministicGit(working_directory).run(['switch', '--detach']);
+    const ack = await worker.client.ack([{ message_id: start.message_id, accepted: true }]);
+    expect(ack.current).toEqual([]);
+    expect(await taskOf(td, task.task_id)).toMatchObject({ status: 'READY', current_run_id: null });
+  });
+});
+
 describe('spawn runs work in their own worktrees', () => {
   // What the goal branch gained since a task's worktree was cut is in that worktree before its next
   // attempt starts (2026-11-17): here the agent reported blocked, the goal moved on, and a person
@@ -86,7 +218,7 @@ describe('spawn runs work in their own worktrees', () => {
     const h = await FakeHarness.connect(td, { agentKey: 'refresh-dev' });
     ws().track({ close: () => h.close() });
     await op.post(op.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'refresh-dev' });
-    const first = (await h.waitFor('task.start')).params as TaskStartParams;
+    const first = (await h.waitFor('task.start', 30_000)).params as TaskStartParams;
     const firstTree = td.daemon.state.q.worktreeForTask(task.task_id);
     await eventually(
       () => taskOf(td, task.task_id),

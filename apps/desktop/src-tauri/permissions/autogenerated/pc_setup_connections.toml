@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pc-setup-connections"
+description = "Enables the pc_setup_connections command without any pre-configured scope."
+commands.allow = ["pc_setup_connections"]
+
+[[permission]]
+identifier = "deny-pc-setup-connections"
+description = "Denies the pc_setup_connections command without any pre-configured scope."
+commands.deny = ["pc_setup_connections"]

@@ -35,7 +35,7 @@ interface Rig {
 }
 
 async function rig(): Promise<Rig> {
-  const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+  const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
   const daemon = { url: td.url, projectId: td.project.project_id, token: td.daemon.tokens.bootstrap };
   const vars = { projectDir: ws().projectDir, sessionId: SESSION };
   const outputs: unknown[] = [];

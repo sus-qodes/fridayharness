@@ -30,7 +30,7 @@ const INFO = {
 };
 
 /** A shell that answers `daemon_status` from a list, and the board snapshot for any read. */
-function fakeShell(statuses: DaemonStatus[], snapshot = makeSnapshot()) {
+function fakeShell(statuses: DaemonStatus[], snapshot = makeSnapshot(), responses: Record<string, unknown> = {}) {
   const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
   const listeners = new Map<string, (p: unknown) => void>();
   /** The event stream's channel, once the page opened it. */
@@ -45,7 +45,7 @@ function fakeShell(statuses: DaemonStatus[], snapshot = makeSnapshot()) {
         if (cmd === 'project_info') return INFO;
         if (cmd === 'friday_request') return snapshot;
         if (cmd === 'stream_open') return 1;
-        return null;
+        return responses[cmd] ?? null;
       }) as DesktopEnv['core']['invoke'],
       Channel: class {
         readonly id = 7;
@@ -124,11 +124,14 @@ describe('waiting for Friday in the desktop app', () => {
 
   it('asks the shell for the folder picker from the screen it shows while no project is open', async () => {
     const waiting: DaemonStatus[] = Array.from({ length: 200 }, () => ({ state: 'no_project' as const }));
-    const shell = fakeShell([...waiting, { state: 'ready' }]);
+    const shell = fakeShell([...waiting, { state: 'ready' }], makeSnapshot(), {
+      pc_setup_preferences: { complete: true, disabled_connections: [] },
+      recent_projects: [],
+    });
     const root = document.createElement('div');
     const done = untilReady(shell.env, root);
     await settle();
-    const choose = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Choose a project folder…');
+    const choose = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Open Folder');
     expect(choose).toBeTruthy();
     choose?.click();
     expect(shell.calls.some((c) => c.cmd === 'choose_project_folder')).toBe(true);

@@ -38,6 +38,7 @@ import { Dispatcher } from '../sync/dispatcher.js';
 import { SyncEngine } from '../sync/sync-engine.js';
 import { button, h, replace } from '../ui/dom.js';
 import { Keyboard } from '../ui/keys.js';
+import { desktopHome } from './home.js';
 
 /** What the shell's Rust core answers about the project and the daemon (apps/desktop README). */
 export interface ProjectInfo {
@@ -262,20 +263,22 @@ export async function untilReady(env: DesktopEnv, root: HTMLElement | null): Pro
       shown = key;
       replace(
         root,
-        statusScreen(
-          status,
-          () => {
-            void env.core.invoke('restart_daemon').catch(() => undefined);
-          },
-          {
-            onChoose: () => {
-              void env.core.invoke('choose_project_folder').catch(() => undefined);
-            },
-            onOpen: (kind) => {
-              void env.core.invoke('open_project_file', { kind }).catch(() => undefined);
-            },
-          },
-        ),
+        status.state === 'no_project'
+          ? desktopHome(env.core)
+          : statusScreen(
+              status,
+              () => {
+                void env.core.invoke('restart_daemon').catch(() => undefined);
+              },
+              {
+                onChoose: () => {
+                  void env.core.invoke('choose_project_folder').catch(() => undefined);
+                },
+                onOpen: (kind) => {
+                  void env.core.invoke('open_project_file', { kind }).catch(() => undefined);
+                },
+              },
+            ),
       );
     }
     await new Promise((r) => setTimeout(r, pollMs));

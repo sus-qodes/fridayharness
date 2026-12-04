@@ -252,7 +252,7 @@ describe('hook launcher with no daemon', () => {
 
 describe('hook launcher with a daemon', () => {
   it('forwards hooks with the bootstrap token and prints the daemon decision', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
     const w = ws();
     const mcp = await attachMcp(td, 'sess-launch-1');
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {

@@ -87,9 +87,12 @@ it('loads four feeds, retries transient failures, and keeps the last valid cache
     });
   const source = (id: BenchmarkFeed) => snapshot?.sources.find((entry) => entry.id === id);
   const first = make();
+  const sibling = make();
   expect(snapshot?.version).toBeNull();
   first.start();
-  await Promise.all([first.refresh(), first.refresh()]);
+  await Promise.all([first.refresh(), first.refresh(), sibling.refresh()]);
+  await sibling.refresh();
+  sibling.stop();
   first.stop();
   expect(fetcher).toHaveBeenCalledTimes(5);
   expect(snapshot?.sources.map(({ id, rows }) => [id, rows])).toEqual(BENCHMARK_FEEDS.map((id) => [id, 1]));

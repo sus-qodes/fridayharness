@@ -148,6 +148,63 @@ export type LivePlanTask = PlanTaskView & {
 export type LivePlanVersion = Omit<PlanVersionView, 'tasks'> & { tasks: LivePlanTask[] };
 
 /** The Master Brain's state as the interface needs it. */
+export interface BrainChoice {
+  model: string;
+  provider: string;
+}
+
+export interface BrainCatalogEntry {
+  model: string;
+  connections: { provider: string; label: string; ready: boolean; reason: string | null }[];
+}
+
+export interface WorkerRoutingPreview {
+  role: string;
+  label: string;
+  model: string | null;
+  connection: string | null;
+  effort: 'low' | 'medium' | 'high' | null;
+  reason: string;
+  personal: { model: string | null; effort: 'low' | 'medium' | 'high' | null } | null;
+}
+
+export type ProjectIndexProgress =
+  | { phase: 'listing' | 'resolving'; files: number }
+  | { phase: 'reading'; done: number; total: number; parsed: number; cached: number; unchanged: number }
+  | { phase: 'done'; files: number; edges: number; symbols: number; skipped: number; ms: number };
+
+export type ProjectSetupState = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+
+export interface ProjectIndexStep {
+  status: ProjectSetupState;
+  lines: string[];
+  started_at: string | null;
+  finished_at: string | null;
+  stats: { files: number; edges: number; symbols: number; skipped: number; ms: number } | null;
+  tree_hash: string | null;
+  source_version?: string;
+  reason: string | null;
+  progress?: ProjectIndexProgress | null;
+}
+
+export interface ProjectSetupView {
+  state: ProjectSetupState;
+  graph: ProjectIndexStep | null;
+  indexing_enabled: boolean;
+  intent: { state: 'none' | 'approved' | 'proposed'; version: number | null; planner_available: boolean };
+  draft: { status: string; result: string | null } | null;
+  workspace?: {
+    has_git: boolean;
+    branch: string | null;
+    has_commit: boolean;
+    worktrees_mode: 'per_task' | 'off';
+    restart_for_worktrees: boolean;
+    checks: string[];
+    suggested_checks: string[];
+    has_memory: boolean;
+  };
+}
+
 export interface BrainStatusView {
   provider: string;
   model: string;
@@ -205,6 +262,7 @@ export interface BrainStatusView {
    * from an older daemon. Until then the interface offered Claude only.
    */
   planners?: PlannerOptionView[];
+  brain_choice?: { saved: BrainChoice | null; source: 'project' | 'personal' | 'pc'; restart_required: boolean };
   /**
    * For a running planner held to requests a day (no price is known for it): the limit in force,
    * how many requests were sent today, this machine's own limit (null: the project's) and the
@@ -314,6 +372,7 @@ export interface TaskWaits {
     | 'your_turn'
     | 'shared_files'
     | 'own_copy'
+    | 'worktree'
     | 'no_agent'
     | 'other';
   /** Reads after "Not started yet: ". */
@@ -498,7 +557,7 @@ export interface UiSnapshot {
     root: string;
     port: number;
     daemon_version: string;
-    /** False in a repository without a commit: every agent then works in the main checkout. */
+    /** A first Git commit is needed before tasks can get a worktree. */
     has_commit: boolean;
     worktrees_mode: string;
   };

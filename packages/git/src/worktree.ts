@@ -54,7 +54,15 @@ const samePath = (a: string, b: string) =>
     : path.resolve(a) === path.resolve(b);
 
 /** Friday's tracked harness files: a worktree has them only once they are committed. */
-const HARNESS_FILES = ['.mcp.json', '.claude/settings.json', '.claude/skills', '.friday/harness'];
+const HARNESS_FILES = [
+  '.mcp.json',
+  '.claude/settings.json',
+  '.claude/skills',
+  '.agents/hooks.json',
+  '.agents/mcp_config.json',
+  '.agents/skills/friday',
+  '.friday/harness',
+];
 /** Per-developer files kept out of git through the shared info/exclude: copied into worktrees. */
 const LOCAL_FILES = ['.claude/settings.local.json'];
 
@@ -274,7 +282,7 @@ export async function allocateWorktree(opts: AllocateOptions): Promise<Allocatio
     .map((l) => l.slice(3));
   if (uncommitted.length) {
     warnings.push(
-      `Friday's harness files have uncommitted changes (${uncommitted.slice(0, 5).join(', ')}); a Claude Code session in the worktree runs without them until they are committed`,
+      `Friday's harness files have uncommitted changes (${uncommitted.slice(0, 5).join(', ')}). The task worktree uses the committed versions. Save the connection files before creating a worktree for an attached editor.`,
     );
   }
   return { path: dir, branch, base_commit: head, created: true, reused_branch: branchExists, warnings };

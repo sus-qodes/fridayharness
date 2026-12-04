@@ -1,5 +1,5 @@
 import type { TaskView, TaskWaits } from '@friday/protocol';
-import type { FridayState } from '@friday/state';
+import type { FridayState, HarnessRecord } from '@friday/state';
 
 /**
  * Why a task that has not started is not at work, said for a person (2026-11-18). The board showed
@@ -19,9 +19,17 @@ export interface NotStartedFacts {
   /** Tasks a pending question of Friday's is about: nothing is done with them until it is answered. */
   asked: ReadonlySet<string>;
   nowIso: string;
+  liveHarnesses: ReadonlyMap<string, HarnessRecord>;
 }
 
 export function notStartedFacts(state: FridayState, projectId: string, nowMs: number): NotStartedFacts {
+  const nowIso = new Date(nowMs).toISOString();
+  const liveHarnesses = new Map<string, HarnessRecord>();
+  for (const agent of state.q.agents(projectId)) {
+    if (!agent.harness_id || agent.shadow || !state.q.isHarnessLive(agent.harness_id, nowIso)) continue;
+    const harness = state.q.findHarness(agent.harness_id);
+    if (harness) liveHarnesses.set(agent.agent_key, harness);
+  }
   return {
     paused: state.q.control(projectId).paused,
     asked: new Set(
@@ -30,7 +38,8 @@ export function notStartedFacts(state: FridayState, projectId: string, nowMs: nu
         .filter((e) => e.kind === 'recovery_needed' || e.kind === 'routing_violated')
         .map((e) => String(e.task_id)),
     ),
-    nowIso: new Date(nowMs).toISOString(),
+    nowIso,
+    liveHarnesses,
   };
 }
 
@@ -84,6 +93,11 @@ export function whyNotStarted(
     return { code: 'question', text: 'it waits for your answer under “Waiting for you”' };
   }
   const key = task.reserved_for_agent_key;
+  const blocks = key
+    ? [state.worktreeBlock(task, facts.liveHarnesses.get(key))]
+    : Array.from(facts.liveHarnesses.values(), (harness) => state.worktreeBlock(task, harness));
+  const block = blocks.length ? (blocks.every(Boolean) ? blocks[0] : null) : state.worktreeBlock(task);
+  if (block) return { code: 'worktree', text: block };
   if (key) {
     const agent = state.q.agents(projectId).find((a) => a.agent_key === key);
     const harness = agent?.harness_id ? state.q.findHarness(agent.harness_id) : undefined;

@@ -97,6 +97,8 @@ export interface DesktopCommands {
   recentProjects?(): Promise<RecentProject[]>;
   /** Opens one of those in this window, as `openProject` does after its picker. */
   openRecent?(root: string): Promise<void>;
+  /** Shows the native explanation and offers to create the project's first Git commit. */
+  saveFirstVersion?(): Promise<boolean>;
   /**
    * Asks for the provider's key in Windows' own password prompt and stores it (FD-26): only the
    * provider's name passes through the page. True once stored, false when the human cancelled.
@@ -147,7 +149,16 @@ export interface AppContext {
   now(): number;
 }
 
-export type DrawerKind = 'inspector' | 'diff' | 'graph' | 'memory' | 'terminal' | 'agents' | 'inbox' | 'settings';
+export type DrawerKind =
+  | 'inspector'
+  | 'diff'
+  | 'graph'
+  | 'memory'
+  | 'terminal'
+  | 'agents'
+  | 'inbox'
+  | 'settings'
+  | 'project-setup';
 
 /** What a drawer is opened for (the store's `ui.drawer`). */
 export interface DrawerRequest {

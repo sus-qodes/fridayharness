@@ -5,6 +5,7 @@
 export const PACKAGE_NAME = '@friday/daemon';
 
 export { type AppDeps, type AppEnv, buildApp } from './app.js';
+export { BenchmarkRefresh, type BenchmarkSnapshot } from './benchmark-refresh.js';
 export { type BrainHandle, type BrainStatus, createMasterBrain } from './brain.js';
 export { buildBrainContext, buildIntentSources, buildRepositoryStatus } from './brain-context.js';
 export { escalationView } from './brain-routes.js';

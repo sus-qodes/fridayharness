@@ -170,6 +170,9 @@ export class WorkspaceManager {
     try {
       const run = state.q.findRun(runId);
       if (run?.workspace !== 'pending' || run.status !== 'STARTING') return;
+      const task = state.q.task(this.pid, run.task_id);
+      const block = state.worktreeBlock(task, state.q.findHarness(run.harness_id));
+      if (block) throw new FridayError('worktree_required', block);
       // The task's work is in another clone's worktree: a human decides (review F08).
       const prev = state.q.worktreeForTask(run.task_id);
       const branch = taskBranch(run.task_id);

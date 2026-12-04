@@ -1165,6 +1165,17 @@
   font-size: var(--text-caption);
 }
 
+.sh-project-setup:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 16px;
+  border-block-end: 1px solid var(--border-medium);
+  color: var(--ink);
+  background: var(--bg-surface);
+}
+
 /* ---- Motion (durations from the tokens: zero under reduced motion) */
 @keyframes sh-fade {
   from {

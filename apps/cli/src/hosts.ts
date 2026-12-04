@@ -13,8 +13,35 @@ import {
   mergeDeepSeekConfig,
 } from '@friday/adapter-deepseek';
 import { findGemini } from '@friday/adapter-gemini';
-import { readInstallInfo, stateDir, writePrivateFile } from '@friday/sdk';
+import { BenchmarkRefresh, silentLogger } from '@friday/daemon';
+import {
+  assessReadiness,
+  brainCatalog,
+  DEFAULT_ROUTING,
+  loadModelCatalog,
+  ModelRecordInput,
+  previewWorkerRoutes,
+  ROLE_REGISTRY_SOURCE,
+  type RoleRegistry,
+  WORKER_ROLES,
+  withBenchmarkResults,
+} from '@friday/routing';
+import {
+  hasSecret,
+  KEYED_PLANNERS,
+  parseBrainChoice,
+  pcBrainChoice,
+  providerEndpoint,
+  readInstallInfo,
+  setPcBrainChoice,
+  setWorkerPreference,
+  stateDir,
+  WorkerPreference,
+  workerPreference,
+  writePrivateFile,
+} from '@friday/sdk';
 import type { Command } from 'commander';
+import { managedHostInventory } from './codex.js';
 import { type GlobalOptions, operator, out, UsageError } from './context.js';
 import { table } from './output.js';
 
@@ -420,6 +447,104 @@ export function planHosts(opts: PlanOptions): HostPlan[] {
   return hosts.map((h) => planHost(h, opts));
 }
 
+/** Machine-only inventory for the desktop, without paths, config contents or credentials. */
+function scanMachineConnections(disabled: readonly string[] = []) {
+  const managed = new Map<string, ReturnType<typeof managedHostInventory>[number]>(
+    managedHostInventory().map((info) => [info.host, info]),
+  );
+  const hosts = HOST_IDS.map((id) => {
+    const info = managed.get(id);
+    const label = LABELS[id];
+    if (info?.found && info.supported) {
+      const canPlan = id === 'claude-code' || id === 'codex' || id === 'antigravity';
+      const capability = canPlan ? 'Can plan and run managed tasks.' : 'Can run managed tasks.';
+      const signIn = info.sign_in;
+      if (!signIn || signIn === 'unknown')
+        return { id, label, status: 'unverified', detail: `${capability} Sign in inside the tool and check again.` };
+      if (signIn === 'none')
+        return { id, label, status: 'setup', detail: `${capability} Friday found no sign-in for this tool.` };
+      return { id, label, status: 'ready', detail: capability };
+    }
+    if (!info?.found && !detectHost(id, process.env).installed)
+      return { id, label, status: 'missing', detail: 'Install the tool, then check again.' };
+    if (id === 'deepseek')
+      return { id, label, status: 'detected', detail: 'Installed. Friday can detect this harness.' };
+    if (id === 'opencode')
+      return {
+        id,
+        label,
+        status: 'project',
+        detail: 'Configure an OpenCode worker and its model server in a project.',
+      };
+    if (id === 'antigravity' && !info?.found)
+      return { id, label, status: 'project', detail: 'Open a project to connect the Antigravity IDE.' };
+    return { id, label, status: 'setup', detail: info?.reason ?? 'Update the tool and check again.' };
+  });
+  const api = [{ id: 'anthropic', label: 'Anthropic', key_env: 'ANTHROPIC_API_KEY' }, ...KEYED_PLANNERS]
+    .filter((p) => hasSecret(p.id) || Boolean(process.env[p.key_env]?.trim()))
+    .map((p) => ({
+      id: `api-${p.id}`,
+      label: `${p.label} API`,
+      status: 'ready',
+      detail: 'Key found for planning. Project approval applies.',
+    }));
+  const local = providerEndpoint('local')
+    ? [
+        {
+          id: 'local',
+          label: 'Local model server',
+          status: 'unverified',
+          detail: 'Endpoint configured. Verify it in Planner settings.',
+        },
+      ]
+    : [];
+  const connections = [...hosts, ...api, ...local];
+  const models = [...loadModelCatalog().models];
+  for (const info of managed.get('antigravity')?.models ?? []) {
+    if (models.some((model) => model.id === info.id)) continue;
+    const record = ModelRecordInput.safeParse({ id: info.id, provider: 'google', vendors: ['antigravity'] });
+    if (record.success) models.push({ ...record.data, source: 'project' });
+  }
+  let registry: RoleRegistry = ROLE_REGISTRY_SOURCE;
+  new BenchmarkRefresh({
+    dir: path.join(stateDir(), 'routing'),
+    fetcher: false,
+    now: () => new Date().toISOString(),
+    logger: silentLogger,
+    apply: (snapshot) => {
+      if (snapshot.version) registry = withBenchmarkResults(registry, snapshot.results, snapshot.version);
+    },
+  });
+  return {
+    connections,
+    brain: pcBrainChoice(),
+    models: brainCatalog(models, (provider) => {
+      const id =
+        provider === 'anthropic' || KEYED_PLANNERS.some((entry) => entry.id === provider)
+          ? `api-${provider}`
+          : provider;
+      if (disabled.includes(id)) return 'Enable this connection in PC setup';
+      const connection = connections.find((entry) => entry.id === id);
+      return connection?.status === 'ready' ? null : (connection?.detail ?? 'Connect this provider to use the model');
+    }),
+    worker_models: models.filter((model) => model.vendors.length > 0).map(({ id, vendors }) => ({ id, vendors })),
+    workers: previewWorkerRoutes({
+      models,
+      settings: DEFAULT_ROUTING,
+      pins: [],
+      role_registry: registry,
+      personalPreference: workerPreference,
+      readiness: (host, model) =>
+        assessReadiness([], {
+          host,
+          model,
+          now: new Date().toISOString(),
+          live: !disabled.includes(host) && hosts.some((h) => h.id === host && h.status === 'ready'),
+        }),
+    }),
+  };
+}
+
 /** Writes the planned changes (atomic, one backup of a user file per day) and the report. */
 export function applyHostPlans(plans: HostPlan[], env: NodeJS.ProcessEnv = process.env): HostsReport {
   const changes = plans.flatMap((p) => (p.change ? [p.change] : []));
@@ -553,6 +678,57 @@ export function registerHostsCommands(program: Command, g: () => GlobalOptions):
       const launcher = machineLauncherPath();
       const report = { launcher, launcher_present: existsSync(launcher), hosts: plans };
       out(g(), report, () => renderHosts(plans, { path: launcher, present: report.launcher_present }));
+    });
+
+  hosts
+    .command('scan')
+    .description('report available tool and account connections before opening a project')
+    .option('--disabled <connection>', 'skip a disabled connection in recommendations', collect, [])
+    .action((options: { disabled: string[] }) => {
+      const report = scanMachineConnections(options.disabled);
+      out(g(), report, () =>
+        report.connections.map((entry) => `${entry.label} (${entry.status}): ${entry.detail}`).join('\n'),
+      );
+    });
+
+  hosts
+    .command('brain')
+    .description('save the brain model and connection for this PC')
+    .requiredOption('--model <id>')
+    .requiredOption('--provider <id>')
+    .action((options: { model: string; provider: string }) => {
+      const choice = parseBrainChoice(options);
+      const scan = scanMachineConnections();
+      if (
+        !choice ||
+        !scan.models.some(
+          (entry) =>
+            entry.model === choice.model &&
+            entry.connections.some((connection) => connection.provider === choice.provider),
+        )
+      )
+        throw new UsageError('choose a registry model and a compatible connection');
+      setPcBrainChoice(choice);
+      out(g(), { choice }, () => `Saved ${choice.model} through ${choice.provider}`);
+    });
+
+  hosts
+    .command('worker')
+    .description('save a personal worker model or effort for one role')
+    .requiredOption('--role <role>')
+    .option('--model <id>')
+    .option('--effort <effort>')
+    .option('--disabled <connection>', 'skip a disabled connection in recommendations', collect, [])
+    .action((options: { role: string; model?: string; effort?: string; disabled: string[] }) => {
+      const preference = WorkerPreference.safeParse({ model: options.model ?? null, effort: options.effort ?? null });
+      if (!Object.hasOwn(WORKER_ROLES, options.role) || !preference.success)
+        throw new UsageError('choose a worker role and effort');
+      const scan = scanMachineConnections();
+      const selected = preference.data.model;
+      if (selected && !scan.worker_models.some((entry) => entry.id === selected))
+        throw new UsageError('choose a registry model with a worker connection');
+      setWorkerPreference(options.role, preference.data);
+      out(g(), scanMachineConnections(options.disabled), () => 'Saved worker preference');
     });
 
   hosts

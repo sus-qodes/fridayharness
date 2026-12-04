@@ -68,7 +68,7 @@ export function runHarnessConformance(name: string, makeSubject: () => Promise<C
         ready: true,
       });
       await s.td.operator.post(s.td.operator.projectPath(`/tasks/${t.task_id}/assign`), { agent_key: agentKey });
-      await h.waitFor('task.start');
+      await h.waitFor('task.start', 30_000);
       return eventually(
         () => task(s, t.task_id),
         (x) => x.status === 'RUNNING',

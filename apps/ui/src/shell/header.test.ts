@@ -285,7 +285,7 @@ describe('header', () => {
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', drawer: null });
   });
 
-  it('the More menu opens Project memory, the Code graph and About (Settings at its About section)', () => {
+  it('the More menu opens project setup, memory, graph and About', () => {
     const ctx = makeContext();
     const header = mountHeader(ctx);
     mounted.push(header);
@@ -299,10 +299,14 @@ describe('header', () => {
     expect(menu.hidden).toBe(false);
     expect(more.getAttribute('aria-expanded')).toBe('true');
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
+      'Project setup',
       'Project memory',
       'Code graph',
       'About',
     ]);
+    item('project-setup').click();
+    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'project-setup' });
+    more.click();
     item('memory').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'memory' });
     expect(menu.hidden).toBe(true);

@@ -1005,6 +1005,10 @@ export class MasterBrain {
    */
   async #draftIntent(job: BrainJob): Promise<JobOutcome> {
     const { state, projectId, settings } = this.#deps;
+    // Older CLI versions queued this job at startup. Leave it for a person to request explicitly.
+    if (job.reason === 'no project intent yet when Friday started') {
+      return { status: 'done', result: 'Open Project setup and choose Draft from project docs to request a draft.' };
+    }
     const waiting = state.q.proposedProjectIntent(projectId);
     if (waiting && !job.payload.force) {
       return { status: 'done', result: `skipped: project intent v${waiting.version} is waiting for a decision` };
@@ -1329,7 +1333,7 @@ export class MasterBrain {
   #autoApprove(planId: string, version: number): string {
     const { state, projectId } = this.#deps;
     const v = state.q.planVersion(planId, version);
-    if (v?.status !== 'PROPOSED' || v.needs_human) return 'skipped';
+    if (version !== 1 || v?.status !== 'PROPOSED' || v.needs_human) return 'skipped';
     try {
       const r = state.approvePlan(
         projectId,
@@ -1513,7 +1517,7 @@ export class MasterBrain {
 
   // ---------------------------------------------------------------- delegation
 
-  #candidates(nowIso: string): { c: DelegationCandidate; spawn: boolean; free: boolean }[] {
+  #candidates(nowIso: string) {
     const { state, projectId } = this.#deps;
     const reserved = new Map<string, string>();
     for (const t of state.q.tasks(projectId, { statuses: ['READY'] })) {
@@ -1545,7 +1549,8 @@ export class MasterBrain {
             waits_for_person: Boolean(h) && h?.attach_mode !== 'spawn',
             // Each task of an agent Friday starts gets a folder of its own, where worktrees are on.
             own_folder: h?.attach_mode === 'spawn' && state.config.worktreeMode === 'per_task',
-          },
+          } satisfies DelegationCandidate,
+          harness: h,
           spawn: h?.attach_mode === 'spawn',
           free: live && !a.shadow && a.status === 'AVAILABLE' && !a.current_task_id,
         },
@@ -1611,7 +1616,7 @@ export class MasterBrain {
           } catch (e) {
             // The agent's route blocks the task: the state recorded it, and the other READY tasks
             // are still delegated (review of M13).
-            if (!isFridayError(e, 'routing_blocked')) throw e;
+            if (!isFridayError(e, 'routing_blocked') && !isFridayError(e, 'worktree_required')) throw e;
           }
         }
         continue;
@@ -1635,8 +1640,21 @@ export class MasterBrain {
         });
       // The model each agent's harness would run for this task, and its cost (ADR-0031 §9). An
       // agent whose route blocks the task is no candidate (review F01).
-      const fitted = candidates.map((x) => ({ x, fit: this.#deps.modelFit?.(task, x.c.agent_id) ?? null }));
-      const open = fitted.filter((f) => !f.fit?.blocked);
+      const fitted = candidates.map((x) => ({
+        x,
+        fit: this.#deps.modelFit?.(task, x.c.agent_id) ?? null,
+        workspaceBlock: state.worktreeBlock(task, x.harness),
+      }));
+      const open = fitted.filter((f) => !f.fit?.blocked && !f.workspaceBlock);
+      const workspaceBlock = !open.length && fitted.find((f) => !f.fit?.blocked && f.workspaceBlock)?.workspaceBlock;
+      if (workspaceBlock) {
+        state.delegateTask(projectId, MASTER_BRAIN, task.task_id, {
+          agent_key: null,
+          reason: `waits: ${workspaceBlock}`,
+          scores: [],
+        });
+        continue;
+      }
       const blockedFit = fitted.find((f) => f.fit?.blocked)?.fit;
       if (!open.length && blockedFit?.blocked) {
         state.noteRoutingBlocked(projectId, task.task_id, blockedFit.blocked);
@@ -1667,7 +1685,7 @@ export class MasterBrain {
         });
       } catch (e) {
         // Routing changed between the fit and the assignment; the state recorded the block.
-        if (isFridayError(e, 'routing_blocked')) continue;
+        if (isFridayError(e, 'routing_blocked') || isFridayError(e, 'worktree_required')) continue;
         throw e;
       }
       if (r.mode !== 'none' && r.mode !== 'waiting')

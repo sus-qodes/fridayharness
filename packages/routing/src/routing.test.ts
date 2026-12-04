@@ -64,6 +64,32 @@ describe('the model catalog', () => {
 });
 
 describe('decideRoute', () => {
+  it('uses independent personal model and effort preferences ahead of project pins', () => {
+    const input = base({
+      model_control: 'set',
+      effort_control: 'task',
+      pins: [pin({ model: 'claude-opus-5-5' })],
+      personalPreference: () => ({ model: 'claude-sonnet-5-5', effort: 'high' }),
+    });
+    expect(decideRoute(input)).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'high', blocked: false });
+    expect(
+      decideRoute({ ...input, pins: [pin({ scope: 'task', target: 'task_1', model: 'claude-haiku-5-5' })] }),
+    ).toMatchObject({ model: 'claude-haiku-5-5', effort: 'high' });
+    expect(decideRoute({ ...input, model_control: 'none', observed_model: 'claude-sonnet-5-5' })).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: null,
+      binding: false,
+    });
+    expect(decideRoute({ ...input, model_control: 'none' })).toMatchObject({ blocked: true, model: null });
+    expect(decideRoute({ ...input, personalPreference: () => ({ model: 'unavailable', effort: null }) })).toMatchObject(
+      { blocked: true },
+    );
+    expect(decideRoute({ ...input, personalPreference: () => ({ model: null, effort: 'low' }) })).toMatchObject({
+      model: 'claude-opus-5-5',
+      effort: 'low',
+    });
+  });
+
   it('uses comparable task-role evidence and keeps architecture and review on their own roles', () => {
     const evidence: BenchmarkResult[] = [
       {

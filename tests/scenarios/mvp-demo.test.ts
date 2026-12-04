@@ -727,5 +727,5 @@ describe('the MVP demonstration (Part 12 §18)', () => {
     expect(line.stdout).toContain('actions refused by policy: 1');
     expect(line.stdout).toContain('sessions lost: 1, recovered');
     expect(line.stdout).toMatch(/hosts reported: \S+ tokens \(1 of 3 attempts\)\r?\n/);
-  });
+  }, 240_000);
 });

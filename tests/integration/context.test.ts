@@ -4,11 +4,11 @@
  */
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ContextPacket, TaskView } from '@friday/protocol';
+import type { ContextPacket, TaskView, WorktreeView } from '@friday/protocol';
 import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli, REPO_ROOT } from '../helpers/cli.js';
-import { startTestDaemon } from '../helpers/daemon.js';
+import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
 import { FakeHarness } from '../helpers/fake-harness.js';
 
 const ws = useTestWorkspace();
@@ -22,6 +22,16 @@ afterEach(() => {
   else process.env.FRIDAY_STATE_DIR = saved;
 });
 
+async function claimBackendTask(td: TestDaemon, task: TaskView) {
+  const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+    td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+    {},
+  );
+  const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend', mode: 'attach', cwd: worktree.path });
+  const claim = await be.client.call('task.claim', { task_id: task.task_id });
+  return { be, claim, root: worktree.path };
+}
+
 describe('friday context explain (M4 gate, Part 12 §13)', () => {
   it('lists the files a backend task receives with their reasons, and agents remember through Friday', async () => {
     const td = await startTestDaemon(ws(), { git: true });
@@ -31,10 +41,8 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
         recursive: true,
       });
     }
-    // Committed before the task starts: a spawned agent works in a task worktree made from HEAD,
-    // and uncommitted files in the main checkout are not in it (LESSONS UI-73).
+    // The task worktree starts from HEAD and includes the committed fixture files.
     await deterministicGit(dir).commitAll('fixture-shop');
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes to checkout',
       scope: { write: ['backend/**'], read: [] },
@@ -59,7 +67,7 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
     expect(out).toContain('intent.project');
 
     // The agent's own packet arrives with the claim, and it can remember and recall through Friday.
-    const claim = await be.client.call('task.claim', { task_id: task.task_id });
+    const { be, claim } = await claimBackendTask(td, task);
     const packet = claim.context as ContextPacket;
     expect(packet.sections.map((s) => s.kind)).toContain('learnings.relevant');
     expect(packet.sections.map((s) => s.kind)).not.toContain('code.related');
@@ -96,7 +104,7 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
         recursive: true,
       });
     }
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend' });
+    await deterministicGit(dir).commitAll('fixture-shop');
     const other = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Choose the launch discount codes',
       scope: { write: ['frontend/**'], read: [] },
@@ -115,7 +123,7 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
       content: 'The launch discount codes are WELCOME10 and FIVEOFF.',
     });
     const memoryId = kept.memory.memory_id;
-    await be.client.call('task.claim', { task_id: task.task_id });
+    await claimBackendTask(td, task);
 
     const explained = await cli(['--project', dir, 'context', 'explain', task.task_id]);
     expect(explained.code, explained.stderr).toBe(0);
@@ -138,13 +146,13 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
         recursive: true,
       });
     }
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend' });
+    await deterministicGit(dir).commitAll('fixture-shop');
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes to checkout',
       scope: { write: ['backend/**'], read: [] },
       assign_agent_key: 'be-1',
     });
-    await be.client.call('task.claim', { task_id: task.task_id });
+    const { be } = await claimBackendTask(td, task);
     const client = 'frontend/src/api-client.ts';
     // The files come on request (plan M14.7): the same permissions judge that answer.
     const first = (await be.client.requestContext({ task_id: task.task_id, kind: 'scope_files' })) as ContextPacket;
@@ -194,13 +202,13 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
         recursive: true,
       });
     }
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend' });
+    await deterministicGit(dir).commitAll('fixture-shop');
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes to checkout',
       scope: { write: ['backend/**'], read: [] },
       assign_agent_key: 'be-1',
     });
-    await be.client.call('task.claim', { task_id: task.task_id });
+    const { be } = await claimBackendTask(td, task);
     // 500 characters cannot hold the task's protected context: the answer says what it needs.
     await expect(
       be.client.requestContext({ task_id: task.task_id, kind: 'task', max_chars: 500 }),
@@ -227,15 +235,12 @@ describe('friday context explain (M4 gate, Part 12 §13)', () => {
     const td = await startTestDaemon(ws(), { git: true });
     const dir = ws().projectDir;
     const pid = td.project.project_id;
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Follow the private notes',
       scope: { write: ['src/**'], read: [] },
       assign_agent_key: 'be-1',
     });
-    await be.client.call('task.claim', { task_id: task.task_id });
-    const runId = td.daemon.state.q.task(pid, task.task_id).current_run_id as string;
-    const root = td.daemon.state.q.findRun(runId)?.execution_root ?? dir;
+    const { be, root } = await claimBackendTask(td, task);
     mkdirSync(path.join(root, 'private'), { recursive: true });
     const file = path.join(root, 'private', 'data.txt');
     mkdirSync(path.join(ws().fridayDir, 'policies'), { recursive: true });
@@ -318,13 +323,12 @@ describe('symbol requests and skeletons (ADR-0037 §3)', () => {
       });
     }
     await deterministicGit(dir).commitAll('fixture-shop');
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes to checkout',
       scope: { write: ['backend/**'], read: [] },
       assign_agent_key: 'be-1',
     });
-    await be.client.call('task.claim', { task_id: task.task_id });
+    const { be } = await claimBackendTask(td, task);
     const requested = (p: ContextPacket) => p.sections.find((s) => s.kind === 'code.requested')?.content ?? '';
 
     const symbol = (await be.client.requestContext({

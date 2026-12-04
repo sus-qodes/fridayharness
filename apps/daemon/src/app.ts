@@ -2,6 +2,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { blastRadius, lookupSymbol, skeletonOf } from '@friday/code-graph';
+import { GitRoot } from '@friday/git';
 import { DEFAULT_PRICES } from '@friday/planner';
 import { patternsOverlap } from '@friday/policy';
 import {
@@ -12,6 +13,7 @@ import {
   HumanMessageRequest,
   isFridayError,
   PROTOCOL_VERSIONS,
+  type ProjectSetupView,
   TaskActionRequest,
   TaskCreateRequest,
   TaskRoleAssignRequest,
@@ -21,6 +23,7 @@ import {
   type TokenClass,
   VerifyRequest,
 } from '@friday/protocol';
+import { WORKER_ROLES } from '@friday/routing';
 import {
   CONFIG_FILE,
   editChecksText,
@@ -33,6 +36,7 @@ import {
   setCheckLimitText,
   setCheckRequiredText,
   suggestChecks,
+  WorkerPreference,
 } from '@friday/sdk';
 import {
   backupTo,
@@ -375,20 +379,46 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   // far a person got. The interface records them; the CLI may too.
   const ONBOARDING_EVENTS = new Set(['started', 'step_completed', 'completed', 'skipped']);
   // How far the project's setup got: the graph (its lines, for a setup screen) and the intent.
-  app.get(`${P}/setup`, allow(...OPERATOR), (c) => {
+  app.get(`${P}/setup`, allow(...OPERATOR), async (c) => {
     const setup = deps.setup?.status() ?? null;
     const approved = state.q.approvedProjectIntent(pid) ?? null;
     const proposed = state.q.proposedProjectIntent(pid) ?? null;
     const planner = deps.brain?.status().planner_available ?? false;
-    return c.json({
+    const result: ProjectSetupView = {
       state: setup?.state ?? 'skipped',
       graph: setup?.graph ?? null,
+      indexing_enabled: setup?.enabled ?? false,
       intent: {
         state: approved ? 'approved' : proposed ? 'proposed' : 'none',
         version: approved?.version ?? proposed?.version ?? null,
         planner_available: planner,
       },
-    });
+      draft: state.latestIntentDraft(pid),
+    };
+    if (c.req.query('details') === 'true') {
+      const repo = await GitRoot.open(project.root).catch(() => null);
+      const refs = await repo?.refs().catch(() => null);
+      result.workspace = {
+        has_git: Boolean(repo),
+        branch: refs?.branch ?? null,
+        has_commit: Boolean(refs?.head),
+        worktrees_mode: state.config.worktreeMode,
+        restart_for_worktrees:
+          Boolean(refs?.head) && project.config.worktrees.mode === 'per_task' && state.config.worktreeMode === 'off',
+        checks: project.config.verification.checks.map((check) => check.name),
+        suggested_checks: suggestChecks(project.root).map((check) => check.name),
+        has_memory: state.memory.search(pid, humanMemory, { limit: 1 }).length > 0,
+      };
+    }
+    return c.json(result);
+  });
+
+  app.post(`${P}/setup/index`, allow(...OPERATOR), (c) => {
+    const setup = deps.setup;
+    if (!setup?.status().enabled)
+      throw new FridayError('invalid_request', 'Background indexing is disabled in this project');
+    void setup.start(true);
+    return c.json(setup.status(), 202);
   });
 
   app.post(`${P}/onboarding`, allow(...OPERATOR), async (c) => {
@@ -1648,6 +1678,14 @@ export function buildApp(deps: AppDeps): Hono<Env> {
     }),
   );
   app.get(`${P}/routing/benchmarks`, allow(...OPERATOR), (c) => c.json(routingOf().benchmarkReport()));
+  app.get(`${P}/routing/preferences`, allow(...OPERATOR), (c) => c.json({ workers: routingOf().preview() }));
+  app.post(`${P}/routing/preferences`, allow(...OPERATOR), async (c) => {
+    const body = z.object({ role: z.string(), preference: WorkerPreference }).parse(await json(c));
+    if (!Object.hasOwn(WORKER_ROLES, body.role)) throw new FridayError('invalid_request', 'Choose a worker role');
+    const routing = routingOf();
+    routing.savePreference(body.role, body.preference);
+    return c.json({ workers: routing.preview() });
+  });
   app.get(`${P}/routing/pins`, allow(...OPERATOR), (c) =>
     c.json({
       pins: c.req.query('all') === 'true' ? state.q.routingPins(pid) : state.q.routingPins(pid, state.clock.now()),

@@ -10,7 +10,7 @@ import { escalationFromEvent } from '../../apps/ui/src/sync/rows.js';
 import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
 import { FakeHarness } from '../helpers/fake-harness.js';
 import { postHook, toolHook } from '../helpers/hooks.js';
-import { attachedSession, NO_WORKTREES, raw, signIn } from '../helpers/ui.js';
+import { attachedSession, LEGACY_SHARED_WORKSPACE, raw, signIn } from '../helpers/ui.js';
 
 /** The board snapshot (docs/frontend/PLAN.md §5.3, FD-08). */
 
@@ -181,7 +181,7 @@ describe('the board snapshot', () => {
     const td = await startTestDaemon(ws(), {
       git: true,
       clock,
-      extraConfig: NO_WORKTREES,
+      ...LEGACY_SHARED_WORKSPACE,
       brain: { autoStart: false },
     });
     const op = td.operator;

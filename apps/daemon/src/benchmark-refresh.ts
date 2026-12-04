@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BENCHMARK_FEEDS, type BenchmarkFeed, type BenchmarkResult } from '@friday/routing';
-import { writePrivateFile } from '@friday/sdk';
+import { ensurePrivateDir, writePrivateFile } from '@friday/sdk';
 import { z } from 'zod';
 import type { Logger } from './log.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const CACHE_FILE = 'routing-benchmarks-v1.json';
+const REFRESH_LOCK = 'routing-benchmarks.lock';
 const ARENA_DATASET = 'lmarena-ai/leaderboard-dataset';
 const SWE_RESULTS = 'https://swe-bench-live.github.io/reports-0605.jsonl';
 
@@ -250,19 +251,14 @@ export class BenchmarkRefresh {
   constructor(
     private readonly options: {
       dir: string;
+      legacyDir?: string;
       fetcher: typeof fetch | false;
       logger: Logger;
       now: () => string;
       apply: (snapshot: BenchmarkSnapshot) => void;
     },
   ) {
-    try {
-      const file = path.join(options.dir, CACHE_FILE);
-      if (statSync(file).size > MAX_BYTES) throw new Error('benchmark cache exceeds the size limit');
-      this.#snapshots = snapshotsSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') options.logger.warn('benchmark cache could not be read');
-    }
+    this.#readCache();
     this.#publish();
   }
 
@@ -279,10 +275,65 @@ export class BenchmarkRefresh {
   }
 
   refresh(): Promise<void> {
-    this.#pending ??= this.#refresh().finally(() => {
+    this.#pending ??= this.#refreshShared().finally(() => {
       this.#pending = undefined;
     });
     return this.#pending;
+  }
+
+  #readCache(): void {
+    try {
+      const shared = path.join(this.options.dir, CACHE_FILE);
+      const file =
+        this.options.legacyDir && !existsSync(shared) ? path.join(this.options.legacyDir, CACHE_FILE) : shared;
+      if (statSync(file).size > MAX_BYTES) throw new Error('benchmark cache exceeds the size limit');
+      this.#snapshots = snapshotsSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        this.options.logger.warn('benchmark cache could not be read');
+    }
+  }
+
+  async #refreshShared(): Promise<void> {
+    if (!this.options.fetcher || this.#shutdown.signal.aborted) return;
+    const lock = path.join(this.options.dir, REFRESH_LOCK);
+    let fd: number;
+    try {
+      ensurePrivateDir(this.options.dir);
+      // Each fetch has a 30-second bound. An abandoned lock expires so a crashed daemon can recover.
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 5 * 60_000) rmSync(lock);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      fd = openSync(lock, 'wx', 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+        this.options.logger.warn('benchmark cache refresh lock is unavailable');
+      this.#readCache();
+      this.#publish();
+      return;
+    }
+    try {
+      this.#readCache();
+      this.#publish();
+      const shared = path.join(this.options.dir, CACHE_FILE);
+      if (!existsSync(shared) && Object.keys(this.#snapshots).length) {
+        try {
+          writePrivateFile(this.options.dir, CACHE_FILE, JSON.stringify(this.#snapshots));
+        } catch {
+          this.options.logger.warn('benchmark cache migration could not be saved');
+        }
+      }
+      await this.#refresh();
+    } finally {
+      closeSync(fd);
+      try {
+        rmSync(lock, { force: true });
+      } catch {
+        this.options.logger.warn('benchmark cache refresh lock could not be removed');
+      }
+    }
   }
 
   async #refresh(): Promise<void> {

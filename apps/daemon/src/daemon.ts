@@ -26,6 +26,7 @@ import {
   loadProject,
   type ProjectRef,
   privateDirFor,
+  stateDir,
   writePrivateFile,
 } from '@friday/sdk';
 import { FridayState, type StateConfig } from '@friday/state';
@@ -47,7 +48,7 @@ import { createLogger, type Level, type Logger, silentLogger } from './log.js';
 import { OperationManager } from './operations.js';
 import { type EffectivePolicy, loadEffectivePolicy, reloadingPolicy, settleTrust, trustSettings } from './policy.js';
 import { RecoveryManager } from './recovery.js';
-import { RoutingService } from './routing.js';
+import { RoutingService, writeHostModels } from './routing.js';
 import { SetupManager } from './setup.js';
 import { createToolJudge, type ToolJudge } from './tool-policy.js';
 import { UiAuth } from './ui-auth.js';
@@ -99,7 +100,13 @@ export interface DaemonOptions {
         /** The installed Codex and the environment it signs in with, for `master_brain.provider: codex` (the CLI finds it). */
         codex?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
         /** The installed Antigravity CLI and Friday's hook launcher, for `master_brain.provider: antigravity`. */
-        antigravity?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv; hookLauncher: string };
+        antigravity?: {
+          command: string;
+          args?: readonly string[];
+          env?: NodeJS.ProcessEnv;
+          hookLauncher: string;
+          models?: readonly { id: string; label: string }[] | null;
+        };
       };
   /** The interface's built bundle (`apps/ui/dist`), served at /ui/ (M9); `friday run` passes it. */
   uiDir?: string;
@@ -255,9 +262,10 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   const fridayDir = path.join(project.root, FRIDAY_DIR);
   mkdirSync(path.join(fridayDir, 'run'), { recursive: true });
 
-  // Task worktrees need a git project with a commit (ADR-0023 §2); otherwise runs use the main checkout.
+  // A writable workspace needs Git and a commit. Read-only work can use the opened folder.
   const gitRoot = await GitRoot.open(project.root).catch(() => null);
-  const head = gitRoot ? ((await gitRoot.refs().catch(() => null))?.head ?? null) : null;
+  const refs = await gitRoot?.refs().catch(() => null);
+  const head = refs?.head ?? null;
   const worktreeMode = project.config.worktrees.mode === 'per_task' && head ? 'per_task' : 'off';
   // config.yaml is read again when it changes (`reloadingConfig` below, plan M11.2); the board and
   // `friday status` name the changed keys that still wait for a restart.
@@ -284,8 +292,15 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     enforcementRequired: policy.enforcement_required,
     ...stateSettings(project.config),
     worktreeMode,
+    requireWorktreeForWrites: true,
+    worktreeSetupHint: !head
+      ? 'Save a first Git version from Project setup, then restart Friday to enable task worktrees.'
+      : worktreeMode === 'off'
+        ? 'Enable per-task worktrees in .friday/config.yaml and restart Friday, or open a task worktree in your editor.'
+        : null,
     // This clone's worktree folder: a worktree recorded anywhere else is another clone's (review F08).
-    worktreeRoot: gitRoot ? path.join(worktreesDir(env), rootKey(gitRoot.root)) : null,
+    worktreeRoot: path.join(worktreesDir(env), rootKey(gitRoot?.root ?? project.root)),
+    worktreeCommonDir: refs?.commonDir ?? path.join(project.root, '.git'),
     ...opts.state,
   };
 
@@ -371,9 +386,18 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   // The one-time setup: the code graph `friday init` built, or built once now when it is missing.
   const setup = new SetupManager({ state, project, graph, logger, enabled: () => project.config.setup.graph });
   // Every new run is routed in its own transaction (ADR-0031 §6): set before anything can create one.
-  const routing = new RoutingService({ state, project, logger, privateDir });
+  const antigravityModels = opts.brain ? opts.brain.antigravity?.models : null;
+  if (antigravityModels) {
+    try {
+      writeHostModels(privateDir, 'antigravity', antigravityModels, state.clock.now());
+    } catch {
+      logger.warn('could not save Antigravity’s offered models');
+    }
+  }
+  const routing = new RoutingService({ state, project, logger, privateDir, env });
   const benchmarks = new BenchmarkRefresh({
-    dir: privateDir,
+    dir: path.join(stateDir(env), 'routing'),
+    legacyDir: privateDir,
     fetcher: opts.benchmarkFetch ?? (process.env.NODE_ENV === 'test' ? false : fetch),
     logger,
     now: () => new Date().toISOString(),
@@ -706,6 +730,10 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           env,
           logger,
           policy: currentPolicy,
+          modelCatalog: () => {
+            routing.refreshHostModels();
+            return routing.models;
+          },
           modelFit: (task, agentId) => routing.fitFor(task, agentId),
           ...(opts.brain && opts.brain.model !== undefined ? { model: opts.brain.model } : {}),
           ...(opts.brain?.claudeCode ? { claudeCode: opts.brain.claudeCode } : {}),
@@ -894,6 +922,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           // A changed config.yaml applies within a second even while nothing else reads it.
           try {
             configs.current();
+            setup.reconsiderGit();
           } catch (e) {
             logger.error('reading config.yaml again failed', { message: (e as Error).message });
           }
@@ -938,8 +967,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   landingTimer?.unref();
   if (tickMs > 0) notice();
   if (brain && !(opts.brain && opts.brain.autoStart === false)) brain.brain.start();
-  // A project initialized without its graph gets it once, now, in the background.
-  void setup.start().catch((e) => logger.warn('setup did not finish', { message: (e as Error).message }));
+  void setup.startAtOpen();
   // Questions left open by goals cancelled before a cancelled goal closed all of its questions
   // (2026-11-23): one stayed in "Waiting for you" for good.
   try {

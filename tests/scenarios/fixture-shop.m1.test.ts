@@ -10,7 +10,7 @@ import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
 import { materializeFixtureShop } from '@friday/cli';
 import { createDaemon, type Daemon } from '@friday/daemon';
-import type { TaskView } from '@friday/protocol';
+import type { TaskView, WorktreeView } from '@friday/protocol';
 import { DaemonClient } from '@friday/sdk';
 import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -73,7 +73,6 @@ interface Shop {
   daemon: Daemon;
   operator: DaemonClient;
   bootstrap: DaemonClient;
-  write(rel: string, text: string): void;
   git: ReturnType<typeof deterministicGit>;
 }
 
@@ -94,12 +93,22 @@ async function startShop(): Promise<Shop> {
     daemon,
     operator: new DaemonClient({ ...base, token: daemon.tokens.operator, tokenClass: 'operator' }),
     bootstrap: new DaemonClient({ ...base, token: daemon.tokens.bootstrap, tokenClass: 'bootstrap' }),
-    write(rel, text) {
-      mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-      writeFileSync(path.join(root, rel), text);
-    },
     git: deterministicGit(root),
   };
+}
+
+async function taskFolder(shop: Shop, taskId: string): Promise<string> {
+  const { worktree } = await shop.operator.post<{ worktree: WorktreeView }>(
+    shop.operator.projectPath(`/tasks/${taskId}/worktree`),
+    {},
+  );
+  return worktree.path;
+}
+
+function writeIn(root: string, rel: string, text: string): void {
+  const file = path.join(root, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
 }
 
 async function createDiscountTask(shop: Shop): Promise<TaskView> {
@@ -149,38 +158,40 @@ describe('fixture-shop M1 demo', () => {
     const shop = await startShop();
     const config = await cli(['--project', shop.root, 'harness', 'config', 'claude-code', '--agent', 'dev-1']);
     expect(config.code, config.stderr).toBe(0);
+    await shop.git.commitAll('Configure Claude Code');
     const task = await createDiscountTask(shop);
     expect(task).toMatchObject({ status: 'READY', reserved_for_agent_key: 'dev-1' });
+    const root = await taskFolder(shop, task.task_id);
 
     // What Claude Code would start: hooks from the committed launcher, friday-mcp from the committed .mcp.json entry.
-    const hookFile = path.join(shop.root, '.friday', 'harness', 'claude-code', 'hook.mjs');
-    const hookEnv = { CLAUDE_PROJECT_DIR: shop.root, FRIDAY_STATE_DIR: ws().stateDir };
+    const hookFile = path.join(root, '.friday', 'harness', 'claude-code', 'hook.mjs');
+    const hookEnv = { CLAUDE_PROJECT_DIR: root, FRIDAY_STATE_DIR: ws().stateDir };
     const outputs: string[] = [];
     const hook = async (event: string, input: Record<string, unknown>) => {
       const run = await runLauncher(
         hookFile,
         event,
-        { session_id: SESSION, cwd: shop.root, hook_event_name: event, ...input },
+        { session_id: SESSION, cwd: root, hook_event_name: event, ...input },
         hookEnv,
       );
       expect(run.code, run.stderr).toBe(0);
       outputs.push(run.stdout);
       return run;
     };
-    const vars = { projectDir: shop.root, sessionId: SESSION };
+    const vars = { projectDir: root, sessionId: SESSION };
     const pre = async (tool: string, input: Record<string, unknown>) =>
       decisionOf((await hook('PreToolUse', toolHook('PreToolUse', tool, input, vars))).json);
     const post = (tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
       hook('PostToolUse', toolHook('PostToolUse', tool, input, vars, extra));
 
-    const mcpJson = JSON.parse(readFileSync(path.join(shop.root, '.mcp.json'), 'utf8')) as {
+    const mcpJson = JSON.parse(readFileSync(path.join(root, '.mcp.json'), 'utf8')) as {
       mcpServers: { friday: { command: string; args: string[]; env: Record<string, string> } };
     };
     const entry = mcpJson.mcpServers.friday;
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: entry.args,
-      cwd: shop.root,
+      cwd: root,
       env: hostEnv({ ...entry.env, ...hookEnv, FRIDAY_MCP_ENTRY: MCP_ENTRY, CLAUDE_CODE_SESSION_ID: SESSION }),
       stderr: 'pipe',
     });
@@ -227,14 +238,14 @@ describe('fixture-shop M1 demo', () => {
       ['frontend/src/pricing/discount.ts', DISCOUNT],
       ['frontend/test/discount.test.ts', DISCOUNT_TEST],
     ] as const) {
-      const file = path.join(shop.root, rel);
+      const file = path.join(root, rel);
       expect(await pre('Write', { file_path: file, content: text })).toBeNull();
-      shop.write(rel, text);
+      writeIn(root, rel, text);
       await post('Write', { file_path: file, content: text }, { tool_response: { type: 'create', filePath: file } });
     }
     expect(
       await pre('Edit', {
-        file_path: path.join(shop.root, 'backend', 'src', 'checkout.service.ts'),
+        file_path: path.join(root, 'backend', 'src', 'checkout.service.ts'),
         old_string: 'import',
         new_string: '// reviewed\nimport',
       }),
@@ -307,26 +318,13 @@ describe('fixture-shop M1 demo', () => {
       ask: decisions.filter((d) => d === 'ask').length,
     }).toEqual({ allow: 3, deny: 3, ask: 1 });
 
-    // git sees the agent's two files and the shared Friday setup; nothing from Friday's runtime.
-    expect((await shop.git.run(['diff', '--name-only'])).trim()).toBe('');
-    const untracked = (await shop.git.run(['ls-files', '--others', '--exclude-standard']))
+    // Git sees the agent's files only in its worktree. Friday's setup is already committed.
+    expect((await shop.git.run(['status', '--porcelain'])).trim()).toBe('');
+    const untracked = (await deterministicGit(root).run(['ls-files', '--others', '--exclude-standard']))
       .split('\n')
       .filter(Boolean)
       .sort();
-    expect(untracked).toEqual(
-      [
-        '.claude/settings.json',
-        '.claude/skills/friday/SKILL.md',
-        '.claude/skills/friday/reference.md',
-        '.friday/eslint.config.mjs',
-        '.friday/harness/claude-code/README.md',
-        '.friday/harness/claude-code/hook.mjs',
-        '.friday/harness/claude-code/launch-mcp.mjs',
-        '.mcp.json',
-        'frontend/src/pricing/discount.ts',
-        'frontend/test/discount.test.ts',
-      ].sort(),
-    );
+    expect(untracked).toEqual(['frontend/src/pricing/discount.ts', 'frontend/test/discount.test.ts']);
 
     // No token in any model-readable file or output, the logs, the status page or the database.
     const tokens = [shop.daemon.tokens.operator, shop.daemon.tokens.bootstrap];
@@ -338,9 +336,19 @@ describe('fixture-shop M1 demo', () => {
       .map((f) => path.join(shop.root, '.friday', f))
       .filter((f) => existsSync(f))
       .map((f) => readFileSync(f).toString('latin1'));
-    const files = [...untracked, '.friday/config.yaml', '.claude/settings.local.json'].map((f) =>
-      readFileSync(path.join(shop.root, f), 'utf8'),
-    );
+    const files = [
+      ...untracked,
+      '.friday/config.yaml',
+      '.claude/settings.local.json',
+      '.claude/settings.json',
+      '.mcp.json',
+      '.claude/skills/friday/SKILL.md',
+      '.claude/skills/friday/reference.md',
+      '.friday/eslint.config.mjs',
+      '.friday/harness/claude-code/README.md',
+      '.friday/harness/claude-code/hook.mjs',
+      '.friday/harness/claude-code/launch-mcp.mjs',
+    ].map((f) => readFileSync(path.join(root, f), 'utf8'));
     for (const [where, texts] of Object.entries({ outputs, files, logs, db, ui: [ui] })) {
       for (const t of tokens)
         expect(
@@ -353,6 +361,7 @@ describe('fixture-shop M1 demo', () => {
   it('a false completion claim fails verification, and rework leads to a verified completion', async () => {
     const shop = await startShop();
     const task = await createDiscountTask(shop);
+    const root = await taskFolder(shop, task.task_id);
     const agent = new GenericHarnessClient(shop.bootstrap, {
       harness_key: 'fixture-shop:fake:1',
       vendor: 'generic',
@@ -360,6 +369,7 @@ describe('fixture-shop M1 demo', () => {
       attach_mode: 'attach',
       project_id: shop.daemon.project.project_id,
       agent_key: 'dev-1',
+      host: { cwd: root },
       capabilities: { models: TEST_HOST_MODELS },
       // Stands in for an adapter with policy hooks; the project requires L1 (review F09).
       enforcement_level: 'L1',
@@ -368,8 +378,8 @@ describe('fixture-shop M1 demo', () => {
 
     const first = await agent.claim({ next: true });
     expect(first.task.task_id).toBe(task.task_id);
-    shop.write('frontend/src/pricing/discount.ts', BROKEN_DISCOUNT);
-    shop.write('frontend/test/discount.test.ts', DISCOUNT_TEST);
+    writeIn(root, 'frontend/src/pricing/discount.ts', BROKEN_DISCOUNT);
+    writeIn(root, 'frontend/test/discount.test.ts', DISCOUNT_TEST);
     const claimed = await agent.reportResult({
       task_id: task.task_id,
       run_id: first.run_id,
@@ -394,7 +404,7 @@ describe('fixture-shop M1 demo', () => {
     const second = await agent.claim({ next: true });
     expect(second.task.task_id).toBe(task.task_id);
     expect(second.run_id).not.toBe(first.run_id);
-    shop.write('frontend/src/pricing/discount.ts', DISCOUNT);
+    writeIn(root, 'frontend/src/pricing/discount.ts', DISCOUNT);
     await agent.reportResult({
       task_id: task.task_id,
       run_id: second.run_id,

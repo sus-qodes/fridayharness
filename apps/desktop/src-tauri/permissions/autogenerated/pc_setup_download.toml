@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pc-setup-download"
+description = "Enables the pc_setup_download command without any pre-configured scope."
+commands.allow = ["pc_setup_download"]
+
+[[permission]]
+identifier = "deny-pc-setup-download"
+description = "Denies the pc_setup_download command without any pre-configured scope."
+commands.deny = ["pc_setup_download"]

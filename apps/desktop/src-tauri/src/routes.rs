@@ -177,6 +177,13 @@ pub static ROUTES: &[Route] = &[
     post("inbox/human/ack"),
     // ---- graph, memory, routing
     get("graph", &[]),
+    get("setup", &["details"]),
+    post("setup/index"),
+    get("intent", &[]),
+    post("intent"),
+    post("intent/draft"),
+    post("intent/versions/{v}/approve"),
+    post("intent/versions/{v}/reject"),
     get("graph/query", &["path", "depth"]),
     post("graph/reindex"),
     get("memory", &["query", "kind", "all", "limit"]),
@@ -185,6 +192,8 @@ pub static ROUTES: &[Route] = &[
     post("memory/{mid}/retract"),
     get("models", &[]),
     get("routing/pins", &["all"]),
+    get("routing/preferences", &[]),
+    post("routing/preferences"),
     post("routing/pins"),
     post("routing/pins/{pin}/revoke"),
     get("routing/explain/{tid}", &[]),
@@ -208,6 +217,8 @@ pub static ROUTES: &[Route] = &[
     // How this person plans on this machine (kept outside config.yaml); the spending approval and
     // the restart it needs stay the shell's own dialogs.
     post("brain/planner-choice"),
+    get("brain/catalog", &[]),
+    post("brain/choice"),
     // The models a key service or the model server on this machine offers, for a person to pick
     // from; and where that server listens, which takes only an address of this machine.
     get("brain/models", &["provider"]),
@@ -846,10 +857,21 @@ mod tests {
     #[test]
     fn route_parameters_are_validated() {
         assert!(refused("POST", &p("plans/plan_1/versions/x/approve")));
+        assert!(refused("POST", &p("intent/versions/x/approve")));
         assert!(refused("POST", &p("agent-processes/Claude_1/stop")));
         assert!(refused("POST", &p("agent-processes/-x/stop")));
         assert!(refused("GET", &p(&format!("tasks/{}", "a".repeat(129)))));
         assert!(req("GET", &p(&format!("tasks/{}", "a".repeat(128)))).is_ok());
+    }
+
+    #[test]
+    fn studio_project_setup_reads_progress_and_sends_explicit_intent_actions() {
+        assert!(req("GET", &p("setup?details=true")).is_ok());
+        assert!(req("POST", &p("setup/index")).is_ok());
+        assert!(req("GET", &p("intent")).is_ok());
+        assert!(req("POST", &p("intent/draft")).is_ok());
+        assert!(req("POST", &p("intent/versions/1/approve")).is_ok());
+        assert!(refused("GET", &p("intent/draft")));
     }
 
     #[test]

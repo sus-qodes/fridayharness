@@ -87,7 +87,8 @@ export function inspectorActions(
   return out;
 }
 
-type InspectedTask = TaskView & Partial<Pick<SnapshotTask, 'agent_key' | 'waiting_note' | 'delegation_note' | 'why'>>;
+type InspectedTask = TaskView &
+  Partial<Pick<SnapshotTask, 'agent_key' | 'waiting_note' | 'delegation_note' | 'waits_for' | 'why'>>;
 
 /**
  * Why the task went to its agent and runs on its model (2026-11-18): "Why claude-1: the best fit of
@@ -417,14 +418,20 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
     return box;
   }
 
+  let preparedWorktree: { path: string; branch: string; warnings: string[] } | null = null;
+
   function renderOverview(v: View): void {
     const t = v.task;
+    const prepared = preparedWorktree;
     const board = ctx.store.select('board');
     const dependents = (board?.tasks ?? []).filter((x) => x.dependencies.includes(id)).map((x) => x.task_id);
     const scope = t.scope ?? { write: [], read: [] };
     replace(
       panels.overview,
       actionButtons(v),
+      v.run?.workspace === 'pending' && t.status === 'ASSIGNED'
+        ? h('p', { class: 'dr-banner', role: 'status' }, 'Preparing the task worktree before the worker starts.')
+        : null,
       t.status === 'WAITING' && t.waiting_note
         ? h(
             'div',
@@ -433,9 +440,30 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             h('span', { class: 'dr-text' }, truncate(cleanText(t.waiting_note), 1000)),
           )
         : null,
-      (t.status === 'READY' || t.status === 'PROPOSED') && t.delegation_note
-        ? h('div', { class: 'dr-banner', role: 'note' }, truncate(notStartedText(cleanText(t.delegation_note)), 400))
-        : null,
+      t.status === 'READY' && t.waits_for === 'worktree'
+        ? h(
+            'div',
+            { class: 'dr-banner dr-banner-warn', role: 'note' },
+            h('p', null, t.delegation_note),
+            prepared ? h('p', null, mono(prepared.branch), ' · ', mono(prepared.path)) : null,
+            prepared?.warnings.map((warning) => h('p', null, warning)),
+            prepared
+              ? button(
+                  'Copy folder path',
+                  () => {
+                    void ctx.platform.copy(prepared.path).then((copied) => {
+                      if (copied) ctx.toast({ kind: 'success', text: 'Worktree path copied' });
+                    });
+                  },
+                  { class: 'btn' },
+                )
+              : board?.project.has_commit
+                ? prepareWorktreeButton()
+                : button('Project setup', () => openDrawer(ctx, { kind: 'project-setup' }), { class: 'btn' }),
+          )
+        : (t.status === 'READY' || t.status === 'PROPOSED') && t.delegation_note
+          ? h('div', { class: 'dr-banner', role: 'note' }, truncate(notStartedText(cleanText(t.delegation_note)), 400))
+          : null,
       whyLine(t.why) ? h('p', { class: 'dr-why muted', dataset: { role: 'why' } }, whyLine(t.why)) : null,
       section(
         'Description',
@@ -499,6 +527,24 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         ]),
       ),
     );
+  }
+
+  function prepareWorktreeButton(): HTMLButtonElement {
+    const prepare = button(
+      'Prepare worktree',
+      () => {
+        prepare.disabled = true;
+        void ctx
+          .act('Prepare worktree', () => ctx.api.createWorktree(id), 'Task worktree is ready')
+          .then((result) => {
+            if (result) preparedWorktree = { ...result.worktree, warnings: result.warnings };
+            const current = view();
+            if (current) renderOverview(current);
+          });
+      },
+      { class: 'btn' },
+    );
+    return prepare;
   }
 
   // ---- What the agent was given ----------------------------------------------------------------

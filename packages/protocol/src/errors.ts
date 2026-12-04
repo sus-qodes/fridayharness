@@ -50,6 +50,7 @@ export const ERROR_CODES = {
   git_conflict: { code: 'COS-8000', http: 409, retryable: false },
   worktree_dirty: { code: 'COS-8001', http: 409, retryable: false },
   reservation_conflict: { code: 'COS-8002', http: 409, retryable: false },
+  worktree_required: { code: 'COS-8003', http: 409, retryable: true },
 
   internal_error: { code: 'COS-9000', http: 500, retryable: true },
   daemon_shutting_down: { code: 'COS-9001', http: 503, retryable: true },

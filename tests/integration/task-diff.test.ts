@@ -50,7 +50,7 @@ describe('the task diff', () => {
   // In the trial a task in the project folder showed "13 files, +3509 −3" for one changed file:
   // Friday's own setup files and the person's edits were counted as the task's (2026-11-18).
   it('counts only what the task changed in the project folder, not what else is there', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
     const { task, dir, wrote } = await attachedSession(td);
     await wrote('eslint.config.js', 'export default [];\n');
     // What else is in the folder: Friday's harness files and the person's own edit.

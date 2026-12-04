@@ -97,11 +97,17 @@ export {
   PLANNER_CHOICES,
   type PlannerChoice,
   type ProviderApproval,
+  parseBrainChoice,
+  pcBrainChoice,
   plannerChoice,
   plannerModelChoice,
+  projectBrainChoice,
   providerApproval,
   providerEndpoint,
   revokeProvider,
+  type SavedBrainChoice,
+  setPcBrainChoice,
+  setProjectBrainChoice,
   setProviderEndpoint,
 } from './provider-trust.js';
 export { firstTaskMessage, holdsContract, renderContextMarkdown } from './render.js';
@@ -116,3 +122,4 @@ export {
   storeSecret,
 } from './secrets.js';
 export { formatSse, type SseMessage, SseParser } from './sse.js';
+export { setWorkerPreference, WorkerPreference, workerPreference } from './worker-preferences.js';

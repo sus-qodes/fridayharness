@@ -110,7 +110,7 @@ describe('evidence that an implementation task was run', () => {
   });
 
   it('does not blame the task for an untracked file that was there before its first attempt', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
     const dir = ws().projectDir;
     // A credential file written before any agent started, old by its modification time.
     writeFileSync(path.join(dir, '.env'), 'MODE=test\n');
@@ -142,8 +142,16 @@ describe('evidence that an implementation task was run', () => {
     });
     const dir = ws().projectDir;
     expect((await cli(['--project', dir, 'policy', 'trust', '--yes'])).code).toBe(0);
-    const { client, task, run_id } = await attachedSession(td, { kind: 'implementation', summary: 'add a helper' });
-    writeFileSync(path.join(dir, 'README.md'), '# test project\n\nwith a helper\n');
+    const {
+      client,
+      task,
+      run_id,
+      dir: taskDir,
+    } = await attachedSession(td, {
+      kind: 'implementation',
+      summary: 'add a helper',
+    });
+    writeFileSync(path.join(taskDir, 'README.md'), '# test project\n\nwith a helper\n');
     await client.reportResult({
       task_id: task.task_id,
       run_id,

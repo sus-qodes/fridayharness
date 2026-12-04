@@ -210,6 +210,27 @@ export function createToolJudge(deps: {
       // Third-party MCP tools: the project's level for the server and tool (ADR-0030 §3).
       mcp: (server, tool) => (effective ? mcpLevel(effective, server, tool) : 'review'),
     });
+    const run = task?.current_run_id ? state.q.findRun(task.current_run_id) : undefined;
+    const mayChangeFiles =
+      action.kind === 'write' ||
+      action.kind === 'mcp' ||
+      (action.kind === 'command' && result.command_class !== 'read.local' && result.command_class !== 'git.read');
+    if (task && run && mayChangeFiles && result.decision !== 'deny') {
+      const block =
+        state.config.requireWorktreeForWrites && harness?.harness_id !== run.harness_id
+          ? 'This session does not hold the task’s current attempt.'
+          : state.workspaceMutationBlock(task, run);
+      if (block) {
+        result = {
+          ...result,
+          decision: 'deny',
+          rule: 'workspace.worktree_required',
+          reason: block,
+          reserve: [],
+          relied_on: [],
+        };
+      }
+    }
     // An edit outside the task's own files, by an agent Friday started (2026-11-18): the person is
     // asked on its behalf, with the file named, and the agent goes on with the rest meanwhile. It
     // was refused and told how to ask; agents rarely asked. In the trial one put lint rules into

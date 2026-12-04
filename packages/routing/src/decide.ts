@@ -90,6 +90,7 @@ export interface RouteInput {
   settings: RoutingSettings;
   /** Active pins (not expired, not revoked). */
   pins: readonly RoutingPin[];
+  personalPreference?: (role: string) => { model: string | null; effort: TaskEffort | null } | null;
   /** The static role registry; defaults to Friday's shipped registry. */
   role_registry?: RoleRegistry;
   /** A role already assigned by the plan or a validated decision-model result. */
@@ -247,7 +248,22 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   const pins = applicablePins(input.pins, task, role);
   const task_class = role ?? task.kind;
 
-  const pinModel = pins.find((p) => p.model);
+  const registryRoleName = role ? canonicalRole(role, registry) : null;
+  const preference = registryRoleName ? input.personalPreference?.(registryRoleName) : null;
+  const personal: RoutingPin | null = preference?.model
+    ? {
+        pin_id: `personal:${registryRoleName}`,
+        scope: 'role',
+        target: registryRoleName,
+        model: preference.model,
+        sensitive: false,
+        needs_vision: false,
+        until: null,
+        source: 'personal preference',
+        note: null,
+      }
+    : null;
+  const pinModel = pins.find((p) => p.scope === 'task' && p.model) ?? personal ?? pins.find((p) => p.model);
   const sensitive =
     settings.sensitive.kinds.includes(task.kind) ||
     (task.role !== null && settings.sensitive.roles.includes(task.role)) ||
@@ -335,7 +351,9 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   const binding = input.model_control === 'set';
   const assigned = input.assigned_by_human === true && input.vendor !== null;
   const observed = input.observed_model ?? null;
-  const effortPolicy = taskEffort(task, role ? canonicalRole(role, registry) : null);
+  const effortPolicy = preference?.effort
+    ? { effort: preference.effort, reason: 'personal effort preference' }
+    : taskEffort(task, registryRoleName);
   const assemble = (
     model: string | null,
     source: RoutingDecision['source'],
@@ -442,6 +460,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   // a general pin is no consent.
   const chosen = sensitive ? pins.find((p) => p.model && p.sensitive) : pinModel;
   const pinned = chosen?.model ?? null;
+  const personalPin = chosen !== undefined && chosen === personal;
   // A pin that cannot be applied here is set aside, and said: for a session that chooses its own
   // model (it cannot be given one), and for a task a person gave to this agent (the more specific
   // of their two decisions). Never for sensitive work, where the pin is the consent.
@@ -454,7 +473,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
     pinFallsBackWhenNotOffered(input.vendor) &&
     (pinnedRecord === undefined || pinnedRecord.vendors.includes(input.vendor ?? ''));
   const setAside: 'assignment' | 'advisory' | 'not_offered' | null =
-    pinned === null || pinRunsHere || sensitive
+    pinned === null || pinRunsHere || sensitive || (personalPin && !assigned)
       ? null
       : assigned
         ? 'assignment'
@@ -479,6 +498,10 @@ export function decideRoute(input: RouteInput): RoutingDecision {
     const why = excluded.find((e) => e.model === wanted)?.reason;
     // A pinned model still needs a ready host (ADR-0035 §2): the harness that runs the work, or on
     // a dry run any host the registry says runs the model. A model no host runs is not checked.
+    if (personalPin && input.vendor !== null && !binding && observed !== wanted) {
+      codes.push('pin.unavailable');
+      return blocked(`Set ${wanted} in the editor or choose a managed worker that can apply it`, { pin_id });
+    }
     if (eligible.some((m) => m.id === wanted)) {
       const hosts = input.vendor ? [input.vendor] : (known.get(wanted)?.vendors ?? []);
       const checks = hosts.map((h) => ready(h, wanted)).filter((a): a is ReadinessAssessment => a !== null);
@@ -500,7 +523,15 @@ export function decideRoute(input: RouteInput): RoutingDecision {
         chosen
           ? `${wanted}, pinned by ${chosen.source}${chosen.until ? ` until ${chosen.until}` : ''}`
           : `${wanted}, pinned`,
-        { pin_id },
+        {
+          pin_id,
+          selected_harness:
+            input.vendor ??
+            known.get(wanted)?.vendors.find((host) => {
+              return !readinessChecks.some((check) => check.host === host && !check.dispatchable);
+            }) ??
+            null,
+        },
       );
     }
     codes.push('pin.unavailable');

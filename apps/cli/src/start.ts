@@ -9,7 +9,6 @@ import { FRIDAY_DIR, renderInitialConfig } from '@friday/sdk';
 import type { Command } from 'commander';
 import { type GlobalOptions, operator, out, project, UsageError } from './context.js';
 import { openTarget, runningDaemon, startDetached } from './open-link.js';
-import { buildGraphAtInit } from './setup-project.js';
 import { FRIDAY_DIR_GITIGNORE } from './templates.js';
 
 /**
@@ -36,12 +35,9 @@ export interface StartOutcome {
   desktop: string | null;
   /** Why nothing was opened although something was asked for. */
   note: string | null;
-  /**
-   * The project intent (ADR-0034 §2): approved, waiting for you, being drafted now because there
-   * was none and a Master Brain can draft it, or none; null when Friday could not tell.
-   */
-  intent: 'approved' | 'proposed' | 'drafting' | 'none' | null;
-  /** The code graph built now because the project was just initialized; null otherwise. */
+  /** The saved project's intent, or null when the daemon could not report it. */
+  intent: 'approved' | 'proposed' | 'none' | null;
+  /** The graph's current background setup status for a freshly initialized project. */
   graph: GraphSetupStep | null;
 }
 
@@ -157,9 +153,6 @@ export async function start(g: GlobalOptions, o: StartOptions): Promise<StartOut
   const initialized = !existsSync(path.join(root, FRIDAY_DIR, 'config.yaml'));
   if (initialized) initProject(root, { graph: o.graph !== false });
   const ref = project({ project: root });
-  // A project initialized now gets its code graph before Friday starts, so the Studio opens on a
-  // ready one; the lines print as it builds (not under --json).
-  const graph = initialized && o.graph !== false ? await buildGraphAtInit(ref.root, !g.json) : null;
   let daemon = await runningDaemon(ref);
   const started = !daemon;
   daemon ??= await startDetached(ref);
@@ -175,8 +168,8 @@ export async function start(g: GlobalOptions, o: StartOptions): Promise<StartOut
     opened: null,
     desktop: null,
     note: null,
-    intent: await intentAtStart(root),
-    graph,
+    intent: null,
+    graph: null,
   };
   if (o.desktop) {
     const exe = findDesktopApp(desktopCandidates());
@@ -197,27 +190,18 @@ export async function start(g: GlobalOptions, o: StartOptions): Promise<StartOut
     openTarget(login.redirect_file ?? login.url);
     outcome.opened = 'browser';
   }
-  return outcome;
-}
-
-/**
- * Without any project intent, asks the Master Brain for a draft in the background when one can
- * run (ADR-0034 §2): the usual consent and budget rules apply, and nothing reaches an agent until
- * a human approves it. Never fails the start.
- */
-async function intentAtStart(root: string): Promise<StartOutcome['intent']> {
+  // The daemon serves Studio while setup runs. Reading its status never asks a model for a draft.
   try {
     const { client } = operator({ project: root });
-    const s = await client.get<{ approved: unknown; proposed: unknown }>(client.projectPath('/intent'));
-    if (s.approved) return 'approved';
-    if (s.proposed) return 'proposed';
-    const brain = await client.get<{ planner_available?: boolean }>(client.projectPath('/brain'));
-    if (!brain.planner_available) return 'none';
-    await client.post(client.projectPath('/intent/draft'), { wait: false });
-    return 'drafting';
+    const status = await client.get<{ intent: { state: StartOutcome['intent'] }; graph: GraphSetupStep | null }>(
+      client.projectPath('/setup'),
+    );
+    outcome.intent = status.intent.state;
+    if (initialized && o.graph !== false) outcome.graph = status.graph;
   } catch {
-    return null;
+    // Older daemons and interrupted starts can still open the app.
   }
+  return outcome;
 }
 
 /**
@@ -240,9 +224,7 @@ export function startLines(r: StartOutcome): string[] {
   else if (r.opened === 'desktop') lines.push(`Opened the desktop app: ${r.desktop}`);
   else if (r.note) lines.push(`${r.note} The Studio is at ${r.studio}; "friday ui" signs your browser in.`);
   else lines.push(`The Studio is at ${r.studio}; "friday ui" opens it signed in.`);
-  if (r.intent === 'drafting') {
-    lines.push('Friday is drafting what this project is for from your README; review it with: friday intent');
-  } else if (r.intent === 'proposed') {
+  if (r.intent === 'proposed') {
     lines.push('A project intent is waiting for your approval: friday intent');
   } else if (r.intent === 'none') {
     lines.push('No project intent yet; tell Friday what the project is for: friday intent ask');
@@ -258,10 +240,7 @@ export function registerStartCommand(program: Command, g: () => GlobalOptions): 
     )
     .option('--desktop', 'open the desktop app instead of the browser (Windows, when it is installed)')
     .option('--no-open', 'print the Studio address instead of opening anything')
-    .option(
-      '--no-graph',
-      'when initializing: do not build the code graph now (built the first time something needs it)',
-    )
+    .option('--no-graph', 'when initializing: leave background indexing off (the graph remains available on demand)')
     .action(async (o: { desktop?: boolean; open: boolean; graph: boolean }) => {
       const r = await start(g(), o);
       out(g(), r, () => startLines(r).join('\n'));

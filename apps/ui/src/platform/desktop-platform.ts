@@ -71,6 +71,7 @@ export function desktopPlatform(
       openRecent: async (root: string) => {
         await call<unknown>('open_recent_project', { root });
       },
+      saveFirstVersion: () => call<boolean>('save_first_version'),
       storeKey: (name) => dialog('store_key', { name }),
       allowSpending: (budget, provider, calls) =>
         dialog('allow_spending', {

@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { TaskView } from '@friday/protocol';
+import type { TaskView, WorktreeView } from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli } from '../helpers/cli.js';
@@ -23,10 +23,19 @@ afterEach(() => {
   else process.env.FRIDAY_STATE_DIR = saved;
 });
 
-/** A Claude Code session in the main checkout holding a task scoped to src/**. */
+/** A Claude Code session in its task worktree, with writes scoped to src/**. */
 async function session(td: TestDaemon) {
   const pid = 7101;
   const sessionId = 'sess-approvals';
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'release work',
+    scope: { write: ['src/**'], read: [] },
+    assign_agent_key: 'dev-1',
+  });
+  const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+    td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+    {},
+  );
   const client = new GenericHarnessClient(td.bootstrap, {
     harness_key: `claude-code:${td.project.project_id}:pid:${pid}`,
     vendor: 'claude-code',
@@ -37,29 +46,24 @@ async function session(td: TestDaemon) {
     project_id: td.project.project_id,
     capabilities: { hooks: true },
     agent_key: 'dev-1',
-    host: { pid, session_id: sessionId, cwd: ws().projectDir },
+    host: { pid, session_id: sessionId, cwd: worktree.path },
   });
   await client.register();
   const daemon = { url: td.url, projectId: td.project.project_id, token: td.daemon.tokens.bootstrap };
-  const vars = { projectDir: ws().projectDir, sessionId };
+  const vars = { projectDir: worktree.path, sessionId };
   await postHook(
     daemon,
     'SessionStart',
     { session_id: sessionId, cwd: vars.projectDir, hook_event_name: 'SessionStart', source: 'startup' },
     { claudePid: pid },
   );
-  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-    summary: 'release work',
-    scope: { write: ['src/**'], read: [] },
-    assign_agent_key: 'dev-1',
-  });
   await client.claim({ task_id: task.task_id });
   const pre = async (tool: string, input: Record<string, unknown>) => {
     const res = await postHook(daemon, 'PreToolUse', toolHook('PreToolUse', tool, input, vars), { claudePid: pid });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return decisionOf(res.body.hook_output)?.decision ?? 'allow';
   };
-  return { client, task, pre };
+  return { client, task, pre, worktree };
 }
 
 const approval = (td: TestDaemon, id: string) =>
@@ -68,7 +72,7 @@ const approval = (td: TestDaemon, id: string) =>
 describe('capability requests and approvals', () => {
   it('binds a grant to its task, attempt and exact target, uses it up, and lets a human revoke it', async () => {
     const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
-    const { client, task, pre } = await session(td);
+    const { client, task, pre, worktree } = await session(td);
     const dir = ws().projectDir;
 
     // A push is manual: denied until a human approves exactly this command.
@@ -91,7 +95,7 @@ describe('capability requests and approvals', () => {
     expect(await pre('Bash', { command: 'git push --force' })).toBe('deny');
 
     // An edit outside the scope, granted for the whole task, until a human revokes it.
-    const outside = path.join(dir, 'docs', 'release.md');
+    const outside = path.join(worktree.path, 'docs', 'release.md');
     expect(await pre('Edit', { file_path: outside, old_string: 'a', new_string: 'b' })).toBe('deny');
     const doc = await client.requestPermission({
       action_class: 'file.write',

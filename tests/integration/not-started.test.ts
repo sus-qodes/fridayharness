@@ -3,7 +3,7 @@
  * task, from the state as it is now, and "Your turn" is said only when prompting the agent would
  * start the task.
  */
-import type { TaskStartParams, UiSnapshot } from '@friday/protocol';
+import type { TaskStartParams, UiSnapshot, WorktreeView } from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
@@ -90,7 +90,11 @@ describe('a task that has not started says why', () => {
     expect(b.documents.why).toContain(`“The ${running} screens” (claude-1 is working on it)`);
 
     // A person keeps the waiting one for an agent they run themselves: now it is their turn.
-    const editor = await FakeHarness.connect(td, { agentKey: 'antigravity-1', mode: 'attach' });
+    const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+      td.operator.projectPath(`/tasks/${b[waiting].id}/worktree`),
+      {},
+    );
+    const editor = await FakeHarness.connect(td, { agentKey: 'antigravity-1', mode: 'attach', cwd: worktree.path });
     await td.operator.post(td.operator.projectPath(`/tasks/${b[waiting].id}/assign`), { agent_key: 'antigravity-1' });
     b = await board();
     expect(b[waiting]).toMatchObject({

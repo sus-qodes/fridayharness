@@ -2,6 +2,7 @@ import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   CostClass,
+  FridayError,
   type ReadinessAssessmentView,
   type ReadinessReport,
   type RoutingOfferView,
@@ -16,6 +17,7 @@ import {
   mergeModels,
   modelCostClass,
   type ProjectRoleCandidate,
+  previewWorkerRoutes,
   ROLE_REGISTRY_SOURCE,
   type RoleRegistry,
   type RouteInput,
@@ -27,7 +29,7 @@ import {
   withBenchmarkResults,
   withProjectRoleCandidates,
 } from '@friday/routing';
-import type { ProjectRef } from '@friday/sdk';
+import { type ProjectRef, setWorkerPreference, type WorkerPreference, workerPreference } from '@friday/sdk';
 import type { FridayState, HarnessRecord, RunRouter } from '@friday/state';
 import { checksVersion } from '@friday/verification';
 import type { BenchmarkSnapshot } from './benchmark-refresh.js';
@@ -96,7 +98,15 @@ export class RoutingService {
   roleRegistry: RoleRegistry;
   #benchmarks: BenchmarkSnapshot | undefined;
 
-  constructor(private readonly deps: { state: FridayState; project: ProjectRef; logger: Logger; privateDir?: string }) {
+  constructor(
+    private readonly deps: {
+      state: FridayState;
+      project: ProjectRef;
+      logger: Logger;
+      privateDir?: string;
+      env?: NodeJS.ProcessEnv;
+    },
+  ) {
     const catalog = loadModelCatalog();
     const r = deps.project.config.routing;
     // The Master Brain's local model is in the catalog too (plan M12.1), so the locality rule knows it.
@@ -220,6 +230,26 @@ export class RoutingService {
     return this.deps.state.q.routingPins(this.pid, this.deps.state.clock.now());
   }
 
+  preview() {
+    this.refreshHostModels();
+    return previewWorkerRoutes({
+      models: this.models,
+      settings: this.settings,
+      pins: this.pins(),
+      role_registry: this.roleRegistry,
+      personalPreference: (role) => workerPreference(role, this.deps.env),
+      readiness: (host, model) => this.deps.state.readiness.assess(this.pid, host, model),
+    });
+  }
+
+  savePreference(role: string, preference: WorkerPreference): void {
+    this.refreshHostModels();
+    if (preference.model && !this.models.some((entry) => entry.id === preference.model && entry.vendors.length)) {
+      throw new FridayError('invalid_request', 'Choose a registry model with a worker connection');
+    }
+    setWorkerPreference(role, preference, this.deps.env);
+  }
+
   /** The checks that judge each kind of task now, as versions: outcomes under others are another cohort. */
   checksVersion = (kind: string): string => checksVersion(this.deps.project.config.verification.checks, kind);
 
@@ -241,6 +271,7 @@ export class RoutingService {
       models: this.models,
       settings: this.settings,
       pins: this.pins(),
+      personalPreference: (role) => workerPreference(role, this.deps.env),
       role_registry: this.roleRegistry,
       // What this machine has seen of the host and model (ADR-0035 §2): filters, never reorders.
       readiness: (host, model) => this.deps.state.readiness.assess(this.pid, host, model),

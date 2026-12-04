@@ -478,7 +478,12 @@ describe('verification at a recorded revision of the task checkout', () => {
 
 describe('an attached session in the shared main checkout (LESSONS D-41)', () => {
   it('judges what the session committed during its task, not only what it left uncommitted', async () => {
-    const td = await startTestDaemon(ws(), { git: true, editConfig, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), {
+      git: true,
+      legacyWorkspace: true,
+      editConfig,
+      extensions: [claudeCodeHooks()],
+    });
     const dir = ws().projectDir;
     mkdirSync(path.join(dir, 'src'), { recursive: true });
     writeFileSync(path.join(dir, 'src', 'shared.mjs'), 'export const shared = 1;\n');

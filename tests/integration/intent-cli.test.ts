@@ -4,7 +4,7 @@
  */
 import { GenericHarnessClient } from '@friday/adapter-generic';
 import { FakePlannerModel } from '@friday/planner';
-import type { GoalView, ProjectIntentView } from '@friday/protocol';
+import type { GoalView, ProjectIntentView, TaskView, WorktreeView } from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli } from '../helpers/cli.js';
@@ -207,6 +207,16 @@ describe('an intent change during an attempt, from the CLI (ADR-0034 §8)', () =
   it('tells the agent, and task inspect shows the change for review', async () => {
     const td = await startTestDaemon(ws(), { git: true, brain: false });
     const dir = ws().projectDir;
+    const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Fix the cards',
+      role: 'backend',
+      scope: { write: ['src/**'], read: [] },
+      assign_agent_key: 'be-1',
+    });
+    const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+      td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+      {},
+    );
     const h = new GenericHarnessClient(td.bootstrap, {
       harness_key: 'intent-cli:be-1',
       vendor: 'generic',
@@ -216,14 +226,9 @@ describe('an intent change during an attempt, from the CLI (ADR-0034 §8)', () =
       agent_key: 'be-1',
       capabilities: { models: TEST_HOST_MODELS },
       enforcement_level: 'L1',
+      host: { cwd: worktree.path },
     });
     await h.register();
-    const task = await td.operator.post<{ task_id: string }>(td.operator.projectPath('/tasks'), {
-      summary: 'Fix the cards',
-      role: 'backend',
-      scope: { write: ['src/**'], read: [] },
-      assign_agent_key: 'be-1',
-    });
     const claim = await h.claim({ next: true });
     expect(claim.task.task_id).toBe(task.task_id);
 

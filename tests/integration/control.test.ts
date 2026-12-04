@@ -6,7 +6,15 @@ import { useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
 import { startTestDaemon } from '../helpers/daemon.js';
 import { TEST_HOST_MODELS } from '../helpers/fake-harness.js';
-import { attachedSession, codeOf, NO_WORKTREES, nextMessage, noMessage, raw, spawnedSession } from '../helpers/ui.js';
+import {
+  attachedSession,
+  codeOf,
+  LEGACY_SHARED_WORKSPACE,
+  nextMessage,
+  noMessage,
+  raw,
+  spawnedSession,
+} from '../helpers/ui.js';
 
 /** Pause, resume and halt by effect (docs/frontend/PLAN.md §5.5, FD-09). */
 
@@ -55,7 +63,7 @@ describe('pause', () => {
   });
 
   it('withholds a start queued before it until the resume', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     const { client } = await spawnedSession(td, { hooks: true });
     const second = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'second task',
@@ -78,7 +86,7 @@ describe('pause', () => {
   });
 
   it('does not apply a start delivered before it and accepted during it', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     // Register, assign, and take delivery, but do not acknowledge yet.
     const client = await registerOnly(td);
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
@@ -102,7 +110,7 @@ describe('pause', () => {
   });
 
   it('stops a host that changes files without asking, its work released; one held by its hooks keeps running', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     const held = await spawnedSession(td, { agentKey: 'cc-1', hooks: true, summary: 'held by hooks' });
     const unheld = await spawnedSession(td, { agentKey: 'cx-1', hooks: false, summary: 'not held' });
     const r = await control(td, 'pause', 'review time');
@@ -115,7 +123,7 @@ describe('pause', () => {
 
 describe('halt', () => {
   it('stops every running attempt, reports what it could stop, and leaves Friday paused', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()], extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()], ...LEGACY_SHARED_WORKSPACE });
     const attached = await attachedSession(td);
     const spawned = await spawnedSession(td, { hooks: true, summary: 'spawned work' });
     const r = await control(td, 'halt', 'runaway');

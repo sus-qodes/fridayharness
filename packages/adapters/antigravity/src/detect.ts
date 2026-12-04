@@ -186,13 +186,13 @@ export function antigravityEnvironment(env: NodeJS.ProcessEnv = process.env): No
  * The models this Antigravity offers (`agy models`: no conversation, no model call, nothing of the
  * person's quota): their ids, or null when the list could not be read (not signed in, offline).
  */
-export function agyModels(binary: string): { id: string; label: string }[] | null {
+export function agyModels(binary: string, timeout = 30_000): { id: string; label: string }[] | null {
   try {
     const out = execFileSync(binary, ['models'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-      timeout: 30_000,
+      timeout,
     });
     return parseModels(out);
   } catch {

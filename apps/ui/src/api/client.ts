@@ -490,6 +490,34 @@ export class FridayApi {
   }
 
   // ---- graph, memory, context
+  projectSetup(details = false): Promise<import('@friday/protocol').ProjectSetupView> {
+    return this.get(details ? '/setup?details=true' : '/setup');
+  }
+
+  retryProjectIndex(): Promise<{ state: import('@friday/protocol').ProjectSetupState }> {
+    return this.post('/setup/index', {});
+  }
+
+  projectIntent(): Promise<{
+    approved: import('@friday/protocol').ProjectIntentView | null;
+    proposed: import('@friday/protocol').ProjectIntentView | null;
+  }> {
+    return this.get('/intent');
+  }
+
+  draftProjectIntent(): Promise<{ queued: boolean }> {
+    return this.post('/intent/draft', { wait: false });
+  }
+
+  proposeProjectIntent(
+    body: import('@friday/protocol').ProjectIntentProposeRequest,
+  ): Promise<import('@friday/protocol').ProjectIntentView> {
+    return this.post('/intent', body);
+  }
+
+  decideProjectIntent(version: number, approve: boolean): Promise<import('@friday/protocol').ProjectIntentView> {
+    return this.post(`/intent/versions/${version}/${approve ? 'approve' : 'reject'}`, {});
+  }
   graph(): Promise<{
     version: string;
     stats: Record<string, unknown>;
@@ -542,6 +570,17 @@ export class FridayApi {
   /** The choices, and since 2026-11-18 the price of each model Friday knows one for (USD per million tokens). */
   pins(all = false): Promise<{ pins: RoutingPinView[]; prices?: Record<string, { input: number; output: number }> }> {
     return this.get(`/routing/pins${all ? '?all=true' : ''}`);
+  }
+
+  workerPreferences(): Promise<{ workers: import('@friday/protocol').WorkerRoutingPreview[] }> {
+    return this.get('/routing/preferences');
+  }
+
+  saveWorkerPreference(
+    role: string,
+    preference: NonNullable<import('@friday/protocol').WorkerRoutingPreview['personal']>,
+  ): Promise<{ workers: import('@friday/protocol').WorkerRoutingPreview[] }> {
+    return this.post('/routing/preferences', { role, preference });
   }
 
   pin(body: {
@@ -663,6 +702,14 @@ export class FridayApi {
    */
   plannerModels(provider: string): Promise<{ provider: string; models: string[] }> {
     return this.get(`/brain/models?provider=${encodeURIComponent(provider)}`, { timeoutMs: 30_000 });
+  }
+
+  brainCatalog(): Promise<{ models: import('@friday/protocol').BrainCatalogEntry[] }> {
+    return this.get('/brain/catalog');
+  }
+
+  saveBrainChoice(choice: import('@friday/protocol').BrainChoice | null): Promise<BrainStatusView> {
+    return this.post('/brain/choice', { choice });
   }
 
   /**

@@ -11,6 +11,7 @@ mod events;
 mod island;
 mod notify;
 mod paths;
+mod pc_setup;
 mod platform_windows;
 #[cfg(feature = "probe")]
 mod probe;
@@ -389,15 +390,16 @@ async fn restart_daemon(app: AppHandle) -> Result<(), CmdError> {
     .await
 }
 
-/// The folder picker again, from the Studio's "No project is open" screen (the first one was
-/// cancelled). Refused while a project is open: changing projects is not this command.
+/// Open Folder on Home. Changing projects has its own command and confirmation.
 #[tauri::command]
-fn choose_project_folder(app: AppHandle) -> Result<(), CmdError> {
+async fn choose_project_folder(app: AppHandle) -> Result<(), CmdError> {
     if state(&app).project.read().unwrap().is_some() {
         return Err(CmdError::bad_request("a project is already open"));
     }
-    std::thread::spawn(move || boot(app, None, true, false));
-    Ok(())
+    blocking(move || {
+        boot(app, None, true);
+        Ok(())
+    }).await
 }
 
 /// "Open another project…" (2026-11-17), from the project's name in the Studio: the folder picker,
@@ -425,7 +427,14 @@ struct RecentProject {
 #[tauri::command]
 async fn recent_projects(app: AppHandle) -> Result<Vec<RecentProject>, CmdError> {
     let st = state(&app);
-    let list = st.settings.lock().unwrap().recent_projects.clone();
+    let list = {
+        let settings = st.settings.lock().unwrap();
+        if settings.recent_projects.is_empty() {
+            settings.last_project.iter().cloned().collect()
+        } else {
+            settings.recent_projects.clone()
+        }
+    };
     let current = st.project.read().unwrap().as_ref().map(|p| p.root.clone());
     blocking(move || {
         let mut out = Vec::new();
@@ -462,13 +471,15 @@ async fn recent_projects(app: AppHandle) -> Result<Vec<RecentProject>, CmdError>
 /// Opens one of the recent projects in this window, as "Open another project…" does after its
 /// folder picker. Only a folder the menu listed: the page names no other folder to the shell.
 #[tauri::command]
-fn open_recent_project(app: AppHandle, root: String) -> Result<(), CmdError> {
+async fn open_recent_project(app: AppHandle, root: String) -> Result<(), CmdError> {
     let dir = PathBuf::from(&root);
     if !state(&app).settings.lock().unwrap().is_recent(&dir) {
         return Err(CmdError::shell(400, "DESKTOP-1009", "not_recent", "that folder is not one of your recent projects"));
     }
-    std::thread::spawn(move || switch_project(&app, Some(dir)));
-    Ok(())
+    blocking(move || {
+        switch_project(&app, Some(dir));
+        Ok(())
+    }).await
 }
 
 /// Opens the project's config.yaml or the daemon's console log, for the screen shown when Friday
@@ -584,7 +595,7 @@ fn second_launch(app: &AppHandle, argv: Vec<String>) {
         let app2 = app.clone();
         match open {
             None => {
-                std::thread::spawn(move || boot(app2, Some(dir), true, true));
+                std::thread::spawn(move || boot(app2, Some(dir), true));
             }
             Some(p) => {
                 let wanted = std::fs::canonicalize(&dir).unwrap_or(dir);
@@ -945,9 +956,8 @@ fn pick_folder(app: &AppHandle, title: &str) -> Option<PathBuf> {
 
 /// The project: `--project`, the last one opened, or a folder picker; a folder without Friday
 /// offers "Set up Friday here".
-fn choose_project(app: &AppHandle, initial: Option<PathBuf>, use_last: bool) -> Option<daemon::Project> {
-    let last = if use_last { state(app).settings.lock().unwrap().last_project.clone() } else { None };
-    let mut next = initial.or(last).filter(|d| d.is_dir());
+fn choose_project(app: &AppHandle, initial: Option<PathBuf>) -> Option<daemon::Project> {
+    let mut next = initial.filter(|d| d.is_dir());
     loop {
         let dir = match next.take() {
             Some(d) => d,
@@ -964,7 +974,7 @@ fn choose_project(app: &AppHandle, initial: Option<PathBuf>, use_last: bool) -> 
             }
             Ok(None) => {
                 let text = format!(
-                    "{} is not a Friday project yet (it has no .friday/config.yaml).\n\nSet up Friday in this folder, or choose another folder?",
+                    "Set up Friday in {}?\n\nFriday will create .friday/config.yaml and .friday/.gitignore. The code graph builds in the background after the project opens.",
                     visible(&dir.to_string_lossy())
                 );
                 match ask3(app, "Friday: set up Friday here?", &text, "Set up Friday here", "Choose another folder", MessageDialogKind::Info) {
@@ -982,24 +992,11 @@ fn choose_project(app: &AppHandle, initial: Option<PathBuf>, use_last: bool) -> 
     }
 }
 
-/// `friday init` in a folder, then the files to commit.
+/// Only initialization is needed before the daemon can open the folder.
 fn set_up_here(app: &AppHandle, dir: &std::path::Path) -> bool {
     let Some(install) = ensure_install(app) else { return false };
-    match daemon::run_cli(&install, Some(dir), &["init", "--json"], None, Duration::from_secs(60)) {
-        Ok(out) if out.code == Some(0) => {
-            // A folder with no saved version in git is offered one (2026-11-19, G2): it was told to
-            // run `git init` and make a first commit, in a terminal.
-            if !daemon::has_commit(dir) {
-                offer_first_version(app, &install, dir);
-                return true;
-            }
-            let text = format!(
-                "Friday is set up in {}.\n\nCommit these two files so everyone who works on the project shares its settings:\n  .friday/config.yaml\n  .friday/.gitignore",
-                visible(&dir.to_string_lossy())
-            );
-            tell(app, "Friday: set up", &text, MessageDialogKind::Info);
-            true
-        }
+    match daemon::run_cli(&install, Some(dir), &["init", "--json", "--no-hosts", "--defer-graph"], None, Duration::from_secs(60)) {
+        Ok(out) if out.code == Some(0) => true,
         Ok(out) => {
             let msg = out.stderr.lines().chain(out.stdout.lines()).find(|l| !l.trim().is_empty()).unwrap_or("init failed").to_string();
             tell(app, "Friday: set up failed", &visible(&msg), MessageDialogKind::Error);
@@ -1017,36 +1014,49 @@ const GIT_DOWNLOAD: &str = "https://git-scm.com/download/win";
 /// Where Node.js is downloaded.
 const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
 
+#[tauri::command]
+async fn save_first_version(app: AppHandle, window: WebviewWindow) -> Result<bool, CmdError> {
+    if window.label() != STUDIO {
+        return Err(CmdError::bad_request("Open Project setup in Studio"));
+    }
+    blocking(move || {
+        let project = current_project(&app)?;
+        if daemon::has_commit(&project.root) {
+            return Ok(true);
+        }
+        let install = current_install(&app)?;
+        Ok(offer_first_version(&app, &install, &project.root))
+    }).await
+}
+
 /// Offers a folder without a saved version in git its first one: `friday git-start` starts git if
 /// needed and saves the files as they are, leaving out what tools make and files with secrets.
-fn offer_first_version(app: &AppHandle, install: &daemon::Install, dir: &std::path::Path) {
+fn offer_first_version(app: &AppHandle, install: &daemon::Install, dir: &std::path::Path) -> bool {
     let text = format!(
-        "Friday is set up in {}, but the folder has no saved version in git yet.\n\nFriday works best with one: each agent then works in its own copy of the project, and every change can be undone.\n\nFriday can do it now: it starts git here if needed and saves your files as they are as the first version. Folders that tools make (like node_modules) and files with passwords or keys (like .env) are left out. Nothing leaves this computer.",
+        "Save the first Git version in {}?\n\nFriday initializes Git if needed and commits the files as they are. It leaves out generated folders such as node_modules and secret files such as .env. A saved version lets managed workers use Git worktrees.",
         visible(&dir.to_string_lossy())
     );
     let choice = ask3(app, "Friday: save a first version?", &text, "Save a first version", "Not now", MessageDialogKind::Info);
     if choice != Choice::First {
-        tell(
-            app,
-            "Friday: set up",
-            "Friday is set up. Until the folder has a saved version in git, agents work in it directly, one at a time. Choose the folder again to save one.",
-            MessageDialogKind::Info,
-        );
-        return;
+        return false;
     }
     let answer = daemon::run_cli(install, Some(dir), &["git-start", "--json"], None, Duration::from_secs(600));
-    let (text, no_git) = match answer {
-        Ok(out) => first_version_words(out.json().as_ref(), &out.stderr),
-        Err(e) => (visible(&e), false),
+    let (text, no_git, saved) = match answer {
+        Ok(out) => {
+            let (text, no_git) = first_version_words(out.json().as_ref(), &out.stderr);
+            (text, no_git, out.code == Some(0))
+        }
+        Err(e) => (visible(&e), false, false),
     };
     if no_git {
         let open = ask3(app, "Friday: Git is not installed", &text, "Open the download page", "Close", MessageDialogKind::Warning);
         if open == Choice::First {
             platform_windows::shell_open(GIT_DOWNLOAD);
         }
-        return;
+        return false;
     }
     tell(app, "Friday: first version", &text, MessageDialogKind::Info);
+    saved
 }
 
 /// What `friday git-start --json` did, in a person's words; and whether Git is missing.
@@ -1388,18 +1398,15 @@ fn restart_when_idle(app: &AppHandle, project: &daemon::Project) {
     }
 }
 
-/// Opens a project and starts its Friday. `show` opens the Studio (a launch by hand; a start at
-/// sign-in passes `--background` and stays in the tray), so the person sees Friday starting, or the
-/// screen that says no project is open, instead of a tray icon alone. `use_last` reopens the last
-/// project without asking; the Studio's "Choose a project folder" asks with the picker.
-fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool, use_last: bool) {
+/// Opens a project from Home or a shortcut. Sign-in startup can start it in the tray.
+fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool) {
     if state(&app).choosing.swap(true, Ordering::SeqCst) {
         return;
     }
-    let chosen = choose_project(&app, initial, use_last);
-    state(&app).choosing.store(false, Ordering::SeqCst);
+    let chosen = choose_project(&app, initial);
     let Some(project) = chosen else {
         set_status(&app, "no_project", None);
+        state(&app).choosing.store(false, Ordering::SeqCst);
         if show {
             show_studio_window(&app, None);
         }
@@ -1410,6 +1417,7 @@ fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool, use_last: bool) {
     };
     *state(&app).project.write().unwrap() = Some(project);
     set_status(&app, "starting", None);
+    state(&app).choosing.store(false, Ordering::SeqCst);
     if show {
         show_studio_window(&app, None);
     }
@@ -1439,7 +1447,7 @@ fn switch_project(app: &AppHandle, initial: Option<PathBuf>) {
     let st = state(app);
     let Some(old) = st.project.read().unwrap().clone() else {
         // No project is open: this is the first choice, as the Studio's own button makes it.
-        boot(app.clone(), initial, true, false);
+        boot(app.clone(), initial, true);
         return;
     };
     if st.choosing.swap(true, Ordering::SeqCst) {
@@ -1449,7 +1457,7 @@ fn switch_project(app: &AppHandle, initial: Option<PathBuf>) {
         let s = st.settings.lock().unwrap();
         (s.last_project.clone(), s.recent_projects.clone())
     };
-    let chosen = choose_project(app, initial, false);
+    let chosen = choose_project(app, initial);
     st.choosing.store(false, Ordering::SeqCst);
     // `choose_project` remembers what it opened; a choice that is not taken is forgotten again.
     let keep_old = || {
@@ -1704,12 +1712,20 @@ pub fn run() {
             stream_close,
             project_info,
             daemon_status,
+            pc_setup::pc_setup_preferences,
+            pc_setup::save_pc_setup_preferences,
+            pc_setup::pc_setup_checks,
+            pc_setup::pc_setup_connections,
+            pc_setup::save_pc_brain,
+            pc_setup::save_pc_worker,
+            pc_setup::pc_setup_download,
             stop_daemon,
             restart_daemon,
             choose_project_folder,
             open_another_project,
             recent_projects,
             open_recent_project,
+            save_first_version,
             open_project_file,
             notch_rect,
             notch_keyboard,
@@ -1728,6 +1744,10 @@ pub fn run() {
         .setup(move |app| {
             let config_dir = app.path().app_config_dir()?;
             let settings = settings::Settings::load(&config_dir);
+            // An ordinary launch starts at Home. Sign-in startup may still resume a saved project.
+            let startup_project = initial.clone().or_else(|| {
+                (!show).then(|| settings.last_project.clone()).flatten().filter(|p| p.is_dir())
+            });
             let island = Arc::new(island::Island::default());
             island.set_monitor(settings.notch_monitor.clone());
             let show_notch = settings.show_notch;
@@ -1739,7 +1759,11 @@ pub fn run() {
             app.manage(AppState {
                 project: RwLock::new(None),
                 install: Mutex::new(None),
-                status: Mutex::new(DaemonStatus { state: "starting", message: None, outdated: false }),
+                status: Mutex::new(DaemonStatus {
+                    state: if startup_project.is_some() { "starting" } else { "no_project" },
+                    message: None,
+                    outdated: false,
+                }),
                 island: island.clone(),
                 streams: Arc::new(events::Streams::default()),
                 shortcuts: shortcuts::Shortcuts::default(),
@@ -1772,8 +1796,16 @@ pub fn run() {
             }
             {
                 let h = handle.clone();
-                let initial = initial.clone();
-                std::thread::spawn(move || boot(h, initial, show, true));
+                std::thread::spawn(move || {
+                    if let Some(project) = startup_project {
+                        boot(h, Some(project), show);
+                    } else {
+                        if show {
+                            show_studio_window(&h, None);
+                        }
+                        adopt_install_quietly(&h);
+                    }
+                });
             }
             spawn_watchdog(handle.clone());
             #[cfg(feature = "probe")]

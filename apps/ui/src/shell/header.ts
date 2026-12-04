@@ -115,9 +115,15 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
   const more = mountMenu({
     label: h('span', { class: 'sh-more-dots', aria: { hidden: 'true' } }, '…'),
     ariaLabel: 'More',
-    title: 'More: Project memory, Code graph, About',
+    title: 'More project options',
     triggerClass: 'btn-icon sh-btn sh-more',
     items: [
+      {
+        id: 'project-setup',
+        label: 'Project setup',
+        title: 'Indexing, workspace and project intent',
+        run: () => openDrawer(ctx, { kind: 'project-setup' }),
+      },
       {
         id: 'memory',
         label: 'Project memory',

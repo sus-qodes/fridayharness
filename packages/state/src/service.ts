@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import {
   addMs,
@@ -197,6 +197,12 @@ export interface StateConfig {
    * turns it on for git projects with a commit.
    */
   worktreeMode: 'per_task' | 'off';
+  /** Daemons require isolation for write-capable tasks, including projects without Git. */
+  requireWorktreeForWrites: boolean;
+  /** The recovery step if this daemon cannot automatically prepare worktrees. */
+  worktreeSetupHint: string | null;
+  /** Git's shared directory for this project, used to confirm a task checkout's linkage. */
+  worktreeCommonDir: string | null;
   /**
    * This clone's folder of task worktrees (`<worktrees dir>/<root key>`, ADR-0023 §4). A recorded
    * worktree anywhere else belongs to another clone of the project (a restored database, review
@@ -238,6 +244,9 @@ export const DEFAULT_STATE_CONFIG: StateConfig = {
   blockingReplyMs: 30 * 60 * 1000,
   maxOpenPerRecipient: 50,
   worktreeMode: 'off',
+  requireWorktreeForWrites: false,
+  worktreeSetupHint: null,
+  worktreeCommonDir: null,
   worktreeRoot: null,
   workspaceTimeoutMs: 10 * 60 * 1000,
   fileReservationTtlMs: 30 * 60 * 1000,
@@ -1238,6 +1247,8 @@ export class FridayState {
    * off is not meant: nothing is kept apart for it.
    */
   workedInFolder(projectId: string, taskId: string): boolean {
+    if (this.config.requireWorktreeForWrites && !this.needsIsolatedWorkspace(this.q.task(projectId, taskId)))
+      return false;
     const run = this.q.runs(taskId).at(-1);
     if (!run?.execution_root || run.branch_ref) return false;
     const root = this.q.project(projectId)?.root_path;
@@ -1304,10 +1315,16 @@ export class FridayState {
         workspace: 'ready',
       };
     }
-    if (this.config.worktreeMode !== 'per_task') {
+    const wt = this.q.worktreeForTask(task.task_id);
+    if (
+      this.config.worktreeMode !== 'per_task' ||
+      (this.config.requireWorktreeForWrites &&
+        !this.needsIsolatedWorkspace(task) &&
+        !wt &&
+        !harness.capabilities?.pilot_task_id)
+    ) {
       return { execution_root: root, base_commit: null, branch_ref: null, workspace: 'ready' };
     }
-    const wt = this.q.worktreeForTask(task.task_id);
     // An operation of an earlier attempt still owns the worktree: the daemon stops it, and only
     // then prepares the worktree for this run (review F07). A worktree of another clone is never
     // reused (review F08): the daemon decides what the run gets.
@@ -1319,7 +1336,14 @@ export class FridayState {
     if (wt && task.goal_id) {
       return { execution_root: null, base_commit: null, branch_ref: null, workspace: 'pending' };
     }
-    if (wt && existsSync(wt.path) && !owned && this.inThisClone(wt.path)) {
+    if (
+      wt &&
+      !owned &&
+      this.inThisClone(wt.path) &&
+      (this.needsIsolatedWorkspace(task)
+        ? this.usableTaskWorktree(task)?.worktree_id === wt.worktree_id
+        : existsSync(wt.path))
+    ) {
       if (wt.status !== 'active') {
         ctx.emit({
           type: 'worktree.released',
@@ -1345,6 +1369,75 @@ export class FridayState {
     };
     const rel = path.relative(norm(root), norm(dir));
     return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  }
+
+  private needsIsolatedWorkspace(task: TaskView): boolean {
+    return (
+      this.config.requireWorktreeForWrites &&
+      !((task.kind === 'research' || task.kind === 'review') && (task.scope?.write ?? []).length === 0)
+    );
+  }
+
+  private usableTaskWorktree(task: TaskView): WorktreeView | undefined {
+    const tree = this.q.worktreeForTask(task.task_id);
+    const common = this.config.worktreeCommonDir;
+    if (!tree || !common || !this.config.worktreeRoot || !this.inThisClone(tree.path)) return undefined;
+    try {
+      const gitFile = path.join(tree.path, '.git');
+      const link = /^gitdir: (.+)$/.exec(readFileSync(gitFile, 'utf8').trim())?.[1];
+      if (!link) return undefined;
+      const admin = path.resolve(tree.path, link);
+      const readPath = (name: string) => path.resolve(admin, readFileSync(path.join(admin, name), 'utf8').trim());
+      if (realpathSync(readPath('commondir')) !== realpathSync(common)) return undefined;
+      if (realpathSync(readPath('gitdir')) !== realpathSync(gitFile)) return undefined;
+      return readFileSync(path.join(admin, 'HEAD'), 'utf8').trim() === `ref: refs/heads/${tree.branch}`
+        ? tree
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A task can stay queued while its project or a particular editor needs preparation. */
+  worktreeBlock(task: TaskView, harness?: HarnessRecord): string | null {
+    if (!this.needsIsolatedWorkspace(task)) return null;
+    if (harness && harness.attach_mode !== 'spawn') {
+      const tree = this.usableTaskWorktree(task);
+      const sessionTree = harness.host_cwd ? this.q.worktreeAt(task.project_id, harness.host_cwd) : undefined;
+      if (tree && tree.worktree_id === sessionTree?.worktree_id) return null;
+      if (tree) return `Open this task's worktree in your editor at ${tree.path}.`;
+    }
+    if (this.config.worktreeMode !== 'per_task') {
+      return (
+        this.config.worktreeSetupHint ?? 'Enable per-task worktrees and restart Friday before running a write task.'
+      );
+    }
+    return harness && harness.attach_mode !== 'spawn'
+      ? `Create a worktree for this task (friday task worktree ${task.task_id}) and open it in your editor.`
+      : null;
+  }
+
+  /** Write-capable runs must still be bound to the allocation when delivered or used. */
+  runWorktreeBlock(task: TaskView, run: RunView): string | null {
+    if (!this.needsIsolatedWorkspace(task)) return null;
+    const tree = this.usableTaskWorktree(task);
+    const executionTree = run.execution_root ? this.q.worktreeAt(task.project_id, run.execution_root) : undefined;
+    if (
+      run.workspace === 'ready' &&
+      tree &&
+      tree.worktree_id === executionTree?.worktree_id &&
+      run.branch_ref === tree.branch
+    )
+      return null;
+    return this.worktreeBlock(task) ?? 'Prepare this task’s Git worktree and retry it before making changes.';
+  }
+
+  /** A project-folder read-only run can use reading tools. Changes need a separate task. */
+  workspaceMutationBlock(task: TaskView, run: RunView): string | null {
+    if (this.config.requireWorktreeForWrites && !this.needsIsolatedWorkspace(task) && !run.branch_ref) {
+      return 'This task is read-only. Use a Do task in a Git worktree to make changes.';
+    }
+    return this.runWorktreeBlock(task, run);
   }
 
   private createRun(
@@ -2616,6 +2709,8 @@ export class FridayState {
         agent.status === 'AVAILABLE' &&
         this.q.isHarnessLive(harness.harness_id, ctx.now) &&
         this.enforcementGap(harness) === null;
+      const block = this.worktreeBlock(task, harness);
+      if (block) throw new FridayError('worktree_required', block, { task_id: taskId });
       if (!canPush || !agent || !harness) {
         if (typeof pilotTask === 'string') {
           throw new FridayError(
@@ -2681,10 +2776,35 @@ export class FridayState {
     projectId: string,
     caller: Caller,
     p: { task_id?: string | undefined; next?: boolean | undefined },
-    opts: { idempotency_key?: string | undefined; head?: string | null } = {},
+    opts: { idempotency_key?: string | undefined; head?: string | null; confirmedWorktree?: string | null } = {},
   ): { task: TaskView; run_id: string; attempt: number; resumed: boolean } {
     const actor: Actor = { kind: 'agent', id: caller.agent_id };
-    return this.routed(projectId, () => this.claimWithin(projectId, caller, actor, p, opts));
+    const out = this.routed(projectId, () => this.claimWithin(projectId, caller, actor, p, opts));
+    // The idempotency cache may have a result from before isolation was enabled.
+    this.assertClaimWorktree(
+      out.task,
+      this.q.harness(caller.harness_id),
+      opts.confirmedWorktree,
+      this.q.run(out.run_id),
+    );
+    return out;
+  }
+
+  private assertClaimWorktree(
+    task: TaskView,
+    harness: HarnessRecord,
+    confirmed: string | null | undefined,
+    run?: RunView,
+  ): void {
+    if (!this.needsIsolatedWorkspace(task)) return;
+    const block = this.worktreeBlock(task, harness) ?? (run ? this.runWorktreeBlock(task, run) : null);
+    const tree = this.usableTaskWorktree(task);
+    if (block || !tree || (harness.attach_mode === 'spawn' ? !run : tree.worktree_id !== confirmed)) {
+      throw new FridayError('worktree_required', block ?? 'Open the confirmed Git worktree for this task and retry.', {
+        task_id: task.task_id,
+        path: tree?.path ?? null,
+      });
+    }
   }
 
   private claimWithin(
@@ -2692,7 +2812,7 @@ export class FridayState {
     caller: Caller,
     actor: Actor,
     p: { task_id?: string | undefined; next?: boolean | undefined },
-    opts: { idempotency_key?: string | undefined; head?: string | null },
+    opts: { idempotency_key?: string | undefined; head?: string | null; confirmedWorktree?: string | null },
   ): { task: TaskView; run_id: string; attempt: number; resumed: boolean } {
     this.assertNotPaused(projectId);
     return this.exec(
@@ -2705,7 +2825,7 @@ export class FridayState {
         const sessionTree = harness.host_cwd ? this.q.worktreeAt(projectId, harness.host_cwd) : undefined;
         const task = p.task_id
           ? this.q.task(projectId, p.task_id)
-          : this.pickNext(projectId, agent, sessionTree?.task_id);
+          : this.pickNext(projectId, agent, harness, sessionTree?.task_id);
         if (!task) throw new FridayError('task_not_found', 'no task is ready for this agent');
         if (sessionTree && sessionTree.task_id !== task.task_id) {
           throw new FridayError(
@@ -2722,6 +2842,8 @@ export class FridayState {
             { rule: 'claim.worktree_elsewhere' },
           );
         }
+        const current = task.current_run_id ? this.q.findRun(task.current_run_id) : undefined;
+        this.assertClaimWorktree(task, harness, opts.confirmedWorktree, current);
         const active = this.q.activeRunForAgent(agent.agent_id);
         if (active && active.task_id !== task.task_id) {
           throw new FridayError(
@@ -2774,7 +2896,6 @@ export class FridayState {
             `task ${task.task_id} is ${task.status} and assigned to another agent`,
           );
         }
-        const current = task.current_run_id ? this.q.findRun(task.current_run_id) : undefined;
 
         if (task.status === 'ASSIGNED' && current?.status === 'STARTING' && current.harness_id === harness.harness_id) {
           this.moveRun(ctx, current, 'ACTIVE', 'claimed', {
@@ -2864,7 +2985,12 @@ export class FridayState {
     }
   }
 
-  private pickNext(projectId: string, agent: AgentView, onlyTask?: string): TaskView | undefined {
+  private pickNext(
+    projectId: string,
+    agent: AgentView,
+    harness?: HarnessRecord,
+    onlyTask?: string,
+  ): TaskView | undefined {
     if (onlyTask) return this.q.findTask(projectId, onlyTask);
     const mine = this.q
       .tasks(projectId, { statuses: ['HARNESS_LOST', 'RUNNING', 'WAITING', 'ASSIGNED'] })
@@ -2880,13 +3006,15 @@ export class FridayState {
       const pr = (PRIORITY_ORDER[a.priority] ?? 9) - (PRIORITY_ORDER[b.priority] ?? 9);
       return pr !== 0 ? pr : a.created_at.localeCompare(b.created_at);
     });
-    return ready[0];
+    return ready.find((t) => !this.worktreeBlock(t, harness)) ?? ready[0];
   }
 
   /** The task a claim with `next` would take for this agent now, without taking it. */
   nextTaskFor(projectId: string, agentId: string): TaskView | undefined {
     const agent = this.q.findAgent(agentId);
-    return agent ? this.pickNext(projectId, agent) : undefined;
+    return agent
+      ? this.pickNext(projectId, agent, agent.harness_id ? this.q.findHarness(agent.harness_id) : undefined)
+      : undefined;
   }
 
   /** Tasks this agent could claim right now, assigned ones first. */
@@ -4030,6 +4158,9 @@ export class FridayState {
    * and every task whose dependencies are complete becomes READY.
    */
   approvePlan(projectId: string, actor: Actor, planId: string, version: number, note?: string): PlanApproval {
+    if (version > 1 && actor.kind !== 'human') {
+      throw new FridayError('approval_required', 'A revised plan needs fresh approval from a human.');
+    }
     return this.exec({ name: 'plan.approve', project_id: projectId, actor, params: { planId, version } }, (ctx) => {
       const v = this.q.planVersion(planId, version);
       if (!v) throw new FridayError('plan_not_found', `plan ${planId} version ${version} not found`);
@@ -4463,6 +4594,17 @@ export class FridayState {
       .prepare(`SELECT * FROM brain_jobs WHERE project_id = ? AND status IN (${marks}) ORDER BY created_at, rowid`)
       .all<Omit<BrainJob, 'payload'> & { payload_json: string }>(projectId, ...statuses)
       .map(({ payload_json, ...j }) => ({ ...j, payload: JSON.parse(payload_json) as Record<string, unknown> }));
+  }
+
+  /** The last requested intent draft, including its result after a page or daemon restart. */
+  latestIntentDraft(projectId: string): Pick<BrainJob, 'status' | 'result'> | null {
+    return (
+      this.db
+        .prepare(
+          "SELECT status, result FROM brain_jobs WHERE project_id = ? AND kind = 'intent' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get<Pick<BrainJob, 'status' | 'result'>>(projectId) ?? null
+    );
   }
 
   updateBrainJob(
@@ -5405,7 +5547,8 @@ export class FridayState {
     // While a human has paused Friday, no work is handed to an agent: starts and resumes wait in
     // the outbox and go out after the resume (plan M9 §5.5). Cancels and context still go.
     const held = this.q.control(projectId).paused ? 1 : 0;
-    return this.db.transaction(() => {
+    const blocked: { runId: string; reason: string }[] = [];
+    const messages = this.db.transaction(() => {
       const rows = this.db
         .prepare(
           `SELECT * FROM outbox_messages WHERE project_id = ? AND harness_id = ? AND expires_at > ?
@@ -5419,22 +5562,42 @@ export class FridayState {
           params_json: string;
           attempts: number;
           expires_at: string;
+          run_id: string | null;
         }>(projectId, harnessId, now, redeliverBefore, held, max);
       const mark = this.db.prepare(
         "UPDATE outbox_messages SET status = 'delivered', delivered_at = ?, attempts = attempts + 1 WHERE message_id = ?",
       );
-      return rows.map((r) => {
+      const expire = this.db.prepare("UPDATE outbox_messages SET status = 'expired' WHERE message_id = ?");
+      return rows.flatMap((r) => {
+        if (r.run_id && (r.method === 'task.start' || r.method === 'task.resume')) {
+          const reason = this.outboundWorktreeBlock(projectId, r.run_id);
+          if (reason) {
+            expire.run(r.message_id);
+            blocked.push({ runId: r.run_id, reason });
+            return [];
+          }
+        }
         mark.run(now, r.message_id);
-        return {
-          message_id: r.message_id,
-          method: r.method,
-          params: JSON.parse(r.params_json) as Record<string, unknown>,
-          sent_at: now,
-          expires_at: r.expires_at,
-          attempt: r.attempts + 1,
-        };
+        return [
+          {
+            message_id: r.message_id,
+            method: r.method,
+            params: JSON.parse(r.params_json) as Record<string, unknown>,
+            sent_at: now,
+            expires_at: r.expires_at,
+            attempt: r.attempts + 1,
+          },
+        ];
       });
     });
+    for (const { runId, reason } of blocked) this.workspaceFailed(projectId, runId, reason);
+    return messages;
+  }
+
+  private outboundWorktreeBlock(projectId: string, runId: string): string | null {
+    if (!this.config.requireWorktreeForWrites) return null;
+    const run = this.q.findRun(runId);
+    return run ? this.runWorktreeBlock(this.q.task(projectId, run.task_id), run) : null;
   }
 
   ackOutbox(
@@ -5458,6 +5621,13 @@ export class FridayState {
         continue;
       }
       const work = (m.method === 'task.start' || m.method === 'task.resume') && m.run_id ? m.run_id : null;
+      const block = work && a.accepted ? this.outboundWorktreeBlock(projectId, work) : null;
+      if (work && block) {
+        this.db.prepare("UPDATE outbox_messages SET status = 'expired' WHERE message_id = ?").run(a.message_id);
+        this.workspaceFailed(projectId, work, block);
+        acked.push(a.message_id);
+        continue;
+      }
       // A start or resume delivered before a pause and accepted during it is not applied: the
       // message waits in the outbox again, is not current, so the harness starts nothing, and it
       // is delivered once Friday runs again (plan M9 §5.5).
@@ -5629,6 +5799,8 @@ export class FridayState {
         ],
       });
       const ready = this.q.run(run.run_id);
+      const block = this.runWorktreeBlock(task, ready);
+      if (block) throw new FridayError('worktree_required', block, { task_id: task.task_id });
       const agent = this.q.agent(run.agent_id);
       // An agent whose dependencies could not be installed is told so, never left to find out.
       const setup = alloc.setup;
@@ -5652,8 +5824,18 @@ export class FridayState {
   /** The worktree could not be prepared: the run is declined and the task is free again, with the reason. */
   workspaceFailed(projectId: string, runId: string, reason: string): void {
     const run = this.q.findRun(runId);
-    if (run?.workspace !== 'pending' || run.status !== 'STARTING') return;
-    this.declineRun(projectId, runId, `the task worktree could not be prepared: ${reason}`, SYSTEM);
+    if (run?.status !== 'STARTING') return;
+    const task = this.q.task(projectId, run.task_id);
+    const required = this.needsIsolatedWorkspace(task);
+    if (run.workspace !== 'pending' && !required) return;
+    const message = `the task worktree could not be prepared: ${reason}`;
+    if (
+      required &&
+      !this.q.escalations(projectId, 'pending').some((e) => e.task_id === task.task_id && e.kind === 'recovery_needed')
+    ) {
+      this.recoverTask(projectId, SYSTEM, task.task_id, 'needs_human', { reason: message });
+    }
+    this.declineRun(projectId, runId, message, SYSTEM);
   }
 
   /**

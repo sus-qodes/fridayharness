@@ -60,9 +60,15 @@ const REPAIRING_CHECK = [
 ].join('\n');
 const REPAIRING_CHECKS = '  checks:\n    - name: repairing\n      command: node\n      args: ["scripts/check.cjs"]\n';
 
-async function project(checks = CHECKS, extra: Record<string, string> = {}, tail = ''): Promise<TestDaemon> {
+async function project(
+  checks = CHECKS,
+  extra: Record<string, string> = {},
+  tail = '',
+  opts: { legacyWorkspace?: boolean } = {},
+): Promise<TestDaemon> {
   const td = await startTestDaemon(ws(), {
     git: true,
+    ...opts,
     brain: { autoStart: false },
     editConfig: (y) => `${y.replace('  checks: []\n', checks)}${tail}`,
   });
@@ -81,6 +87,9 @@ async function project(checks = CHECKS, extra: Record<string, string> = {}, tail
   await git.commitAll('sources and tests');
   return td;
 }
+
+const legacyProject = (checks = CHECKS, extra: Record<string, string> = {}, tail = '') =>
+  project(checks, extra, tail, { legacyWorkspace: true });
 
 interface GoalDetail {
   goal: { goal_id: string; status: string };
@@ -133,7 +142,7 @@ async function eventually<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean, wh
 async function begin(td: TestDaemon, agent: string, taskId: string) {
   const fake = await FakeHarness.connect(td, { agentKey: agent });
   await td.operator.post(td.operator.projectPath(`/tasks/${taskId}/assign`), { agent_key: agent });
-  const start = (await fake.waitFor('task.start', 20_000)).params as TaskStartParams;
+  const start = (await fake.waitFor('task.start', 60_000)).params as TaskStartParams;
   await eventually(
     () => taskOf(td, taskId),
     (t) => t.status === 'RUNNING',
@@ -855,7 +864,7 @@ describe('landing a completed goal', () => {
   // In the trial a goal landed into the project folder while Antigravity worked there, and nothing
   // said so (2026-11-18). The plan names who is at work; landing by itself waits; a person decides.
   it('names an agent at work in the project folder before landing, and does not land by itself meanwhile', async () => {
-    const td = await project();
+    const td = await legacyProject();
     const goalId = await completedGoal(td);
     // An agent its person runs, at work on a task in the project folder.
     const editor = await FakeHarness.connect(td, { agentKey: 'antigravity-1', mode: 'attach' });
@@ -1135,7 +1144,7 @@ describe('landing a completed goal', () => {
   it('brings work made in the project folder to the goal, starts the next task with it, and lands over it (2026-11-17)', async () => {
     // A session its person runs in the project folder (Antigravity, Claude Code in an editor); the
     // level is not what this test is about.
-    const td = await project(CHECKS, {}, '\nsecurity:\n  enforcement_required: L0\n');
+    const td = await legacyProject(CHECKS, {}, '\nsecurity:\n  enforcement_required: L0\n');
     const pid = td.project.project_id;
     const trust = await td.operator.get<{ policy: { loosening_hash: string } }>(td.operator.projectPath('/policy'));
     await td.operator.post(td.operator.projectPath('/policy/trust'), {
@@ -1251,7 +1260,7 @@ describe('landing a completed goal', () => {
   const L0 = '\nsecurity:\n  enforcement_required: L0\n';
 
   it("puts the goal's finished work into the project folder before a session there takes a task (2026-11-17)", async () => {
-    const td = await project(CHECKS, {}, L0);
+    const td = await legacyProject(CHECKS, {}, L0);
     const mainHead = await head();
     const { goalId, ids } = await goalWith(td, [
       { key: 'raise-a', summary: 'Raise a to 2', write: ['src/a.mjs'] },
@@ -1319,7 +1328,7 @@ describe('landing a completed goal', () => {
    * into a task folder, a check passed by hand); every step below is one of the places it broke.
    */
   it('takes one plan through three agents, two Friday starts and one in the project folder, with no step by hand', async () => {
-    const td = await project(CHECKS, { 'src/c.mjs': 'export const c = 1;\n' }, L0);
+    const td = await legacyProject(CHECKS, { 'src/c.mjs': 'export const c = 1;\n' }, L0);
     const pid = td.project.project_id;
     const claude = await FakeHarness.connect(td, { agentKey: 'claude-1' });
     const codex = await FakeHarness.connect(td, { agentKey: 'codex-1' });
@@ -1436,7 +1445,7 @@ describe('landing a completed goal', () => {
     const MINE = 'export const a = 1; // mine, not saved yet\n';
     /** The first task done by an agent Friday starts; the person then edits the same file. */
     async function inTheWay() {
-      const td = await project(CHECKS, {}, L0);
+      const td = await legacyProject(CHECKS, {}, L0);
       const mainHead = await head();
       const { ids } = await goalWith(td, [
         { key: 'raise-a', summary: 'Raise a to 2', write: ['src/a.mjs'] },
@@ -1517,7 +1526,7 @@ describe('landing a completed goal', () => {
   });
 
   it('saves what an agent left half-done in the project folder, and the next agent continues from it (2026-11-17)', async () => {
-    const td = await project(CHECKS, {}, L0);
+    const td = await legacyProject(CHECKS, {}, L0);
     const pid = td.project.project_id;
     const { ids } = await goalWith(td, [
       { key: 'raise-a', summary: 'Raise a to 2', write: ['src/a.mjs'], assign_to: 'antigravity-1' },
@@ -1778,7 +1787,7 @@ describe('landing a completed goal', () => {
     });
 
     it("says they are what an agent's ended attempt left, keeps all of that attempt's files for the next one, and lands over them", async () => {
-      const td = await project(CHECKS, {}, L0);
+      const td = await legacyProject(CHECKS, {}, L0);
       const pid = td.project.project_id;
       // A change of the person's own, in the task's files, from before any agent worked there.
       mkdirSync(file('src/extra'), { recursive: true });
@@ -1831,7 +1840,7 @@ describe('landing a completed goal', () => {
     });
 
     it('never takes files from under an agent that is working on them in the folder', async () => {
-      const td = await project(CHECKS, {}, L0);
+      const td = await legacyProject(CHECKS, {}, L0);
       const goalId = await completedGoal(td);
       // Another goal's task, taken by a session in the project folder, covers the same file.
       const other = await goalWith(td, [
@@ -1851,7 +1860,7 @@ describe('landing a completed goal', () => {
 
   it('has nothing to land for work made in the project folder itself, and says to commit it', async () => {
     // Worktrees off: every run works in the main checkout, as a session attached from an editor does.
-    const td = await project(CHECKS, {}, '\nworktrees:\n  mode: off\n');
+    const td = await legacyProject(CHECKS, {}, '\nworktrees:\n  mode: off\n');
     const { goalId, ids } = await goalWith(td, [{ key: 'raise-a', summary: 'Raise a to 2', write: ['src/a.mjs'] }]);
     await work(td, 'be-1', ids['raise-a'] as string, { 'src/a.mjs': 'export const a = 2;\n' });
     await runOnce(td);

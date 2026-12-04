@@ -1,0 +1,136 @@
+.dt-home {
+  height: 100%;
+  overflow: auto;
+  padding: clamp(20px, 5vw, 68px);
+  background: var(--bg-canvas);
+}
+
+.dt-home-content {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.dt-home-header,
+.dt-home-actions,
+.dt-home-row,
+.dt-home-recent,
+.dt-home-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dt-home-header {
+  margin-bottom: 24px;
+}
+
+.dt-home-header h1 {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 34px);
+}
+
+.dt-home-header h1:focus {
+  outline: none;
+}
+
+.dt-home-actions {
+  flex-wrap: wrap;
+  margin-block: 16px;
+}
+
+.dt-home-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.dt-home-panel {
+  padding: 20px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.dt-home-panel h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.dt-home-panel p,
+.dt-home-project-name small {
+  margin: 4px 0 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.dt-home-list {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.dt-home-row {
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-medium);
+}
+
+.dt-home-row > div {
+  flex: 1 1 160px;
+}
+
+.dt-home-status,
+.dt-home-toggle,
+.dt-home-missing {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.dt-home-status[data-status="ready"] {
+  color: var(--green-2);
+}
+
+.dt-home-missing summary {
+  padding-block: 8px;
+  cursor: pointer;
+}
+
+.dt-home-recent {
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-top: 1px solid var(--border-medium);
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dt-home-recent:hover:not(:disabled),
+.dt-home-recent:focus-visible {
+  background: var(--bg-surface-elevated);
+}
+
+.dt-home-recent:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.dt-home-project-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dt-home-error {
+  color: var(--red-text);
+}
+
+@media (max-width: 740px) {
+  .dt-home-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

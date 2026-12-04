@@ -20,7 +20,7 @@ import {
   ProjectIntentProposeRequest,
   type TokenClass,
 } from '@friday/protocol';
-import { PLANNER_CHOICES, type PlannerChoice, type ProjectRef } from '@friday/sdk';
+import { PLANNER_CHOICES, type PlannerChoice, type ProjectRef, parseBrainChoice } from '@friday/sdk';
 import type { FridayState, PlanProposal } from '@friday/state';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { AppEnv } from './app.js';
@@ -293,7 +293,7 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
 
   /**
    * Asks the Master Brain for a draft. By default waits for the model call and answers with the
-   * outcome; `wait: false` queues it and answers at once (`friday start` uses that).
+   * outcome; Studio queues the requested draft and follows its status with `wait: false`.
    */
   app.post(`${P}/intent/draft`, op, async (c) => {
     const body = await json(c);
@@ -312,9 +312,10 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
       ...(typeof body.from === 'number' ? { from: body.from } : {}),
     };
     if (body.wait === false) {
-      void brain()
-        .brain.requestIntentDraft({ ...opts, reason: 'no project intent yet when Friday started' })
-        .catch(() => undefined);
+      if (!state.brainJobs(pid).some((job) => job.kind === 'intent'))
+        void brain()
+          .brain.requestIntentDraft(opts)
+          .catch(() => undefined);
       return c.json({ queued: true }, 202);
     }
     const result = await brain().brain.requestIntentDraft(opts);
@@ -437,6 +438,17 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
   app.get(`${P}/brain/models`, op, async (c) => {
     const provider = c.req.query('provider') ?? '';
     return c.json({ provider, models: await brain().listModels(provider) });
+  });
+
+  app.get(`${P}/brain/catalog`, op, (c) => c.json({ models: brain().catalog() }));
+  app.post(`${P}/brain/choice`, op, async (c) => {
+    const { choice } = await json(c);
+    const parsed = parseBrainChoice(choice);
+    if (choice !== null && !parsed)
+      throw new FridayError('invalid_request', 'Choose a model and compatible connection');
+    brain().chooseBrain(parsed);
+    state.recordObservation(pid, human, 'planner.chosen', { brain: parsed }, []);
+    return c.json(brain().status());
   });
 
   // Where the model server on this machine listens (2026-11-23: LM Studio's port, another of

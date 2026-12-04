@@ -17,6 +17,7 @@
  * and `mountShell` are also what the desktop entry uses with its own transport.
  */
 import { FridayApi } from '../api/client.js';
+import { mountProjectSetupNotice } from '../drawers/project-setup.js';
 import { decisionItems } from '../governance/tray.js';
 import { createMascotStage } from '../mascot/stage.js';
 import { feedbackSheet } from '../panels/feedback-sheet.js';
@@ -281,6 +282,7 @@ export function mountShell(
   mount('The connection strip', top, () =>
     mountConnectionStrip(ctx.store, { onRetry: opts.onRetry, ...(opts.stopped ? { stopped: opts.stopped } : {}) }),
   );
+  if (ctx.registry.drawers.has('project-setup')) mount('Project setup', top, () => mountProjectSetupNotice(ctx));
   mount('The Studio', studio, () => areas.studio(ctx, studio));
   mount('The Settings Hub', settingsHub, () => mountSettingsHub(ctx));
   mount('The decisions', rail, () => areas.tray(ctx, rail, { onCollapse: () => setRailCollapsed(true) }));

@@ -37,6 +37,8 @@ export async function startTestDaemon(
   opts: {
     clock?: FakeClock;
     git?: boolean;
+    /** Exercises older project-folder runs in protocol and policy fixtures. */
+    legacyWorkspace?: boolean;
     extraConfig?: string;
     /** Rewrites the generated config.yaml (to replace a block the template already has). */
     editConfig?: (yaml: string) => string;
@@ -68,6 +70,7 @@ export async function startTestDaemon(
     tickMs: opts.tickMs ?? 0,
     pollIntervalMs: 25,
     logToFile: true,
+    ...(opts.legacyWorkspace ? { state: { requireWorktreeForWrites: false } } : {}),
     ...(opts.clock ? { clock: opts.clock } : {}),
     ...(opts.extensions ? { extensions: opts.extensions } : {}),
     ...(opts.verify ? { verify: opts.verify } : {}),

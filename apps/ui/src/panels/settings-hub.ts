@@ -25,6 +25,7 @@ import { button, h, replace, setText } from '../ui/dom.js';
 import { cleanText, usd } from '../ui/format.js';
 import { type IconName, icon } from '../ui/svg.js';
 import { agentPermissionsCard } from './agent-permissions.js';
+import { brainPicker } from './brain-picker.js';
 import {
   badge,
   checkbox,
@@ -59,6 +60,7 @@ import {
   SHORTCUT_LABELS,
   worktreesInUse,
 } from './settings.js';
+import { workerPreferences } from './worker-preferences.js';
 
 export type HubGroup = 'General' | 'Planning and agents' | 'This computer';
 
@@ -671,7 +673,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
       );
       cardStatus.append(h('div', { class: 'hub-divider' }), kv);
       const modelRow = plannerModelRow(ctx, brain);
-      if (modelRow) cardStatus.append(h('div', { class: 'hub-divider' }), modelRow);
+      if (modelRow && !brain.brain_choice) cardStatus.append(h('div', { class: 'hub-divider' }), modelRow);
     }
 
     const cardActions = h('div', { class: 'hub-card' });
@@ -822,11 +824,64 @@ export function mountSettingsHub(ctx: AppContext): Component {
     if (choices) {
       cardActions.classList.remove('hub-card');
       const requests = plannerRequestsCard(ctx, tabTd, brain);
+      const brainCard = brain?.brain_choice ? h('div', { class: 'hub-card' }) : null;
+      if (brainCard && brain?.brain_choice) {
+        const choice = brain.brain_choice;
+        const life = tabTd;
+        const picker = h('div', null, note('Loading compatible models…'));
+        const native = ctx.platform.desktop;
+        brainCard.append(
+          h('h3', null, 'Friday’s brain'),
+          note(
+            choice.source === 'pc'
+              ? 'Using this PC’s preference'
+              : choice.source === 'personal'
+                ? 'Using your personal preference'
+                : 'Using the project default',
+          ),
+          picker,
+        );
+        const restart = button('Restart Friday', () => {
+          if (native && !restartBlocked(ctx)) void ctx.act('Restart Friday', () => native.restart());
+        });
+        if (native && choice.restart_required) brainCard.append(restart);
+        void ctx.api
+          .brainCatalog()
+          .then(({ models }) => {
+            if (life.done) return;
+            replace(
+              picker,
+              brainPicker(models, choice.saved, async (selected) => {
+                const saved = await ctx.act('Save brain choice', () => ctx.api.saveBrainChoice(selected));
+                if (!saved || life.done) return;
+                if (saved.brain_choice?.restart_required) {
+                  picker.after(note('Brain choice saved. Restart Friday to use it.'));
+                  if (native && !restart.isConnected) picker.after(restart);
+                }
+                ctx.refresh();
+              }),
+            );
+          })
+          .catch(() => {
+            if (!life.done) replace(picker, note('The model registry could not be loaded.'));
+          });
+        if (choice.source === 'personal' && choice.saved)
+          brainCard.append(
+            button('Use default brain', () => {
+              void ctx
+                .act('Use default brain', () => ctx.api.saveBrainChoice(null))
+                .then((saved) => {
+                  if (saved && !life.done) ctx.refresh();
+                });
+            }),
+          );
+      }
       const listed: (HTMLElement | null)[] = [
+        brainCard,
         cardStatus,
         cardSpending,
         requests ? h('div', { class: 'hub-card' }, requests) : null,
-        h('div', { class: 'hub-card' }, choices),
+        h('div', { class: 'hub-card' }, brainCard ? fold('Manage planning connections', {}, choices) : choices),
         cardApprove,
       ];
       return listed.filter((x): x is HTMLElement => x !== null);
@@ -860,8 +915,33 @@ export function mountSettingsHub(ctx: AppContext): Component {
     pins.load();
 
     card.append(h('div', { class: 'hub-card-title' }, 'Which model does the work'), pins.el);
-
-    return [card];
+    const personal = h(
+      'div',
+      { class: 'hub-card' },
+      h('div', { class: 'hub-card-title' }, 'Personal worker preferences'),
+    );
+    const body = h('div');
+    const life = tabTd;
+    personal.append(body);
+    void Promise.all([ctx.api.workerPreferences(), ctx.api.models()])
+      .then(([result, catalog]) => {
+        if (life.done || !result?.workers) return;
+        const show = (workers: typeof result.workers) =>
+          replace(
+            body,
+            workerPreferences(workers, catalog.models, async (role, preference) => {
+              const saved = await ctx.act('Save worker preference', () =>
+                ctx.api.saveWorkerPreference(role, preference),
+              );
+              if (saved && !life.done) show(saved.workers);
+            }),
+          );
+        show(result.workers);
+      })
+      .catch(() => {
+        if (!life.done) replace(body, note('Worker recommendations could not be loaded.'));
+      });
+    return [personal, card];
   }
 
   // ── 6. Policy & Trust Tab ─────────────────────────────────────────────────

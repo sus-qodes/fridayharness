@@ -136,7 +136,7 @@ export function triggersFor(e: TriggerEvent, f: TriggerFacts): BrainAction[] {
     }
     case 'plan.proposed': {
       const plan = p.plan as { plan_id: string; version: number; needs_human?: unknown };
-      return f.limits.autoApprove && !plan.needs_human
+      return plan.version === 1 && f.limits.autoApprove && !plan.needs_human
         ? [{ kind: 'auto_approve', plan_id: plan.plan_id, version: plan.version }]
         : [];
     }

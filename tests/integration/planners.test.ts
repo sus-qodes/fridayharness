@@ -8,8 +8,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
-import type { BrainStatusView, GoalView, PlannerOptionView } from '@friday/protocol';
-import { approveProvider, setProviderEndpoint } from '@friday/sdk';
+import type { BrainCatalogEntry, BrainStatusView, GoalView, PlannerOptionView } from '@friday/protocol';
+import { approveProvider, setPcBrainChoice, setProviderEndpoint } from '@friday/sdk';
 import { useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
 import { startTestDaemon } from '../helpers/daemon.js';
@@ -110,6 +110,45 @@ describe('every way to plan, and where each stands on this machine', () => {
 });
 
 describe('planning through Codex, from the steps a person takes in Settings', () => {
+  it('uses the saved registry brain through Codex after restarting without Claude Code', async () => {
+    const codex = fakeCodex(ws().root);
+    const env = { FRIDAY_STATE_DIR: ws().stateDir };
+    setPcBrainChoice({ provider: 'codex', model: 'gpt-5.6-luna' }, env);
+    const first = await startTestDaemon(ws(), { git: true, brain: { codex, autoStart: false } });
+    const P = (p: string) => first.operator.projectPath(p);
+    const models = await first.operator.get<{ models: BrainCatalogEntry[] }>(P('/brain/catalog'));
+    expect(
+      models.models.find((entry) => entry.model === 'openai/gpt-6.1-sol')?.connections.map((c) => c.provider),
+    ).toEqual(['codex', 'openai']);
+    await expect(
+      first.operator.post(P('/brain/choice'), {
+        choice: { provider: 'gemini', model: 'openai/gpt-6.1-sol' },
+      }),
+    ).rejects.toThrow(/cannot plan through/);
+    await first.operator.post(P('/config/settings'), { set: { 'providers.codex.allow_remote': true } });
+    const selected = { provider: 'codex', model: 'openai/gpt-6.1-sol' };
+    const choice = await first.operator.post<Status>(P('/brain/choice'), { choice: selected });
+    expect(choice.brain_choice).toEqual({ saved: selected, source: 'personal', restart_required: true });
+    approveProvider(first.project, 'codex', { daily_calls: 5 }, env);
+    await first.daemon.close('restart');
+    const td = await startTestDaemon(ws(), { initialized: true, brain: { codex, autoStart: false } });
+    const op = td.operator;
+    const Q = (p: string) => op.projectPath(p);
+    const ready = await op.get<Status>(Q('/brain'));
+    expect(ready).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-6.1-sol',
+      planner_available: true,
+      brain_choice: { saved: selected, restart_required: false },
+    });
+    expect(ready.planners.find((entry) => entry.id === 'claude-code')?.found).toBe(false);
+    const goal = await op.post<GoalView>(Q('/goals'), { request: PLAN.objective });
+    await op.post(Q('/brain/run-once'), {});
+    const history = await op.get<{ calls: unknown[] }>(Q(`/model-calls?goal=${goal.goal_id}`));
+    expect(history.calls).toEqual([expect.objectContaining({ provider: 'codex', model: 'gpt-6.1-sol', status: 'ok' })]);
+    expect(codex.runs()).toBe(1);
+  });
+
   it('plans a goal once the project allows it and this machine approved it, and holds it to its requests a day', async () => {
     const codex = fakeCodex(ws().root);
     const env = { FRIDAY_STATE_DIR: ws().stateDir };

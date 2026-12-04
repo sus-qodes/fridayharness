@@ -446,6 +446,7 @@ describe('every host, with the daemon', () => {
   it('reaches the same judgment for each host’s call as for Claude Code’s, and links each session by its own id', async () => {
     const td = await startTestDaemon(ws(), {
       git: true,
+      legacyWorkspace: true,
       extensions: [claudeCodeHooks()],
       extraConfig: ANTIGRAVITY_EXTENSION,
     });
@@ -575,6 +576,7 @@ describe('every host, with the daemon', () => {
   it('gives each host its context at session start, asks through a pending approval where the hook cannot ask, and nudges a stop once', async () => {
     const td = await startTestDaemon(ws(), {
       git: true,
+      legacyWorkspace: true,
       extensions: [claudeCodeHooks()],
       extraConfig: ANTIGRAVITY_EXTENSION,
     });
@@ -747,8 +749,9 @@ describe('/friday in Antigravity, before the model is called', () => {
 
     // A task for ag-1: the turn goes on, and the model takes it as the skill says.
     await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-      summary: 'Work for antigravity',
-      scope: { write: ['src/antigravity/**'], read: [] },
+      summary: 'Inspect the project with Antigravity',
+      kind: 'research',
+      scope: { write: [], read: ['**'] },
       assign_agent_key: 'ag-1',
     });
     expect((await prompt('/friday')).stdout).toBe('{}');
@@ -803,8 +806,9 @@ describe('/friday in Antigravity, before the model is called', () => {
     // Hooks first, as Antigravity starts them: they register the session, with no tools yet.
     expect((await run(w, 'antigravity', 'SessionStart')).code).toBe(0);
     await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-      summary: 'Work for antigravity',
-      scope: { write: ['src/antigravity/**'], read: [] },
+      summary: 'Inspect the project with Antigravity',
+      kind: 'research',
+      scope: { write: [], read: ['**'] },
       assign_agent_key: 'ag-1',
     });
     const starting = await prompt('/friday');
@@ -838,8 +842,9 @@ describe('/friday in Antigravity, before the model is called', () => {
     const w = ws();
     expect((await run(w, 'antigravity', 'SessionStart')).code).toBe(0);
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-      summary: 'Work for antigravity',
-      scope: { write: ['src/antigravity/**'], read: [] },
+      summary: 'Inspect the project with Antigravity',
+      kind: 'research',
+      scope: { write: [], read: ['**'] },
       assign_agent_key: 'ag-1',
     });
     const snapshot = () => td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));

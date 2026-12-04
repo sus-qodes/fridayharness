@@ -119,7 +119,7 @@ fn has_config(dir: &Path) -> bool {
 }
 
 /// Runs a short console program and returns its standard output when it exits 0.
-fn run_quiet(program: &str, args: &[&OsStr], timeout: Duration) -> Option<String> {
+pub(crate) fn run_quiet(program: impl AsRef<OsStr>, args: &[&OsStr], timeout: Duration) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]

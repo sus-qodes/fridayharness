@@ -28,7 +28,7 @@ import {
 } from '@friday/adapter-gemini';
 import { opencodeRunCli, opencodeWorkerCli } from '@friday/adapter-opencode';
 import { GitRoot } from '@friday/git';
-import type { TaskView } from '@friday/protocol';
+import type { AgentHost, TaskView } from '@friday/protocol';
 import { DaemonClient, type ProjectRef, privateDirFor } from '@friday/sdk';
 import { type Command, Option } from 'commander';
 import { AgentProfiles } from './agent-profiles.js';
@@ -347,77 +347,7 @@ export function registerSpawnRun(harness: Command, g: () => GlobalOptions): void
     .command('hosts')
     .description('the coding hosts Friday can start on this machine (used by the agent launcher)')
     .action(() => {
-      const claude = detectClaudeCode();
-      const codex = findCodex();
-      const cursor = findCursorAgent();
-      const gemini = findGemini();
-      const agy = findAntigravity().cli;
-      const agyReady = Boolean(agy?.version && agyVersionCompare(agy.version, AGY_SPAWN_MIN) >= 0);
-      // Its models, which also say it is signed in: `agy models` makes no model call and uses no quota.
-      const agyList = agy && agyReady ? agyModels(agy.binary) : null;
-      const hosts = [
-        {
-          host: 'claude-code',
-          found: Boolean(claude),
-          version: claude?.version ?? null,
-          supported: Boolean(claude?.version && compareVersions(claude.version, SPAWN_MIN) >= 0),
-          path: claude?.binary ?? null,
-          reason: !claude
-            ? 'Claude Code was not found on this computer: install it, then check again'
-            : claude.version && compareVersions(claude.version, SPAWN_MIN) < 0
-              ? `Friday needs Claude Code ${SPAWN_MIN} or newer to start agents; this is ${claude.version}`
-              : null,
-          ...(claude ? { sign_in: claudeSignIn() } : {}),
-        },
-        {
-          host: 'codex',
-          found: Boolean(codex.binary),
-          version: codex.version ?? null,
-          supported: Boolean(codex.binary),
-          path: codex.binary ?? null,
-          reason: codex.binary ? null : (codex.problem ?? 'Codex was not found'),
-          ...(codex.binary ? { sign_in: codexSignIn() } : {}),
-        },
-        // Found from their install folders; neither is started to be found (plan M8b).
-        {
-          host: 'cursor',
-          found: Boolean(cursor.binary),
-          version: cursor.version ?? null,
-          supported: Boolean(cursor.binary),
-          path: cursor.binary ?? null,
-          reason: cursor.binary ? null : (cursor.problem ?? 'the Cursor CLI was not found'),
-        },
-        {
-          host: 'gemini',
-          found: Boolean(gemini.command),
-          version: gemini.version ?? null,
-          supported: Boolean(
-            gemini.command && (!gemini.version || geminiVersionCompare(gemini.version, GEMINI_MIN) >= 0),
-          ),
-          // What `--host-bin` hands back to GEMINI_CLI_BIN: the package folder, else its entry script or executable.
-          path: gemini.packageDir ?? gemini.args[0] ?? gemini.command ?? null,
-          reason: !gemini.command
-            ? (gemini.problem ?? 'Gemini CLI was not found')
-            : gemini.version && geminiVersionCompare(gemini.version, GEMINI_MIN) < 0
-              ? `spawn mode needs Gemini CLI ${GEMINI_MIN} or newer; this is ${gemini.version}`
-              : null,
-        },
-        // Found from its install folders by its executable; `agy --version` only, no sign-in, no model call.
-        {
-          host: 'antigravity',
-          found: Boolean(agy),
-          version: agy?.version ?? null,
-          supported: agyReady,
-          path: agy?.binary ?? null,
-          ...(agy && agyReady ? { sign_in: agyList?.length ? 'signed_in' : 'unknown' } : {}),
-          ...(agyList?.length ? { models: agyList } : {}),
-          reason: !agy
-            ? 'the Antigravity CLI (agy) was not found on this computer: install it and sign in once by running agy, then check again'
-            : !agy.version || agyVersionCompare(agy.version, AGY_SPAWN_MIN) < 0
-              ? `Friday starts Antigravity CLI ${AGY_SPAWN_MIN} or newer; this is ${agy.version ?? 'a version Friday could not read'} (agy update)`
-              : null,
-        },
-      ];
+      const hosts = managedHostInventory();
       out(g(), { hosts }, () =>
         hosts
           .map((h) => `${h.host.padEnd(12)} ${h.found ? (h.version ?? '?') : '-'}  ${h.reason ?? h.path ?? ''}`)
@@ -488,4 +418,77 @@ export async function doctorCodex(
   out(g(), report, () => `${renderDoctor(report.checks)}\n\nEnforcement: ${report.achieved}`);
   if (report.checks.some((c) => c.status === 'fail')) process.exitCode = 1;
   return report;
+}
+
+/** The same managed host checks used by the launcher and by PC setup. */
+export function managedHostInventory(): AgentHost[] {
+  const claude = detectClaudeCode();
+  const codex = findCodex();
+  const cursor = findCursorAgent();
+  const gemini = findGemini();
+  const agy = findAntigravity().cli;
+  const agyReady = Boolean(agy?.version && agyVersionCompare(agy.version, AGY_SPAWN_MIN) >= 0);
+  // Its models, which also say it is signed in: `agy models` makes no model call and uses no quota.
+  const agyList = agy && agyReady ? agyModels(agy.binary) : null;
+  return [
+    {
+      host: 'claude-code',
+      found: Boolean(claude),
+      version: claude?.version ?? null,
+      supported: Boolean(claude?.version && compareVersions(claude.version, SPAWN_MIN) >= 0),
+      path: claude?.binary ?? null,
+      reason: !claude
+        ? 'Claude Code was not found on this computer: install it, then check again'
+        : claude.version && compareVersions(claude.version, SPAWN_MIN) < 0
+          ? `Friday needs Claude Code ${SPAWN_MIN} or newer to start agents; this is ${claude.version}`
+          : null,
+      ...(claude ? { sign_in: claudeSignIn() } : {}),
+    },
+    {
+      host: 'codex',
+      found: Boolean(codex.binary),
+      version: codex.version ?? null,
+      supported: Boolean(codex.binary),
+      path: codex.binary ?? null,
+      reason: codex.binary ? null : (codex.problem ?? 'Codex was not found'),
+      ...(codex.binary ? { sign_in: codexSignIn() } : {}),
+    },
+    // Found from their install folders; neither is started to be found (plan M8b).
+    {
+      host: 'cursor',
+      found: Boolean(cursor.binary),
+      version: cursor.version ?? null,
+      supported: Boolean(cursor.binary),
+      path: cursor.binary ?? null,
+      reason: cursor.binary ? null : (cursor.problem ?? 'the Cursor CLI was not found'),
+    },
+    {
+      host: 'gemini',
+      found: Boolean(gemini.command),
+      version: gemini.version ?? null,
+      supported: Boolean(gemini.command && (!gemini.version || geminiVersionCompare(gemini.version, GEMINI_MIN) >= 0)),
+      // What `--host-bin` hands back to GEMINI_CLI_BIN: the package folder, else its entry script or executable.
+      path: gemini.packageDir ?? gemini.args[0] ?? gemini.command ?? null,
+      reason: !gemini.command
+        ? (gemini.problem ?? 'Gemini CLI was not found')
+        : gemini.version && geminiVersionCompare(gemini.version, GEMINI_MIN) < 0
+          ? `spawn mode needs Gemini CLI ${GEMINI_MIN} or newer; this is ${gemini.version}`
+          : null,
+    },
+    // Found from its install folders by its executable; `agy --version` only, no sign-in, no model call.
+    {
+      host: 'antigravity',
+      found: Boolean(agy),
+      version: agy?.version ?? null,
+      supported: agyReady,
+      path: agy?.binary ?? null,
+      ...(agy && agyReady ? { sign_in: agyList?.length ? 'signed_in' : 'unknown' } : {}),
+      ...(agyList?.length ? { models: agyList } : {}),
+      reason: !agy
+        ? 'the Antigravity CLI (agy) was not found on this computer: install it and sign in once by running agy, then check again'
+        : !agy.version || agyVersionCompare(agy.version, AGY_SPAWN_MIN) < 0
+          ? `Friday starts Antigravity CLI ${AGY_SPAWN_MIN} or newer; this is ${agy.version ?? 'a version Friday could not read'} (agy update)`
+          : null,
+    },
+  ];
 }

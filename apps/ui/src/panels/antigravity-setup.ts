@@ -198,6 +198,11 @@ export function antigravitySetupModal(
           h(
             'li',
             null,
+            'For a task that edits files, open its task worktree. Commit the connection files first so Antigravity can load them in that folder.',
+          ),
+          h(
+            'li',
+            null,
             'Type this to take your Friday task (each time is one task; type it again for the next):',
             copyLine(ctx, ANTIGRAVITY_FIRST_PROMPT, 'first prompt'),
             h(

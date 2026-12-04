@@ -116,8 +116,9 @@ async function subject(
   const td = await startTestDaemon(ws(), {
     clock,
     initialized: true,
+    git: true,
     extensions: [claudeCodeHooks()],
-    ...(opts.git ? { git: true, brain: false } : {}),
+    ...(opts.git ? { brain: false } : {}),
   });
   const dir = path.join(ws().root, 'agy');
   mkdirSync(dir, { recursive: true });

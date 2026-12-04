@@ -497,6 +497,12 @@ describe('Master Brain trigger table', () => {
       [{ kind: 'auto_approve', plan_id: 'plan_1', version: 1 }],
     ],
     [
+      'a revision waits for approval even when auto-approve is enabled',
+      ev('plan.proposed', { plan: { plan_id: 'plan_1', version: 2 } }),
+      facts({ limits: { escalateAfterFailures: 2, maxReplans: 3, autoApprove: true } }),
+      [],
+    ],
+    [
       'a blocked task role asks the classifier',
       ev('task.role_resolved', { task_id: 'task_g1', decision: { status: 'blocked', decision_id: 'rdec_1' } }),
       facts(),

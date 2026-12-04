@@ -1,0 +1,14 @@
+{
+  "identifier": "pc-setup",
+  "description": "The Studio window's local PC setup and tool discovery before opening a project.",
+  "windows": ["studio"],
+  "permissions": [
+    "allow-pc-setup-preferences",
+    "allow-save-pc-setup-preferences",
+    "allow-pc-setup-checks",
+    "allow-pc-setup-connections",
+    "allow-save-pc-brain",
+    "allow-save-pc-worker",
+    "allow-pc-setup-download"
+  ]
+}
