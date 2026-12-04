@@ -1,9 +1,9 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { DaemonContext, DaemonOptions } from '@friday/daemon';
+import { type DaemonContext, type DaemonOptions, writeHostModels } from '@friday/daemon';
 import {
   type Actor,
   type AgentHost,
@@ -13,7 +13,8 @@ import {
   type AgentProfile,
   FridayError,
 } from '@friday/protocol';
-import { AGENT_KEY, AgentProfiles, optionFlags, ROLE, validateOptions } from './agent-profiles.js';
+import { AGENT_KEY, AgentProfiles, effectiveCap, optionFlags, ROLE, validateOptions } from './agent-profiles.js';
+import { claudeSignIn, codexSignIn } from './sign-in.js';
 
 /**
  * Starting agents from the interface (plan M9 §5.9, FD-10, FD-24): a daemon extension, mounted by
@@ -52,6 +53,12 @@ export interface LauncherOptions {
   child?: (req: LaunchRequest, ctx: DaemonContext, host: AgentHost | undefined) => ChildSpec;
   /** Installed hosts (default: `friday harness hosts --json` in a child process). */
   detectHosts?: () => Promise<AgentHost[]>;
+  /**
+   * How a host is signed in, read when an agent starts (default: the files and environment of
+   * this machine). Read then, not taken from the last host check, which may be hours old: a
+   * person who moved from a subscription to a key since must not run without a limit.
+   */
+  signIn?: (host: Host) => string | undefined;
   /** At most this many agent processes at once (default 8). */
   maxProcesses?: number;
   /** How long a stop waits for the child to exit after its input closed (default 10 s). */
@@ -60,7 +67,7 @@ export interface LauncherOptions {
 
 const RING = 200;
 const SYSTEM: Actor = { kind: 'system', id: 'agent-launcher' };
-export const HOSTS: readonly Host[] = ['claude-code', 'codex', 'cursor', 'gemini'];
+export const HOSTS: readonly Host[] = ['claude-code', 'codex', 'cursor', 'gemini', 'antigravity'];
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences are removed on purpose
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-_][^\u001b]*/g;
 
@@ -108,6 +115,8 @@ interface Entry {
   child: ChildProcess | null;
   exited: Promise<void>;
   kill?: NodeJS.Timeout;
+  /** A person (or Friday closing) asked it to stop: its end is then no surprise. */
+  stopping?: boolean;
 }
 
 export function createAgentLauncher(opts: LauncherOptions = {}) {
@@ -133,6 +142,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           .then((list) => {
             const checked = list.map((h) => outsideProject(h, project.root));
             hosts = { at: new Date().toISOString(), list: checked };
+            keepHostModels(checked, hosts.at);
             return checked;
           })
           .finally(() => {
@@ -140,6 +150,22 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           });
       }
       return detecting;
+    };
+
+    /**
+     * The models Antigravity offers on this computer, kept for Settings → Models and routing
+     * (2026-12-03): a new list when it was read, none when Antigravity is gone, and the last list
+     * kept when it could not be read (signed out, offline).
+     */
+    const keepHostModels = (list: AgentHost[], at: string): void => {
+      const agy = list.find((h) => h.host === 'antigravity');
+      const models = agy?.found ? agy.models : [];
+      if (!models) return;
+      try {
+        writeHostModels(ctx.privateDir, 'antigravity', models, at);
+      } catch (e) {
+        logger.warn('could not keep the models Antigravity offers', { message: (e as Error).message });
+      }
     };
 
     /** A host binary inside the project or a worktree is never run (review SEC-12). */
@@ -202,8 +228,31 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           `${req.agent_key} is bound to another live session (${bound.vendor}, ${bound.harness_id}); pick another key`,
         );
       }
-      const running = [...entries.values()].filter((e) => e.proc.status !== 'exited').length;
-      if (running >= max) throw new FridayError('agent_unavailable', `at most ${max} agents run at once`);
+      const running = [...entries.values()].filter((e) => e.proc.status !== 'exited');
+      if (running.length >= max) throw new FridayError('agent_unavailable', `at most ${max} agents run at once`);
+      // Every Antigravity session Friday starts uses the same plan's limits as the person's own
+      // Antigravity, so one such agent runs at a time (the owner's choice, 2026-12-02).
+      const agy = running.find((e) => e.proc.host === 'antigravity' && e.proc.agent_key !== req.agent_key);
+      if (req.host === 'antigravity' && agy) {
+        throw new FridayError(
+          'agent_unavailable',
+          `${agy.proc.agent_key} already runs Antigravity for Friday, and every session uses your Antigravity plan's limits, so Friday runs one at a time; stop ${agy.proc.agent_key} first`,
+        );
+      }
+    };
+
+    /**
+     * Never throws: a sign-in that cannot be read is one Friday cannot tell, which keeps the limit.
+     * A launcher whose host detection is faked (a test) reads nothing of this machine's own.
+     */
+    const signInNow = (host: Host): string | undefined => {
+      try {
+        if (opts.signIn) return opts.signIn(host);
+        if (opts.detectHosts) return undefined;
+        return host === 'claude-code' ? claudeSignIn() : host === 'codex' ? codexSignIn() : undefined;
+      } catch {
+        return undefined;
+      }
     };
 
     const defaultChild = (req: LaunchRequest, host: AgentHost | undefined): ChildSpec => ({
@@ -218,6 +267,9 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         `--agent=${req.agent_key}`,
         `--role=${req.role}`,
         ...optionFlags(req.host, req.options),
+        // Its limit per attempt is read again at each attempt, so one a person raises applies to
+        // the next attempt without the agent starting again.
+        ...(req.host === 'claude-code' ? ['--remembered-limit'] : []),
         ...(host?.path ? [`--host-bin=${host.path}`] : []),
         '--parent-stdin',
       ],
@@ -250,12 +302,31 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       } finally {
         starting.delete(req.agent_key);
       }
+      // The host as it was last checked may be gone: an editor's extension is replaced by its next
+      // version in a new folder, and an install can be removed. A program that is no longer there
+      // is looked for again before the start is refused or tried (2026-11-17); before, the agent
+      // failed to start until someone pressed "Check again".
+      const stale = list.find((h) => h.host === req.host);
+      if (stale?.found && stale.path && path.isAbsolute(stale.path) && !existsSync(stale.path)) {
+        starting.add(req.agent_key);
+        try {
+          list = await detect(true);
+        } finally {
+          starting.delete(req.agent_key);
+        }
+      }
       assertFree(req);
       const host = list.find((h) => h.host === req.host);
       if (!opts.child && (!host?.found || !host.supported)) {
         throw new FridayError('invalid_request', `${req.host} cannot be started here: ${host?.reason ?? 'not found'}`);
       }
-      const spec = opts.child ? opts.child(req, ctx, host) : defaultChild(req, host);
+      // The options the agent runs with: a cap nobody set is decided now, from how the host is
+      // signed in at this moment (none for a subscription, which is not charged per attempt).
+      const run: LaunchRequest =
+        req.host === 'claude-code'
+          ? { ...req, options: { ...req.options, max_budget_usd: effectiveCap(req.options, signInNow(req.host)) } }
+          : req;
+      const spec = opts.child ? opts.child(run, ctx, host) : defaultChild(run, host);
       const proc: AgentProcess = {
         agent_key: req.agent_key,
         host: req.host,
@@ -265,7 +336,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         started_at: new Date().toISOString(),
         ended_at: null,
         exit_code: null,
-        options: req.options,
+        options: run.options,
         log_tail: [],
         shadow: false,
       };
@@ -309,7 +380,15 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
             pid,
             SYSTEM,
             'agent.process_exited',
-            { agent_key: proc.agent_key, host: proc.host, exit_code: proc.exit_code, signal: signal ?? null },
+            {
+              agent_key: proc.agent_key,
+              host: proc.host,
+              exit_code: proc.exit_code,
+              signal: signal ?? null,
+              // Whether it was asked to stop (2026-11-17): an agent that ended on its own (a crash, a
+              // sign-out) did so silently, and the interface now says so.
+              requested: Boolean(entry.stopping) || closing,
+            },
             [],
           );
         } catch (e) {
@@ -333,6 +412,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       const entry = entries.get(agentKey);
       if (!entry) throw new FridayError('agent_not_found', `no agent ${agentKey} was started from here`);
       if (entry.proc.status === 'exited') return entry.proc;
+      entry.stopping = true;
       entry.proc.status = 'stopping';
       entry.child?.stdin?.end();
       entry.kill = setTimeout(() => entry.child?.kill(), grace);
@@ -370,7 +450,14 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
     app.get(`${P}/agent-hosts`, async (c) => {
       requireOperator(c as unknown as Ctx);
       const list = await detect(c.req.query('refresh') === 'true');
-      return c.json({ hosts: list, checked_at: hosts?.at ?? null });
+      // Which hosts are installed is kept from the last check (it starts each one, which is slow);
+      // how each is signed in is read again every time, since it is cheap and it decides whether
+      // the Start dialog proposes a spending limit.
+      const fresh = list.map((h) => {
+        const signIn = signInNow(h.host) as AgentHost['sign_in'];
+        return signIn ? { ...h, sign_in: signIn } : h;
+      });
+      return c.json({ hosts: fresh, checked_at: hosts?.at ?? null });
     });
     app.get(`${P}/agent-processes`, (c) => {
       requireOperator(c as unknown as Ctx);
@@ -402,6 +489,47 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       const proc = await start(profile);
       return c.json({ process: proc }, 201);
     });
+    // A remembered agent's role, options and whether it starts with Friday, changed in place
+    // (2026-11-17): before, raising a cap or changing a role meant forgetting the agent and
+    // starting a new one. What runs now keeps what it started with; the next start uses the new.
+    app.post(`${P}/agent-processes/:key/update`, async (c) => {
+      requireOperator(c as unknown as Ctx);
+      const key = c.req.param('key');
+      const profile = profiles.get(key);
+      if (!profile) throw new FridayError('agent_not_found', `no remembered agent ${key}`);
+      let body: Record<string, unknown>;
+      try {
+        body = (await c.req.json()) as Record<string, unknown>;
+      } catch {
+        throw new FridayError('invalid_request', 'the request body must be JSON');
+      }
+      if ('host' in body && body.host !== profile.host) {
+        throw new FridayError('invalid_request', 'an agent keeps its host; start a new agent for another one');
+      }
+      if ('agent_key' in body && body.agent_key !== key) {
+        throw new FridayError('invalid_request', 'an agent keeps its key; start a new agent for another one');
+      }
+      const role = body.role ?? profile.role;
+      if (typeof role !== 'string' || !ROLE.test(role)) throw new FridayError('invalid_request', 'role is not valid');
+      const next: AgentProfile = {
+        ...profile,
+        role,
+        options: 'options' in body ? validateOptions(profile.host, body.options) : profile.options,
+        autostart: typeof body.autostart === 'boolean' ? body.autostart : profile.autostart,
+        updated_at: new Date().toISOString(),
+      };
+      profiles.save(next);
+      const entry = entries.get(key);
+      const running = Boolean(entry && entry.proc.status !== 'exited');
+      // The one option a running agent takes at once: its spending limit, from its next attempt.
+      if (entry && running && profile.host === 'claude-code') {
+        entry.proc.options = {
+          ...entry.proc.options,
+          max_budget_usd: effectiveCap(next.options, signInNow(profile.host)),
+        };
+      }
+      return c.json({ profile: next, running });
+    });
     app.post(`${P}/agent-processes/:key/forget`, async (c) => {
       requireOperator(c as unknown as Ctx);
       const key = c.req.param('key');
@@ -417,9 +545,23 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (!ctx.port()) return;
       clearInterval(autostart);
       for (const p of profiles.list().filter((x) => x.autostart)) {
-        start(p).catch((e) =>
-          logger.warn('starting a remembered agent failed', { agent_key: p.agent_key, message: (e as Error).message }),
-        );
+        start(p).catch((e) => {
+          const message = (e as Error).message;
+          logger.warn('starting a remembered agent failed', { agent_key: p.agent_key, message });
+          // Said to the person too (2026-11-17): it was a line in the log, and the agent was simply
+          // not there.
+          try {
+            state.recordObservation(
+              pid,
+              SYSTEM,
+              'agent.autostart_failed',
+              { agent_key: p.agent_key, host: p.host, message: message.slice(0, 500) },
+              [],
+            );
+          } catch (err) {
+            logger.warn('recording a failed start failed', { message: (err as Error).message });
+          }
+        });
       }
     }, 200);
     autostart.unref();

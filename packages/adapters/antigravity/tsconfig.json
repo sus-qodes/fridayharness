@@ -11,6 +11,18 @@
       "path": "../claude"
     },
     {
+      "path": "../generic"
+    },
+    {
+      "path": "../../execution"
+    },
+    {
+      "path": "../../git"
+    },
+    {
+      "path": "../../mcp-server"
+    },
+    {
       "path": "../../protocol"
     },
     {

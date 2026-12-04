@@ -1,0 +1,16 @@
+{
+  "host": "codex",
+  "host_version": "0.169",
+  "written_at": "2026-12-03",
+  "event": "SessionStart",
+  "note": "a new conversation",
+  "input": {
+    "session_id": "codex-session-fixture-1",
+    "transcript_path": "${HOME}/.codex/sessions/2026/12/03/rollout-fixture.jsonl",
+    "cwd": "${PROJECT_DIR}",
+    "model": "gpt-5.6-luna",
+    "hook_event_name": "SessionStart",
+    "permission_mode": "default",
+    "source": "startup"
+  }
+}

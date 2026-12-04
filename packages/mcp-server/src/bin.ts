@@ -18,12 +18,17 @@ const vendor = sessionVendor(process.env.FRIDAY_HARNESS);
 // Cursor's, Antigravity's and Gemini CLI's servers find their project from their own configuration:
 // a Claude Code session's variables inherited from a terminal name another host's project and session.
 const otherHost = vendor === 'cursor' || vendor === 'antigravity' || vendor === 'gemini';
+const nonEmpty = (v: string | undefined): string | undefined => (v?.trim() ? v.trim() : undefined);
+const rawHostPid = nonEmpty(process.env.FRIDAY_HOST_PID);
+const parsedHostPid = rawHostPid ? Number(rawHostPid) : NaN;
 const session = new FridaySession({
   projectDir:
-    (otherHost ? undefined : process.env.CLAUDE_PROJECT_DIR) ?? process.env.FRIDAY_PROJECT_DIR ?? process.cwd(),
-  agentKey: process.env.FRIDAY_AGENT || undefined,
-  hostPid: process.env.FRIDAY_HOST_PID ? Number(process.env.FRIDAY_HOST_PID) : process.ppid,
-  hostSessionId: (!otherHost && process.env.CLAUDE_CODE_SESSION_ID) || undefined,
+    (otherHost ? undefined : nonEmpty(process.env.CLAUDE_PROJECT_DIR)) ??
+    nonEmpty(process.env.FRIDAY_PROJECT_DIR) ??
+    process.cwd(),
+  agentKey: nonEmpty(process.env.FRIDAY_AGENT),
+  hostPid: Number.isInteger(parsedHostPid) && parsedHostPid > 0 ? parsedHostPid : process.ppid,
+  hostSessionId: (!otherHost && nonEmpty(process.env.CLAUDE_CODE_SESSION_ID)) || undefined,
   vendor,
   log,
 });

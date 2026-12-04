@@ -3,11 +3,13 @@
  * `friday` command to call with one line each, as it calls the other hosts' adapters. The command
  * keeps its own parsing and printing (`io`); this package keeps what is Antigravity's.
  */
-import type { FileChange } from '@friday/adapter-claude';
+import path from 'node:path';
+import { bundledHookPath, type FileChange } from '@friday/adapter-claude';
 import { FridayError } from '@friday/protocol';
-import type { ProjectRef } from '@friday/sdk';
+import { DaemonClient, ensureInstallReceipt, type ProjectRef, privateDirFor } from '@friday/sdk';
+import { AntigravitySpawnAdapter, DEFAULT_TIME_LIMIT_MIN } from './adapter.js';
 import { applyAntigravityPlan, planAntigravity } from './config.js';
-import { findAntigravity } from './detect.js';
+import { agyModels, antigravityEnvironment, compareVersions, findAntigravity, SPAWN_MIN } from './detect.js';
 import { type AntigravityCheck, type AntigravityDoctorOptions, antigravityDoctor } from './doctor.js';
 import { FAILURE_EVIDENCE, levelFromEvidence, levelReason } from './evidence.js';
 
@@ -19,7 +21,8 @@ export interface AntigravityCliIo {
   /** Renders doctor checks as the other hosts' doctors are rendered. */
   render?(checks: AntigravityCheck[]): string;
   /** Changes the command makes for every host (`.friday/.gitignore`), applied and listed with Antigravity's own. */
-  extraChanges?(root: string): FileChange[];
+  /** On removal, `remove` names the host taken away: what is Friday's alone then goes too. */
+  extraChanges?(root: string, remove?: { host: string }): FileChange[];
 }
 
 export interface AntigravityConfigFlags {
@@ -73,8 +76,11 @@ export function antigravityConfigCli(
     ...(flags.agent ? { agentKey: flags.agent } : {}),
     ...(flags.remove ? { remove: true } : {}),
   });
-  if (!flags.remove) changes.push(...(io.extraChanges?.(ref.root) ?? []));
-  if (!flags.print) applyAntigravityPlan(changes);
+  changes.push(...(io.extraChanges?.(ref.root, flags.remove ? { host: 'antigravity' } : undefined) ?? []));
+  if (!flags.print) {
+    applyAntigravityPlan(changes);
+    if (!flags.remove) ensureInstallReceipt(env);
+  }
   const agentLine = changes.find((c) => c.display.startsWith('(private)'))?.note;
   const summary = {
     host: 'antigravity',
@@ -115,7 +121,9 @@ export function antigravityConfigCli(
     lines.push(
       `${host.length ? host.join(' and ') : 'Antigravity was not found on this machine'}: experimental. L1 ${level} once a session's hooks reach Friday: ${levelReason(FAILURE_EVIDENCE)}.`,
     );
-    lines.push('There is no spawn mode: Antigravity attaches when you run it yourself.');
+    lines.push(
+      'Open the project in Antigravity to connect an IDE session to Friday. Friday can also start Antigravity itself for its tasks: Start an agent in the app, or "friday harness run antigravity".',
+    );
     if (!flags.print) {
       lines.push('Next:');
       lines.push('  1. friday run                       (in another terminal, if it is not running)');
@@ -125,9 +133,11 @@ export function antigravityConfigCli(
       lines.push(
         '  3. approve the friday tools when Antigravity asks (or allow mcp(friday/*) in your Antigravity settings)',
       );
-      lines.push('  4. ask the agent to call friday_whoami and take its Friday task');
       lines.push(
-        'Commit .agents/hooks.json, .agents/mcp_config.json, AGENTS.md and .friday/harness/antigravity/ so teammates get the same setup.',
+        '  4. type /friday to take your Friday task (or ask the agent to call friday_whoami and take it); each /friday is one task',
+      );
+      lines.push(
+        'Commit .agents/hooks.json, .agents/mcp_config.json, .agents/skills/friday/, AGENTS.md and .friday/harness/antigravity/ so teammates get the same setup.',
       );
       lines.push('Check everything with: friday harness doctor antigravity');
     }
@@ -149,4 +159,96 @@ export async function antigravityDoctorCli(
       checks.map((c) => `[${c.status}] ${c.id} ${c.message}${c.fix ? ` (fix: ${c.fix})` : ''}`).join('\n'));
   io.out(report, () => `${render(report.checks)}\n\nEnforcement: ${report.achieved} (experimental)`);
   if (report.checks.some((c) => c.status === 'fail')) process.exitCode = 1;
+}
+
+export interface AntigravityRunFlags {
+  agent?: string;
+  role?: string;
+  hostBin?: string;
+  parentStdin?: boolean;
+  /** A model id `agy models` lists; else Antigravity's own choice. */
+  model?: string;
+  effort?: string;
+  /** Minutes of work one attempt may take (default 45). */
+  timeLimit?: number;
+}
+
+/** Runs until a signal, or, with `--parent-stdin`, until standard input closes (the agent launcher). */
+function untilStopped(close: () => Promise<void>, parentStdin: boolean | undefined): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      void close().finally(resolve);
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    if (process.platform === 'win32') process.once('SIGBREAK', stop);
+    if (parentStdin) {
+      process.stdin.on('end', stop);
+      process.stdin.on('close', stop);
+      process.stdin.resume();
+    }
+  });
+}
+
+/**
+ * `friday harness run antigravity` (spawn mode, 2026-12-02): the installed Antigravity CLI works for
+ * Friday in the foreground, one headless session per task attempt, until it is stopped.
+ */
+export async function antigravityRunCli(
+  ref: ProjectRef,
+  flags: AntigravityRunFlags,
+  io: AntigravityCliIo,
+): Promise<void> {
+  const found = findAntigravity(flags.hostBin ? { ...process.env, AGY_BIN: flags.hostBin } : process.env);
+  const cli = found.cli;
+  if (!cli) {
+    throw new FridayError(
+      'invalid_request',
+      found.shim
+        ? `found ${found.shim}, but not the agy executable behind it: set AGY_BIN to agy.exe`
+        : 'the Antigravity CLI (agy) was not found on this computer: install it, sign in once by running agy, then try again',
+    );
+  }
+  if (!cli.version || compareVersions(cli.version, SPAWN_MIN) < 0) {
+    throw new FridayError(
+      'invalid_request',
+      `Friday starts Antigravity CLI ${SPAWN_MIN} or newer; this is ${cli.version ?? 'a version Friday could not read'} (agy update)`,
+    );
+  }
+  const minutes = flags.timeLimit ?? DEFAULT_TIME_LIMIT_MIN;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 600) {
+    throw new FridayError(
+      'invalid_request',
+      `--time-limit takes whole minutes from 1 to 600, not ${String(flags.timeLimit)}`,
+    );
+  }
+  const agentKey = flags.agent ?? process.env.FRIDAY_AGENT ?? 'antigravity-run-1';
+  // The models it offers now (no model call): a model a person picked for a kind of work runs only
+  // while Antigravity offers it. Unreadable (offline, signed out): none, so its own choice runs.
+  const offered = agyModels(cli.binary)?.map((m) => m.id) ?? [];
+  const adapter = new AntigravitySpawnAdapter({
+    bootstrap: DaemonClient.forProject(ref, 'bootstrap', { clientName: 'friday-antigravity' }),
+    projectId: ref.project_id,
+    agentKey,
+    role: flags.role ?? 'developer',
+    stateDir: path.join(privateDirFor(ref), 'adapters', `antigravity-${agentKey.replace(/[^A-Za-z0-9_.-]/g, '_')}`),
+    host: { command: cli.binary, version: cli.version },
+    hostEnv: antigravityEnvironment(),
+    hookLauncher: bundledHookPath(),
+    ...(flags.model ? { model: flags.model } : {}),
+    ...(offered.length ? { models: offered } : {}),
+    ...(flags.effort ? { effort: flags.effort } : {}),
+    timeLimitMinutes: minutes,
+    log: (m) => process.stderr.write(`${m}\n`),
+  });
+  const reg = await adapter.start();
+  io.out(
+    { host: 'antigravity', agent_key: reg.agent_key, harness_id: reg.harness_id, version: cli.version },
+    () =>
+      `Antigravity CLI ${cli.version} works for Friday as ${reg.agent_key} (${reg.harness_id}): one session per task, every tool call through Friday's hooks, ${minutes} minutes of work per try${flags.model ? `, model ${flags.model}` : ''}. It uses your Antigravity plan's limits. Experimental. Ctrl+C stops it and its work.`,
+  );
+  await untilStopped(() => adapter.close(), flags.parentStdin);
 }

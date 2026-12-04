@@ -15,6 +15,7 @@ export const HOST_FIXTURE_DIRS: Record<Exclude<HookVendor, 'claude-code'>, strin
   cursor: path.join(REPO_ROOT, 'tests', 'fixtures', 'hooks', 'cursor', 'v3.24'),
   antigravity: path.join(REPO_ROOT, 'tests', 'fixtures', 'hooks', 'antigravity', 'v1.4'),
   gemini: path.join(REPO_ROOT, 'tests', 'fixtures', 'hooks', 'gemini', 'v0.64'),
+  codex: path.join(REPO_ROOT, 'tests', 'fixtures', 'hooks', 'codex', 'v0.169'),
 };
 export type OtherVendor = keyof typeof HOST_FIXTURE_DIRS;
 export const OTHER_VENDORS = Object.keys(HOST_FIXTURE_DIRS) as OtherVendor[];
@@ -130,7 +131,7 @@ export function runHost(
 export function hostProjectEnv(vendor: OtherVendor, projectDir: string): Record<string, string> {
   if (vendor === 'cursor') return { CURSOR_PROJECT_DIR: projectDir, CURSOR_VERSION: '3.24.0' };
   if (vendor === 'gemini') return { GEMINI_PROJECT_DIR: projectDir, GEMINI_CWD: projectDir };
-  return {}; // Antigravity names its workspace in the input (`workspacePaths`).
+  return {}; // Antigravity names its workspace in the input (`workspacePaths`), Codex its folder (`cwd`).
 }
 
 /** POSTs a hook body to `/hooks/<vendor>/<event>` as the launcher does. */

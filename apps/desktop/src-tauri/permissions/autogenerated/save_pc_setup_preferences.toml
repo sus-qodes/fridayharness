@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-pc-setup-preferences"
+description = "Enables the save_pc_setup_preferences command without any pre-configured scope."
+commands.allow = ["save_pc_setup_preferences"]
+
+[[permission]]
+identifier = "deny-save-pc-setup-preferences"
+description = "Denies the save_pc_setup_preferences command without any pre-configured scope."
+commands.deny = ["save_pc_setup_preferences"]

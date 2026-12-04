@@ -1,3 +1,4 @@
+import type { BenchmarkResult } from './benchmarks.js';
 import type { ModelRecord } from './registry.js';
 
 /**
@@ -45,6 +46,8 @@ export interface RoleRegistryCandidate {
   last_checked: string | null;
   cost: RoleCandidateCostProvenance | null;
   benchmark: RoleCandidateBenchmarkProvenance | null;
+  /** Versioned public results loaded by the daemon. The shipped registry needs no external data. */
+  benchmark_results?: readonly BenchmarkResult[];
 }
 
 export interface RoleRegistryRole {
@@ -143,6 +146,29 @@ const DEEPSEEK: CandidateOptions = {
 };
 const ranked = (rank: number, model: string, harness: string, options: CandidateOptions = {}) =>
   candidate(rank, model, harness, { cost: HANDOFF_COST, ...options });
+/**
+ * Antigravity, last in each working role. Its person starts it and picks its model, or Friday
+ * starts it (spawn mode, 2026-12-02) with the model its person chose for that agent, so the entry is
+ * what lets a task start there (without one, every claim there
+ * ended "no dispatchable candidate"), not a claim about which model runs it; the route is advisory,
+ * as for every host that chooses its own model. The owner added it on 2026-11-16, after the first
+ * live sessions. It reorders nothing, and no cost or benchmark is claimed for it.
+ */
+/**
+ * Codex, in the two working roles the ranking had no entry for it in (frontend, and review and
+ * security). The owner decided on 2026-11-17 that every agent Friday can start takes every kind of
+ * work: without an entry, a frontend or review task given to a Codex agent ended "no dispatchable
+ * candidate" and waited for good, and a person who had only Codex could not have such work done at
+ * all. It stands after the ranked entries and before Antigravity, so it reorders nothing; the model
+ * is the one the ranking already uses for Codex in the neighbouring roles. No cost or benchmark is
+ * claimed for it.
+ */
+const codexToo = (rank: number, model: string) =>
+  candidate(rank, model, 'codex', { cost: null, last_checked: '2026-11-17' });
+// "Antigravity's own choice" (2026-12-03): its models are read from Antigravity, which renames them.
+const ANTIGRAVITY_MODEL = 'antigravity-default';
+const antigravity = (rank: number) =>
+  candidate(rank, ANTIGRAVITY_MODEL, 'antigravity', { cost: null, last_checked: '2026-12-03' });
 
 /**
  * Typed canonical role registry: the owner's static ranking, in the
@@ -156,7 +182,7 @@ const ranked = (rank: number, model: string, harness: string, options: Candidate
  * no ranking exists that the owner did not write.
  */
 export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
-  version: '2026-10-21.4',
+  version: '2026-11-17.1',
   aliases: {
     classifier: 'decision_router',
     router: 'decision_router',
@@ -211,9 +237,10 @@ export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
       description: 'Bounds system architecture, interfaces, trade-offs and migration plans; investigates code.',
       candidates: [
         ranked(1, 'claude-opus-5-5', 'claude-code'),
-        ranked(2, 'claude-fable-5-1', 'claude-code'),
+        ranked(2, 'claude-fable-5-2', 'claude-code'),
         ranked(3, 'openai/gpt-6-astra', 'codex'),
         ranked(4, 'anthropic/claude-opus-5.5', 'opencode'),
+        antigravity(5),
       ],
     },
     backend_engineer: {
@@ -225,6 +252,7 @@ export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
         ranked(3, 'deepseek-flash', 'deepseek', DEEPSEEK),
         ranked(4, 'openai/gpt-6.1-sol', 'codex'),
         ranked(5, 'z-ai/glm-5.3', 'opencode'),
+        antigravity(6),
       ],
     },
     frontend_engineer: {
@@ -235,6 +263,8 @@ export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
         ranked(2, 'claude-sonnet-5-5', 'cursor'),
         ranked(3, 'gemini-4-argon', 'gemini'),
         ranked(4, 'claude-opus-5-5', 'claude-code'),
+        codexToo(5, 'openai/gpt-6.1-sol'),
+        antigravity(6),
       ],
     },
     qa_and_debugging: {
@@ -245,6 +275,7 @@ export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
         ranked(2, 'openai/gpt-6.1-sol', 'codex'),
         ranked(3, 'openai/gpt-6-astra', 'codex'),
         ranked(4, 'deepseek-flash', 'deepseek', DEEPSEEK),
+        antigravity(5),
       ],
     },
     devops_and_terminal: {
@@ -255,6 +286,7 @@ export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
         ranked(2, 'openai/gpt-6.1-sol', 'codex'),
         ranked(3, 'claude-opus-5-5', 'claude-code'),
         ranked(4, 'deepseek/deepseek-v4.1-flash-1017', 'opencode'),
+        antigravity(5),
       ],
     },
     code_reviewer_and_security: {
@@ -265,6 +297,8 @@ export const ROLE_REGISTRY_SOURCE: RoleRegistry = {
         ranked(2, 'claude-sonnet-5-5', 'cursor'),
         ranked(3, 'gemini-4-argon', 'gemini'),
         ranked(4, 'z-ai/glm-5.3', 'opencode'),
+        codexToo(5, 'openai/gpt-6-astra'),
+        antigravity(6),
       ],
     },
   },

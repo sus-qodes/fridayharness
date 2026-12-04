@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AttemptStops,
+  answerOf,
   classifyHostFailure,
   FINAL_SCHEMA,
   type GenericHarnessClient,
@@ -14,7 +15,7 @@ import {
   STRICT_FINAL_SCHEMA,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline, GitRoot } from '@friday/git';
 import {
   callTool,
   type FridayTool,
@@ -40,6 +41,9 @@ export const routedModelName = (reported: string, routed: string | null | undefi
 /** The sandbox Codex applies to the commands it runs (`thread/start`'s `sandbox`). */
 export type CodexSandbox = 'read-only' | 'workspace-write' | 'danger-full-access';
 
+/** The time limit of one attempt by default: 45 minutes of work (2026-12-03, as for Antigravity). */
+export const DEFAULT_TIME_LIMIT_MIN = 45;
+
 export interface CodexAdapterOptions {
   /** The project's daemon, with the bootstrap token (as Friday's MCP server attaches). */
   bootstrap: DaemonClient;
@@ -54,6 +58,13 @@ export interface CodexAdapterOptions {
   sandbox: CodexSandbox;
   /** Reasoning effort for turns; the host's default otherwise. */
   effort?: string;
+  /**
+   * Minutes of work one attempt may take, counted while the computer is awake (2026-12-03; 45 by
+   * default, as for Antigravity): a try that hangs no longer runs until someone stops it.
+   */
+  timeLimitMinutes?: number;
+  /** How often the time limit is looked at (tests). */
+  tickMs?: number;
   /** The service tier of its threads (`default` is standard speed); the user's own setting otherwise. */
   serviceTier?: string;
   /**
@@ -111,6 +122,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   group: ProcessGroup;
   proc: InteractiveProcess;
   rpc: JsonRpcLines;
@@ -137,6 +150,9 @@ interface Attempt {
   tools: FridayTool[];
   stopping: boolean;
   done: boolean;
+  /** Work time so far, counted while the computer is awake, and its clock. */
+  awakeMs: number;
+  timer: NodeJS.Timeout | null;
 }
 
 /** What `thread/start` and `thread/resume` answer (0.162.1). */
@@ -178,6 +194,8 @@ export function codexHostUsage(
     output_tokens: num(t.outputTokens),
     cache_read_input_tokens: num(t.cachedInputTokens),
     cache_creation_input_tokens: num(t.cacheWriteInputTokens),
+    // `inputTokens` is the whole prompt: `allTokens` must not add the cache to it again.
+    input_includes_cache: true,
     turns,
     model,
   };
@@ -262,6 +280,7 @@ export class CodexAdapter {
         context_request: true,
         reconnect: true,
         model_control: 'set',
+        effort_control: 'task',
         approval_policy: 'untrusted',
         approvals_reviewer: 'user',
         sandbox: o.sandbox,
@@ -386,6 +405,8 @@ export class CodexAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       group,
       proc,
       rpc: new JsonRpcLines(
@@ -412,9 +433,12 @@ export class CodexAdapter {
       tools,
       stopping: false,
       done: false,
+      awakeMs: 0,
+      timer: null,
     };
     rpc = a.rpc;
     this.#attempts.set(p.run_id, a);
+    this.#tick(a);
     void proc.exited.then((o) => {
       a.rpc.close(`it exited (${o.exit_code ?? o.signal ?? o.spawn_error ?? 'unknown'})`);
       if (!a.done && !a.stopping) void this.#lost(a, o.stderr || o.spawn_error || 'the host exited');
@@ -569,7 +593,7 @@ export class CodexAdapter {
       approval_policy: opened.approvalPolicy ?? null,
       approvals_reviewer: opened.approvalsReviewer ?? null,
       service_tier: opened.serviceTier ?? null,
-      reasoning_effort: this.opts.effort ?? opened.reasoningEffort ?? null,
+      reasoning_effort: opened.reasoningEffort ?? null,
       instruction_sources: Array.isArray(opened.instructionSources) ? opened.instructionSources.length : null,
       mcp_servers_disabled: disabled,
       repository_config: 'untrusted',
@@ -603,12 +627,13 @@ export class CodexAdapter {
     // The turn counts from the moment the host is asked for it: a turn that ends at once (a failed
     // one) is heard before the answer to this request is handled, and its usage record counts it.
     a.turns += 1;
+    const effort = p.effort ?? this.opts.effort;
     const started = await a.rpc
       .request<{ turn?: { id?: string } }>('turn/start', {
         threadId: a.threadId,
         input: [{ type: 'text', text, text_elements: [] }],
         ...(p.model ? { model: codexModelName(p.model) } : {}),
-        ...(this.opts.effort ? { effort: this.opts.effort } : {}),
+        ...(effort ? { effort } : {}),
         // Codex's structured output is strict: every field required (plan M13.4).
         outputSchema: STRICT_FINAL_SCHEMA,
       })
@@ -618,6 +643,7 @@ export class CodexAdapter {
         throw e;
       });
     a.turnId = str(started.turn?.id) ?? null;
+    if (effort) void this.#event(a, 'host.effort', { requested: effort, accepted: true });
   }
 
   /** Messages for this agent reach the running turn as peer input (ADR-0032 §8). */
@@ -772,7 +798,20 @@ export class CodexAdapter {
     const spent = { ...this.#spent(a), stop: () => stopped };
     if (turn.status === 'completed') {
       const final = parseFinal(a.lastMessage);
-      if (final.status === 'blocked') {
+      // A turn that answered nothing claims nothing: it is said to a person, never taken as "done".
+      if (!String(a.lastMessage ?? '').trim()) {
+        void reports.report(
+          'result',
+          {
+            ...ids,
+            status: 'blocked',
+            summary: 'ended without an answer',
+            blocked_reason:
+              'It ended its turn without doing or saying anything, so nothing is claimed as done. Continue it, or give the task to another agent.',
+          },
+          spent,
+        );
+      } else if (final.status === 'blocked') {
         void reports.report(
           'result',
           {
@@ -784,20 +823,22 @@ export class CodexAdapter {
           spent,
         );
       } else {
-        // The changed paths are the thread's file changes and the worktree's, never the model's list (plan M13.4).
-        const changed = new Set(a.changed);
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the thread's file changes plus attempt-local checkout changes (never pre-existing dirt).
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [...a.changed],
+        });
         void reports.report(
           'result',
           {
             ...ids,
             status: 'completed_claim',
             summary: final.summary.slice(0, 2000) || 'done',
-            changed_paths: [...changed].slice(0, 200),
+            // A question's answer, when the thread gave one (Friday keeps it only for a question).
+            ...answerOf(final, ''),
+            changed_paths: changed.slice(0, 200),
             // What the thread says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },
@@ -854,6 +895,42 @@ export class CodexAdapter {
     await stopped.catch((e: Error) => this.#log(`worker cleanup failed: ${e.message}`));
   }
 
+  /**
+   * The attempt's time limit, counted while the computer is awake: each look adds the time since the
+   * last one, but never more than two looks' worth, so a night asleep is not hours of work.
+   */
+  #tick(a: Attempt): void {
+    const every = this.opts.tickMs ?? 5000;
+    const limit = (this.opts.timeLimitMinutes ?? DEFAULT_TIME_LIMIT_MIN) * 60_000;
+    let last = Date.now();
+    a.timer = setInterval(() => {
+      const now = Date.now();
+      a.awakeMs += Math.min(Math.max(0, now - last), every * 2);
+      last = now;
+      if (a.awakeMs >= limit && !a.done && !a.stopping) void this.#outOfTime(a, limit);
+    }, every);
+    a.timer.unref?.();
+  }
+
+  /** The try ran out of time: the work's own trouble, never Codex's, so Codex is not benched for it. */
+  async #outOfTime(a: Attempt, limitMs: number): Promise<void> {
+    if (a.done || a.stopping) return;
+    a.done = true;
+    const minutes = Math.round(limitMs / 60_000);
+    const stopped = this.#end(a.runId, true);
+    void this.#link.reports.report(
+      'error',
+      {
+        task_id: a.taskId,
+        run_id: a.runId,
+        message: `Codex stopped: it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent's time limit per try)`,
+        fatal: true,
+      },
+      { ...(a.turns > 0 ? this.#spent(a) : {}), stop: () => stopped },
+    );
+    await stopped.catch((e: Error) => this.#log(`worker cleanup failed: ${e.message}`));
+  }
+
   /** Ends every attempt's host: Friday is not heard, so a cancellation would not reach them (review M8-R02). */
   async #fence(why: string): Promise<void> {
     for (const a of this.#attempts.values()) a.done = true;
@@ -867,6 +944,7 @@ export class CodexAdapter {
       const a = this.#attempts.get(runId);
       if (!a) return;
       a.stopping = true;
+      if (a.timer) clearInterval(a.timer);
       if (cancelled && a.threadId && a.turnId) {
         // A courtesy only: the group ends the work whatever the host does with it (M3.5).
         await a.rpc.request('turn/interrupt', { threadId: a.threadId, turnId: a.turnId }, 1000).catch(() => undefined);

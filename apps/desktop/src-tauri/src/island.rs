@@ -3,7 +3,8 @@
 //! A transparent, undecorated, always-on-top window of a fixed 460×300 logical pixels at the top
 //! centre of the chosen monitor. It never takes focus by itself (not focusable, and
 //! `WS_EX_TOOLWINDOW` kept by a window subclass), and it is hidden by parking it off-screen, never
-//! by hide/show (show can take focus).
+//! by hide/show (show can take focus). It is parked when the tray's "Show Notch" is off, and held
+//! off-screen while no project is open (Home and PC setup have no Notch to show, 2026-12-04).
 //!
 //! Click-through: a thread reads the cursor every 16 ms, hit-tests the island rectangle the page
 //! reported (`notch_rect`) grown by [`HIT_MARGIN`], and toggles `set_ignore_cursor_events`, so a
@@ -80,6 +81,9 @@ struct State {
     generation: u64,
     /// The tray's "Show Notch" is off: the window is off-screen.
     parked: bool,
+    /// No project is open (Home, PC setup, the folder picker): the window is off-screen whatever
+    /// the tray says. A state of this run, never saved; the tray's choice is kept for later.
+    held: bool,
     /// The island is the wake strip: the window is cut to it and the poll sleeps.
     strip: bool,
     /// The last click-through flag applied (None: decide on the next tick).
@@ -90,8 +94,23 @@ struct State {
 }
 
 impl State {
+    /// The window waits off-screen: the tray's "Show Notch" is off, or no project is open.
+    fn offscreen(&self) -> bool {
+        self.parked || self.held
+    }
+
     fn polling(&self) -> bool {
-        !self.parked && !self.strip && self.rect.is_some()
+        !self.offscreen() && !self.strip && self.rect.is_some()
+    }
+
+    /// What the page reported belongs to the page that is going away.
+    fn forget_page(&mut self) -> bool {
+        let was_strip = self.strip;
+        self.rect = None;
+        self.strip = false;
+        self.ignoring = None;
+        self.generation += 1;
+        was_strip
     }
 }
 
@@ -147,7 +166,7 @@ impl Island {
     /// Places the window at the top centre of its monitor (or parks it).
     pub fn place<R: Runtime>(&self, app: &AppHandle<R>) {
         let Some(win) = window(app) else { return };
-        if self.state.lock().unwrap().parked {
+        if self.state.lock().unwrap().offscreen() {
             let _ = win.set_position(PhysicalPosition::new(PARK_AT, PARK_AT));
             return;
         }
@@ -191,6 +210,46 @@ impl Island {
 
     pub fn is_parked(&self) -> bool {
         self.state.lock().unwrap().parked
+    }
+
+    /// Keeps the window off-screen while no project is open, or lets the tray's choice apply.
+    pub fn set_held<R: Runtime>(&self, app: &AppHandle<R>, held: bool) {
+        {
+            let mut s = self.state.lock().unwrap();
+            if s.held == held {
+                return;
+            }
+            s.held = held;
+            s.ignoring = None;
+            s.generation += 1;
+        }
+        self.place(app);
+        self.wake.notify_all();
+    }
+
+    /// Whether the Notch is off the screen (parked by the tray or held with no project): the
+    /// shell's notifications show only then.
+    pub fn is_offscreen(&self) -> bool {
+        self.state.lock().unwrap().offscreen()
+    }
+
+    /// Whether the page has drawn the island (it reported a rectangle since it last loaded): only
+    /// then can the Notch shortcut open it, or it would take the keyboard into an empty window.
+    pub fn has_drawn(&self) -> bool {
+        self.state.lock().unwrap().rect.is_some()
+    }
+
+    /// The page loads again (another project): its rectangle, its strip and the keyboard are
+    /// forgotten, and the whole window lets the mouse through until the new page reports.
+    pub fn page_reloads<R: Runtime>(&self, app: &AppHandle<R>) {
+        self.set_keyboard(app, false);
+        let Some(win) = window(app) else { return };
+        let was_strip = self.state.lock().unwrap().forget_page();
+        if was_strip {
+            os::set_window_region(os::raw_hwnd(&win), None);
+        }
+        let _ = win.set_ignore_cursor_events(true);
+        self.wake.notify_all();
     }
 
     /// `notch_rect`: the island's rectangle in the window's CSS pixels. Runs on the main thread
@@ -265,11 +324,11 @@ impl Island {
                 let s = self.state.lock().unwrap();
                 if !s.polling() {
                     let (s, _) = self.wake.wait_timeout_while(s, Duration::from_secs(1), |s| !s.polling()).unwrap();
-                    let parked = s.parked;
+                    let offscreen = s.offscreen();
                     let polling = s.polling();
                     drop(s);
                     if !polling {
-                        if !parked {
+                        if !offscreen {
                             self.watch_monitor(&app, &mut last_monitor, &mut last_monitor_check, Duration::from_secs(1));
                         }
                         continue;
@@ -358,6 +417,33 @@ mod tests {
         assert_eq!(r, Rect { x: -HIT_MARGIN, y: -5.0, w: NOTCH_W, h: NOTCH_H });
         assert!(Rect::from_page(170.0, 0.0, 120.0, 4.0).unwrap().is_wake_strip());
         assert!(!Rect::from_page(130.0, 0.0, 200.0, 32.0).unwrap().is_wake_strip());
+    }
+
+    #[test]
+    fn no_project_keeps_the_window_off_screen_whatever_the_tray_says() {
+        let drawn = Some(Rect::from_page(130.0, 0.0, 200.0, 32.0).unwrap());
+        let shown = State { rect: drawn, ..State::default() };
+        assert!(!shown.offscreen());
+        assert!(shown.polling());
+        let held = State { rect: drawn, held: true, ..State::default() };
+        assert!(held.offscreen());
+        assert!(!held.polling());
+        let parked = State { rect: drawn, parked: true, ..State::default() };
+        assert!(parked.offscreen());
+        assert!(!parked.polling());
+    }
+
+    #[test]
+    fn a_page_that_loads_again_must_report_again() {
+        let strip = Rect::from_page(170.0, 0.0, 120.0, 4.0).unwrap();
+        let mut s = State { rect: Some(strip), strip: true, ignoring: Some(false), generation: 7, ..State::default() };
+        assert!(s.forget_page());
+        assert_eq!(s.rect, None);
+        assert!(!s.strip);
+        assert_eq!(s.ignoring, None);
+        assert_eq!(s.generation, 8);
+        assert!(!s.polling());
+        assert!(!s.forget_page());
     }
 
     #[test]

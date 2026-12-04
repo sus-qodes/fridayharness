@@ -1057,6 +1057,40 @@ ALTER TABLE learning_proposals ADD COLUMN origin_json TEXT;
   },
 ];
 
+export const PLAN_ASSIGNMENT_MIGRATIONS: Migration[] = [
+  {
+    // The agent a plan task is for (2026-11-16): reserved for it when the plan is approved, so an
+    // agent a person drives (Antigravity) gets it rather than whichever agent is free first.
+    version: 28,
+    name: 'plan_task_assign_to',
+    up: `
+ALTER TABLE plan_tasks ADD COLUMN assign_to TEXT;
+`,
+  },
+];
+
+export const GOAL_MODE_MIGRATIONS: Migration[] = [
+  {
+    // How a goal is taken up (2026-11-18): planned, done at once as one task, or asked as a question.
+    version: 29,
+    name: 'goal_mode',
+    up: `
+ALTER TABLE goals ADD COLUMN mode TEXT NOT NULL DEFAULT 'plan';
+`,
+  },
+];
+
+export const RUN_BASELINE_MIGRATIONS: Migration[] = [
+  {
+    // Pre-attempt content baseline for shared-checkout runs (NULL for older runs without a baseline).
+    version: 30,
+    name: 'run_baseline',
+    up: `
+ALTER TABLE task_runs ADD COLUMN baseline_json TEXT;
+`,
+  },
+];
+
 /** Every migration for a Friday project database, in order. */
 export const ALL_MIGRATIONS: Migration[] = [
   ...EVENT_MIGRATIONS,
@@ -1082,6 +1116,9 @@ export const ALL_MIGRATIONS: Migration[] = [
   ...INTENT_MIGRATIONS,
   ...RUN_INTENT_MIGRATIONS,
   ...READINESS_MIGRATIONS,
+  ...PLAN_ASSIGNMENT_MIGRATIONS,
+  ...GOAL_MODE_MIGRATIONS,
+  ...RUN_BASELINE_MIGRATIONS,
 ];
 
 /** Domain tables cleared by a replay, children first. */

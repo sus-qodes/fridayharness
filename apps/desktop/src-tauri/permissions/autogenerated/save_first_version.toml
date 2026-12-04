@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-first-version"
+description = "Enables the save_first_version command without any pre-configured scope."
+commands.allow = ["save_first_version"]
+
+[[permission]]
+identifier = "deny-save-first-version"
+description = "Denies the save_first_version command without any pre-configured scope."
+commands.deny = ["save_first_version"]

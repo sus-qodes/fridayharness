@@ -1,10 +1,20 @@
-import type { AgentProcess, AgentProfile } from '@friday/protocol';
+import type { AgentProcess, AgentProfile, AntigravityReadiness } from '@friday/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enforcementWords } from '../model/status.js';
 import { ApiError } from '../platform/transport.js';
+import { openDrawer } from '../shell/context.js';
 import { makeContext } from '../test/context.js';
-import { makeAgent, makeHarness, makeSnapshot } from '../test/fixtures.js';
-import { agentRows, agentsDrawer, claudeCodeStatus, isConnected, PROCESS_POLL_MS, rowStatus } from './agents-panel.js';
+import { makeAgent, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
+import {
+  agentRows,
+  agentsDrawer,
+  antigravityStatus,
+  attachedPlace,
+  claudeCodeStatus,
+  isConnected,
+  PROCESS_POLL_MS,
+  rowStatus,
+} from './agents-panel.js';
 import { BIDI, buttonBy, HOSTILE, LONG } from './test-support.js';
 
 function proc(over: Partial<AgentProcess> = {}): AgentProcess {
@@ -130,6 +140,18 @@ describe('agents helpers', () => {
       hooksSeen: false,
     });
   });
+
+  it('reads the Antigravity status from its own attached sessions only', () => {
+    const claude = makeHarness({ attach_mode: 'attach', enforcement_status: 'enforcing' });
+    expect(antigravityStatus([claude])).toMatchObject({ connected: false, harness: null });
+    const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });
+    expect(antigravityStatus([claude, ag])).toMatchObject({ connected: true, hooksSeen: true, harness: ag });
+    expect(claudeCodeStatus([ag])).toMatchObject({ connected: false, harness: null });
+    // A session Friday started is not the one its person opened, which this card shows.
+    expect(antigravityStatus([makeHarness({ vendor: 'antigravity' })]).harness).toBeNull();
+    expect(attachedPlace('antigravity')).toBe('Antigravity');
+    expect(attachedPlace('claude-code')).toBe('VS Code');
+  });
 });
 
 describe('agents drawer', () => {
@@ -213,6 +235,33 @@ describe('agents drawer', () => {
     d.destroy();
   });
 
+  it('asks before stopping an agent in the middle of a task, and says what it is working on (2026-11-17)', async () => {
+    const ctx = makeContext({
+      snapshot: makeSnapshot({
+        tasks: [makeTask({ status: 'RUNNING', agent_key: 'claude-1', summary: 'Add discount codes' })],
+      }),
+      answers: {
+        ...quiet,
+        'GET /agent-processes': { processes: [proc()], profiles: [profile()] },
+        'POST /agent-processes/claude-1/stop': { process: proc({ status: 'stopping' }) },
+      },
+    });
+    const d = agentsDrawer(ctx, { kind: 'agents' });
+    await vi.advanceTimersByTimeAsync(0);
+    ctx.confirmAnswer = false;
+    buttonBy(d.el, 'Stop').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.confirms.at(-1)?.title).toBe('Stop claude-1 while it is working?');
+    expect([ctx.confirms.at(-1)?.body].flat().join(' ')).toContain('It is working on “Add discount codes”.');
+    expect(ctx.confirms.at(-1)?.cancelLabel).toBe('Let it work');
+    expect(ctx.transport.to('POST', '/agent-processes/claude-1/stop')).toHaveLength(0);
+    ctx.confirmAnswer = true;
+    buttonBy(d.el, 'Stop').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.transport.to('POST', '/agent-processes/claude-1/stop')).toHaveLength(1);
+    d.destroy();
+  });
+
   it('shows a 409 as the daemon wrote it', async () => {
     const message = 'claude-1 is held by a live harness: Claude Code in VS Code (harness_hh01)';
     const ctx = makeContext({
@@ -269,21 +318,27 @@ describe('agents drawer', () => {
     expect(first.querySelector('.pn-agent-key')?.textContent).toBe('claude-1');
     expect(first.textContent).toContain('started by Friday');
     // The pod's words, not the level codes: the same session reads the same one click apart.
-    expect(shownBadges(first)).toEqual(['connected', 'running', 'Reported']);
+    expect(shownBadges(first)).toEqual(['connected', 'running', 'Friday watches only']);
     expect(first.textContent).not.toContain('L1 reported');
     expect(first.querySelector('.badge-info')?.getAttribute('title')).toBe(enforcementWords('L1', 'reported').title);
     expect(first.textContent).toContain('busy');
     expect(first.textContent).toContain('model claude-haiku-5-5');
-    expect(first.textContent).toContain('pid 4242');
+    // The process id is for whoever looks for it: the tooltip of the line, not the line.
+    expect(first.textContent).not.toContain('4242');
+    expect([...first.querySelectorAll<HTMLElement>('[title]')].some((e) => e.title.includes('process 4242'))).toBe(
+      true,
+    );
     expect(first.textContent).toContain('starts with Friday');
-    expect(first.textContent).toContain('max budget usd 1');
-    expect(shownButtons(first)).toEqual(['Stop', 'Forget']);
+    // The limit in words, and Edit beside the process controls for an agent Friday remembers.
+    expect(first.textContent).toContain('stops a try at $1');
+    expect(first.textContent).not.toContain('max budget usd');
+    expect(shownButtons(first)).toEqual(['Stop', 'Edit', 'Forget']);
     expect((first.querySelector('.pn-output') as HTMLElement).hidden).toBe(false);
     // The person attached claude-2 in VS Code: connected, enforcement and model shown, no process
     // state and none of Friday's process controls.
     expect(second.querySelector('.pn-agent-key')?.textContent).toBe('claude-2');
-    expect(second.textContent).toContain('attached in VS Code');
-    expect(shownBadges(second)).toEqual(['connected', 'Enforced']);
+    expect(second.textContent).toContain('connected from VS Code');
+    expect(shownBadges(second)).toEqual(['connected', 'Checked by Friday']);
     expect(second.textContent).not.toContain('L1 enforcing');
     expect(second.textContent).toContain('role reviewer');
     expect(second.textContent).toContain('model claude-sonnet-5');
@@ -296,7 +351,7 @@ describe('agents drawer', () => {
     expect(third.textContent).toContain('started by Friday');
     expect(shownBadges(third)).toEqual(['not connected', 'not running']);
     expect(third.textContent).toContain('started by hand');
-    expect(shownButtons(third)).toEqual(['Start again', 'Forget']);
+    expect(shownButtons(third)).toEqual(['Start again', 'Edit', 'Forget']);
     // Start agent above the list, the Claude Code card below it.
     const order = Array.from(d.el.querySelectorAll('.section-title, .pn-actions .btn-primary')).map(
       (x) => x.textContent,
@@ -391,7 +446,9 @@ describe('agents drawer', () => {
     const [processRow, shadowRow] = rows(d.el) as [HTMLElement, HTMLElement];
     expect(shownBadges(shadowRow)).toContain('shadow');
     expect(shownBadges(processRow)).not.toContain('shadow');
-    expect(shadowRow.textContent).toContain('another session holds this key');
+    expect(shadowRow.textContent).toContain(
+      'another session is connected under this name, so this one cannot take tasks',
+    );
     // Log lines are shortened (cleanText + truncate), never cut mid-character.
     const log = d.el.querySelector('.pn-log')?.textContent ?? '';
     expect(log).toContain(`${'L'.repeat(1999)}…`);
@@ -426,12 +483,162 @@ describe('agents drawer', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(d.el.textContent).toContain('No agent yet');
     ctx.board(makeSnapshot({ harnesses: [makeHarness({ attach_mode: 'attach', enforcement_status: 'enforcing' })] }));
-    expect(d.el.querySelector('.pn-claude')?.textContent).toContain('Enforced');
+    expect(d.el.querySelector('.pn-claude')?.textContent).toContain('Checked by Friday');
     expect(d.el.querySelector('.pn-claude')?.textContent).not.toContain('L1 enforcing');
-    expect(d.el.querySelector('.pn-claude .badge')?.getAttribute('title')).toMatch(
-      /^Enforcement level L1 \(enforcing\)/,
-    );
+    expect(d.el.querySelector('.pn-claude .badge')?.getAttribute('title')).toContain('(level L1, enforcing');
     expect(d.el.textContent).not.toContain('No agent yet');
+    d.destroy();
+  });
+
+  it('opens a remembered agent for editing, and says its limit in words', async () => {
+    const ctx = makeContext({
+      answers: {
+        ...quiet,
+        'GET /agent-processes': {
+          // What runs has its own options (decided at its start); the remembered ones are the profile's.
+          processes: [proc({ options: { max_budget_usd: null } })],
+          profiles: [profile()],
+        },
+      },
+    });
+    openDrawer(ctx, { kind: 'agents' });
+    const d = agentsDrawer(ctx, { kind: 'agents' });
+    await vi.advanceTimersByTimeAsync(0);
+    const row = rows(d.el)[0] as HTMLElement;
+    expect(row.textContent).toContain('no spending limit per try');
+    expect(row.textContent).not.toContain('null');
+    buttonBy(row, 'Edit').click();
+    // The drawer closes first: a dialog over a drawer leaves the drawer without input.
+    expect(ctx.store.select('ui').drawer).toBeNull();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'edit-agent', id: 'claude-1' });
+    d.destroy();
+  });
+
+  it('shows Codex on its own card, starts it, and checks it on request (2026-12-03)', async () => {
+    const ctx = makeContext({
+      answers: {
+        'GET /agent-hosts': {
+          hosts: [
+            {
+              host: 'codex',
+              found: true,
+              version: '0.173.0',
+              supported: true,
+              path: 'C:/Users/me/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe',
+              reason: null,
+              sign_in: 'subscription',
+            },
+          ],
+        },
+        'GET /agent-processes': { processes: [], profiles: [] },
+        'GET /agent-setup/codex': {
+          doctor: {
+            achieved: 'L2',
+            checks: [
+              { id: 'codex', status: 'ok', message: 'codex.exe (0.173.0)' },
+              {
+                id: 'codex.sandbox',
+                status: 'warn',
+                message: 'the elevated sandbox needs an administrator',
+                fix: 'use Unelevated',
+              },
+            ],
+          },
+          sign_in: 'subscription',
+        },
+      },
+    });
+    const d = agentsDrawer(ctx, { kind: 'agents' });
+    await vi.advanceTimersByTimeAsync(0);
+    const card = d.el.querySelector('.pn-codex')?.closest('section') as HTMLElement;
+    expect(card.textContent).toContain('Friday starts Codex for its tasks');
+    expect(card.textContent).toContain('yes, 0.173.0');
+    expect(card.textContent).toContain('Signed in with a subscription');
+    buttonBy(card, 'Check Codex').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.transport.to('GET', '/agent-setup/codex')).toHaveLength(1);
+    expect(card.textContent).toContain('the elevated sandbox needs an administrator');
+    buttonBy(card, 'Start Codex').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent', id: 'codex' });
+    // A Codex its person opens is connected from the same card (2026-12-03).
+    buttonBy(card, 'Connect a Codex you open').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'codex-connect' });
+    d.destroy();
+  });
+
+  it('starts Antigravity or connects it from its own card', async () => {
+    const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': { processes: [], profiles: [] } } });
+    const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });
+    const card = d.el.querySelector('.pn-antigravity')?.closest('section');
+    expect(card?.textContent).toContain('Friday can start Antigravity itself for its tasks (Let Friday start it)');
+    expect(card?.textContent).toContain('you open Antigravity yourself and type /friday for each task (Connect)');
+    expect([...(card?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
+      'Let Friday start it',
+      'Connect',
+    ]);
+    buttonBy(card as HTMLElement, 'Let Friday start it').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent', id: 'antigravity' });
+    buttonBy(card as HTMLElement, 'Connect').click();
+    expect(ctx.store.select('ui').modal).toEqual({ kind: 'antigravity-setup' });
+    await vi.advanceTimersByTimeAsync(0);
+    const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });
+    ctx.board(
+      makeSnapshot({
+        harnesses: [
+          { ...ag, antigravity_readiness: { code: 'tools_missing', reason: 'Reload the Friday MCP server.' } },
+        ],
+      }),
+    );
+    expect(card?.textContent).toContain('Waiting for Friday tools');
+    expect(card?.textContent).toContain('Reload the Friday MCP server.');
+    expect(shownBadges(rows(d.el)[0] as HTMLElement)).toContain('Waiting for Friday tools');
+
+    ctx.board(makeSnapshot({ harnesses: [{ ...ag, antigravity_readiness: { code: 'ready' } }] }));
+    expect(d.el.querySelector('.pn-antigravity')?.textContent).toContain('yes: it connected');
+    expect(shownBadges(rows(d.el)[0] as HTMLElement)).toContain('Ready to take work');
+    // The Claude Code card is another host's: an Antigravity session does not show there.
+    expect(d.el.querySelector('.pn-claude')?.textContent).toContain('not seen yet');
+    expect(rows(d.el)).toHaveLength(1);
+    expect(rows(d.el)[0]?.textContent).toContain('opened in Antigravity');
+    // Friday did not start it, so the row offers no Stop, Start again or Forget.
+    expect(shownButtons(rows(d.el)[0] as HTMLElement)).toEqual([]);
+    d.destroy();
+  });
+
+  it('surfaces missing_receipt, pending_registration, tools_missing, stale_session, and policy_blocked distinctly', () => {
+    const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': { processes: [], profiles: [] } } });
+    const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });
+    const card = d.el.querySelector('.pn-antigravity')?.closest('section') as HTMLElement;
+
+    ctx.board(
+      makeSnapshot({
+        antigravity_setup: { configured: true, receipt: 'missing', reason: 'install.json missing in state dir' },
+      }),
+    );
+    expect(card.textContent).toContain('Missing receipt');
+    expect(card.textContent).toContain('install.json missing in state dir');
+
+    ctx.board(
+      makeSnapshot({
+        antigravity_setup: { configured: true, receipt: 'ok', reason: null },
+      }),
+    );
+    expect(card.textContent).toContain('Pending registration');
+
+    const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });
+    const cases: Array<[AntigravityReadiness, string]> = [
+      [{ code: 'missing_receipt', reason: 'No install.json found.' }, 'Missing receipt'],
+      [{ code: 'pending_registration', reason: 'Completing registration.' }, 'Pending registration'],
+      [{ code: 'tools_missing', reason: 'Reload the MCP server.' }, 'Waiting for Friday tools'],
+      [{ code: 'stale_session', reason: 'Stopped sending heartbeats.' }, 'Stale session'],
+      [{ code: 'policy_blocked', reason: 'L1 enforcement required.' }, 'Project rules block work'],
+    ];
+    for (const [readiness, expectedLabel] of cases) {
+      ctx.board(makeSnapshot({ harnesses: [{ ...ag, antigravity_readiness: readiness }] }));
+      expect(card.textContent).toContain(expectedLabel);
+      expect(shownBadges(rows(d.el)[0] as HTMLElement)).toContain(expectedLabel);
+      expect(rows(d.el)[0]?.textContent).toContain('opened in Antigravity');
+    }
     d.destroy();
   });
 
@@ -439,7 +646,7 @@ describe('agents drawer', () => {
     for (const tab of ['pins', 'routing']) {
       const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': {} } });
       const d = agentsDrawer(ctx, { kind: 'agents', tab });
-      expect(ctx.store.select('ui').drawer).toEqual({ kind: 'settings', tab: 'routing' });
+      expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'routing', drawer: null });
       expect(d.el.textContent).not.toContain('Routing pins');
       expect(() => buttonBy(d.el, /^Pin$/)).toThrow();
       d.destroy();

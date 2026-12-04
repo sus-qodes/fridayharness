@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { DomainEvent } from '@friday/protocol';
+import type { DomainEvent, ProjectSetupView } from '@friday/protocol';
 import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli } from '../helpers/cli.js';
@@ -37,6 +37,13 @@ async function repo(): Promise<string> {
 const record = (dir: string) => path.join(dir, '.friday', 'graph', 'setup.json');
 
 describe('friday init builds the code graph', () => {
+  it('defers the graph for desktop initialization and keeps it enabled', async () => {
+    const r = await cli(['--json', '--project', ws().projectDir, 'init', '--no-hosts', '--defer-graph']);
+    expect(r.code, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout).graph).toBeNull();
+    expect(existsSync(record(ws().projectDir))).toBe(false);
+    expect(readFileSync(path.join(ws().fridayDir, 'config.yaml'), 'utf8')).toContain('setup:\n  graph: true\n');
+  });
   it('prints the setup lines, records the result, and the summary says the graph is ready', async () => {
     const dir = await repo();
     try {
@@ -147,5 +154,53 @@ describe('the daemon and the setup', () => {
     );
     expect(status).toMatchObject({ state: 'skipped', graph: { status: 'pending' } });
     expect(existsSync(record(ws().projectDir))).toBe(false);
+  });
+
+  it('starts indexing after Git is initialized in an open project and reports non-JavaScript coverage', async () => {
+    const td = await startTestDaemon(ws(), { tickMs: 100 });
+    const status = () => td.operator.get<ProjectSetupView>(td.operator.projectPath('/setup?details=true'));
+    await td.daemon.setup.start();
+    expect(await status()).toMatchObject({ state: 'skipped', workspace: { has_git: false, has_memory: false } });
+    const git = deterministicGit(ws().projectDir);
+    writeFileSync(path.join(ws().projectDir, 'test.py'), 'assert True\n');
+    await git.init();
+    await git.commitAll('initialize Git');
+    await expect.poll(async () => (await status()).state, { timeout: 10_000 }).toBe('done');
+    expect(await status()).toMatchObject({
+      graph: { stats: { files: 0 }, progress: { phase: 'done' } },
+      workspace: { has_git: true, has_commit: true, restart_for_worktrees: true },
+    });
+  });
+
+  it('updates a saved index when a repo changes and recovers an interrupted setup', async () => {
+    const td = await startTestDaemon(ws(), { git: true });
+    await td.daemon.setup.start();
+    const p = (endpoint: string) => td.operator.projectPath(endpoint);
+    const intent = await td.operator.post<{ version: number }>(p('/intent'), {
+      objective: 'Build a reliable checkout',
+    });
+    await td.operator.post(p(`/intent/versions/${intent.version}/approve`), {});
+    await td.operator.post(p('/memory'), {
+      scope_type: 'project',
+      kind: 'decision',
+      subject: 'Currency',
+      content: 'Store money in minor units.',
+    });
+    await td.daemon.close('test restart');
+    writeFileSync(path.join(ws().projectDir, 'new.ts'), 'export const answer = 42;\n');
+    const reopened = await startTestDaemon(ws(), { initialized: true });
+    await reopened.daemon.setup.startAtOpen();
+    expect(reopened.daemon.setup.status()).toMatchObject({ state: 'done', graph: { stats: { files: 1 } } });
+    expect(await reopened.operator.get(reopened.operator.projectPath('/setup?details=true'))).toMatchObject({
+      intent: { state: 'approved', version: intent.version },
+      workspace: { has_memory: true },
+    });
+    await reopened.daemon.close('interrupted fixture');
+    const saved = JSON.parse(readFileSync(record(ws().projectDir), 'utf8'));
+    saved.graph.status = 'running';
+    writeFileSync(record(ws().projectDir), JSON.stringify(saved));
+    const resumed = await startTestDaemon(ws(), { initialized: true });
+    await resumed.daemon.setup.start();
+    expect(resumed.daemon.setup.status()).toMatchObject({ state: 'done', graph: { stats: { files: 1 } } });
   });
 });

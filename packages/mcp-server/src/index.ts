@@ -4,6 +4,7 @@
  */
 export const PACKAGE_NAME = '@friday/mcp-server';
 
+export { ToolEndpoints } from './attempt-endpoint.js';
 export { SERVER_INSTRUCTIONS } from './instructions.js';
 export { createFridayMcpServer } from './server.js';
 export {

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
 import { buildBrainContext } from '@friday/daemon';
-import type { TaskView, UiSnapshot } from '@friday/protocol';
+import type { TaskView, UiSnapshot, WorktreeView } from '@friday/protocol';
 import { changedConfigKeys, configKeyEffect, liveConfig, parseConfig, renderInitialConfig } from '@friday/sdk';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -50,6 +50,15 @@ async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean, what: str
 async function session(td: TestDaemon) {
   const pid = 8201;
   const sessionId = 'sess-config';
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'backend work',
+    scope: { write: ['**'], read: [] },
+    assign_agent_key: 'be-1',
+  });
+  const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+    td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+    {},
+  );
   const client = new GenericHarnessClient(td.bootstrap, {
     harness_key: `claude-code:${td.project.project_id}:pid:${pid}`,
     vendor: 'claude-code',
@@ -61,22 +70,17 @@ async function session(td: TestDaemon) {
     capabilities: { hooks: true },
     agent_key: 'be-1',
     role: 'backend',
-    host: { pid, session_id: sessionId, cwd: ws().projectDir },
+    host: { pid, session_id: sessionId, cwd: worktree.path },
   });
   await client.register();
   const daemon = { url: td.url, projectId: td.project.project_id, token: td.daemon.tokens.bootstrap };
-  const vars = { projectDir: ws().projectDir, sessionId };
+  const vars = { projectDir: worktree.path, sessionId };
   await postHook(
     daemon,
     'SessionStart',
     { session_id: sessionId, cwd: vars.projectDir, hook_event_name: 'SessionStart', source: 'startup' },
     { claudePid: pid },
   );
-  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-    summary: 'backend work',
-    scope: { write: ['**'], read: [] },
-    assign_agent_key: 'be-1',
-  });
   await client.claim({ task_id: task.task_id });
   const pre = async (tool: string, input: Record<string, unknown>) => {
     const res = await postHook(daemon, 'PreToolUse', toolHook('PreToolUse', tool, input, vars), { claudePid: pid });
@@ -266,7 +270,7 @@ describe('config.yaml read again while Friday runs', () => {
       model: 'claude-sonnet-5-5',
       role: 'backend_engineer',
       role_source: 'kind_fallback',
-      registry_version: '2026-10-21.4',
+      registry_version: '2026-11-17.1',
       selected_rank: 1,
       selected_harness: 'claude-code',
     });
@@ -293,16 +297,16 @@ describe('config.yaml read again while Friday runs', () => {
       blocked: true,
       role: 'backend_engineer',
       role_source: 'kind_fallback',
-      registry_version: '2026-10-21.4',
-      // Appended after the owner's five backend ranks; it never reorders them.
-      selected_rank: 6,
+      registry_version: '2026-11-17.1',
+      // Appended after the owner's six backend ranks (Antigravity is the sixth); it never reorders them.
+      selected_rank: 7,
       selected_harness: 'generic',
     });
     expect(enabled.reason).toContain('must hold');
     expect(enabled.candidates).toContainEqual(
       expect.objectContaining({
         model: 'local-coder',
-        reasons: ['registry.rank(6)', 'registry.harness(generic)'],
+        reasons: ['registry.rank(7)', 'registry.harness(generic)'],
       }),
     );
   });

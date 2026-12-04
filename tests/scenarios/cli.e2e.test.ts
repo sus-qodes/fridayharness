@@ -6,7 +6,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { TaskView } from '@friday/protocol';
+import type { TaskView, WorktreeView } from '@friday/protocol';
 import { DaemonClient, loadProject } from '@friday/sdk';
 import { deterministicGit, useTestWorkspace, waitForExit } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -75,7 +75,10 @@ describe('friday CLI end to end', () => {
     const reserved = await cli(['--project', dir, 'task', 'create', 'Tidy the docs', '--assign', 'dev-1']);
     expect(reserved.stdout).not.toContain('not delegated');
 
-    // An attach-mode harness claims the reserved task and submits a completion claim.
+    // An attach-mode harness opens the reserved task's worktree and submits a completion claim.
+    const workspace = await cli(['--project', dir, '--json', 'task', 'worktree', task.task_id]);
+    expect(workspace.code, workspace.stderr).toBe(0);
+    const { worktree } = JSON.parse(workspace.stdout) as { worktree: WorktreeView };
     const ref = loadProject(dir);
     const h = new GenericHarnessClient(DaemonClient.forProject(ref, 'bootstrap'), {
       harness_key: 'cli-e2e:1',
@@ -84,6 +87,7 @@ describe('friday CLI end to end', () => {
       attach_mode: 'attach',
       project_id: ref.project_id,
       agent_key: 'dev-1',
+      host: { cwd: worktree.path },
       capabilities: { models: TEST_HOST_MODELS },
       // Stands in for an adapter with policy hooks; the project requires L1 (review F09).
       enforcement_level: 'L1',

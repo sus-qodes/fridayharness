@@ -123,6 +123,23 @@ export function buildProgram(): Command {
       );
     });
 
+  // A folder that is not under git, or has no commit: git started and the first version saved
+  // (2026-11-19). The desktop app offers it when Friday is set up in such a folder.
+  program
+    .command('git-start')
+    .description(
+      "start git in the project folder if needed and save its files as the first version (secrets and tools' folders left out)",
+    )
+    .action(async () => {
+      const root = path.resolve(g().project ?? process.cwd());
+      const { startGit } = await import('./start-git.js');
+      const r = startGit(root);
+      out(g(), r, () =>
+        [r.message, ...(r.secrets.length ? [`Left out, they hold secrets: ${r.secrets.join(', ')}`] : [])].join('\n'),
+      );
+      if (!['started', 'saved', 'already'].includes(r.status)) process.exitCode = 1;
+    });
+
   program
     .command('init')
     .description('create .friday/config.yaml and .friday/.gitignore in the current repository')
@@ -134,73 +151,85 @@ export function buildProgram(): Command {
       'do not wire the installed coding tools to Friday (otherwise done once the machine is set up)',
     )
     .option('--no-graph', 'do not build the code graph now (it is then built the first time something needs it)')
-    .action(async (opts: { name?: string; force?: boolean; shortcut?: boolean; hosts?: boolean; graph?: boolean }) => {
-      const root = path.resolve(g().project ?? process.cwd());
-      const dir = path.join(root, FRIDAY_DIR);
-      const configPath = path.join(dir, 'config.yaml');
-      mkdirSync(dir, { recursive: true });
-      if (existsSync(configPath) && !opts.force) {
-        const existing = project({ project: root });
-        throw new UsageError(
-          `already initialized: ${existing.name} (${existing.project_id}); use --force to rewrite .friday/.gitignore`,
-        );
-      }
-      if (!existsSync(configPath)) {
-        writeFileSync(
-          configPath,
-          renderInitialConfig(newId('proj'), opts.name ?? path.basename(root), { graph: opts.graph !== false }),
-        );
-      }
-      writeFileSync(path.join(dir, '.gitignore'), FRIDAY_DIR_GITIGNORE);
-      const ref = project({ project: root });
-      const shortcuts = opts.shortcut ? createShortcut(ref) : [];
-      // The installed coding tools, wired to Friday for every project (ADR-0036 §3): once the
-      // machine is set up; a host that is not installed is never written.
-      let hostLines: string[] = [];
-      let hosts: { host: string; installed: boolean; entry: string; change: string | null }[] | null = null;
-      if (opts.hosts !== false) {
-        if (readInstallInfo()) {
-          const r = setupHosts({ projectRoot: ref.root });
-          hosts = r.plans.map((p) => ({
-            host: p.host,
-            installed: p.detected.installed,
-            entry: p.entry,
-            change: p.change ? (p.change.before === null ? 'written' : 'updated') : null,
-          }));
-          const written = r.plans.filter((p) => p.change).map((p) => p.host);
-          const already = r.plans
-            .filter((p) => !p.change && p.detected.installed && p.entry === 'configured')
-            .map((p) => p.host);
-          hostLines = [
-            `Hosts: ${written.length ? `wired ${written.join(', ')}` : 'nothing new to wire'}${already.length ? `; already wired: ${already.join(', ')}` : ''} (details: friday hosts)`,
-          ];
-        } else {
-          hostLines = [
-            'Hosts: run "friday setup" (after building Friday), then "friday hosts setup" to wire your coding tools',
-          ];
+    .option('--defer-graph', 'let the daemon build the code graph in the background when the project opens')
+    .action(
+      async (opts: {
+        name?: string;
+        force?: boolean;
+        shortcut?: boolean;
+        hosts?: boolean;
+        graph?: boolean;
+        deferGraph?: boolean;
+      }) => {
+        const root = path.resolve(g().project ?? process.cwd());
+        const dir = path.join(root, FRIDAY_DIR);
+        const configPath = path.join(dir, 'config.yaml');
+        mkdirSync(dir, { recursive: true });
+        if (existsSync(configPath) && !opts.force) {
+          const existing = project({ project: root });
+          throw new UsageError(
+            `already initialized: ${existing.name} (${existing.project_id}); use --force to rewrite .friday/.gitignore`,
+          );
         }
-      }
-      // The code graph, once, now: the project's setting decides, and --no-graph turns it off for
-      // this project; a project set up before keeps its record.
-      let graph: GraphSetupStep | null = null;
-      if (opts.graph !== false && ref.config.setup.graph) {
-        const { readSetupRecord } = await import('@friday/daemon');
-        graph = readSetupRecord(ref.root)?.graph ?? null;
-        if (graph?.status !== 'done') graph = await buildGraphAtInit(ref.root, !g().json);
-      }
-      out(g(), { project_id: ref.project_id, name: ref.name, root: ref.root, shortcuts, hosts, graph }, () =>
-        [
-          `Initialized Friday project "${ref.name}" (${ref.project_id})`,
-          `  ${path.relative(process.cwd(), configPath) || configPath}  (commit this)`,
-          '  .friday/.gitignore  (commit this; it keeps runtime files out of git)',
-          graphSummaryLine(graph),
-          ...shortcuts.map((f) => `  shortcut: ${f}`),
-          ...hostLines,
-          shortcuts.length ? 'Next: double-click the shortcut' : 'Next: friday start (or friday shortcut)',
-          'Then tell Friday what the project is for: friday intent draft (or friday intent ask)',
-        ].join('\n'),
-      );
-    });
+        if (!existsSync(configPath)) {
+          writeFileSync(
+            configPath,
+            renderInitialConfig(newId('proj'), opts.name ?? path.basename(root), { graph: opts.graph !== false }),
+          );
+        }
+        writeFileSync(path.join(dir, '.gitignore'), FRIDAY_DIR_GITIGNORE);
+        const ref = project({ project: root });
+        const shortcuts = opts.shortcut ? createShortcut(ref) : [];
+        // The installed coding tools, wired to Friday for every project (ADR-0036 §3): once the
+        // machine is set up; a host that is not installed is never written.
+        let hostLines: string[] = [];
+        let hosts: { host: string; installed: boolean; entry: string; change: string | null }[] | null = null;
+        if (opts.hosts !== false) {
+          if (readInstallInfo()) {
+            const r = setupHosts({ projectRoot: ref.root });
+            hosts = r.plans.map((p) => ({
+              host: p.host,
+              installed: p.detected.installed,
+              entry: p.entry,
+              change: p.change ? (p.change.before === null ? 'written' : 'updated') : null,
+            }));
+            const written = r.plans.filter((p) => p.change).map((p) => p.host);
+            const already = r.plans
+              .filter((p) => !p.change && p.detected.installed && p.entry === 'configured')
+              .map((p) => p.host);
+            hostLines = [
+              `Hosts: ${written.length ? `wired ${written.join(', ')}` : 'nothing new to wire'}${already.length ? `; already wired: ${already.join(', ')}` : ''} (details: friday hosts)`,
+            ];
+          } else {
+            hostLines = [
+              'Hosts: run "friday setup" (after building Friday), then "friday hosts setup" to wire your coding tools',
+            ];
+          }
+        }
+        // The code graph, once, now: the project's setting decides, and --no-graph turns it off for
+        // this project; a project set up before keeps its record.
+        let graph: GraphSetupStep | null = null;
+        if (opts.graph !== false && ref.config.setup.graph) {
+          const { readSetupRecord } = await import('@friday/daemon');
+          graph = readSetupRecord(ref.root)?.graph ?? null;
+          if (graph?.status !== 'done' && !opts.deferGraph) graph = await buildGraphAtInit(ref.root, !g().json);
+        }
+        out(g(), { project_id: ref.project_id, name: ref.name, root: ref.root, shortcuts, hosts, graph }, () =>
+          [
+            `Initialized Friday project "${ref.name}" (${ref.project_id})`,
+            `  ${path.relative(process.cwd(), configPath) || configPath}  (commit this)`,
+            '  .friday/.gitignore  (commit this; it keeps runtime files out of git)',
+            opts.deferGraph && ref.config.setup.graph && graph?.status !== 'done'
+              ? '  code graph: scheduled for when the project opens'
+              : graphSummaryLine(graph),
+            ...shortcuts.map((f) => `  shortcut: ${f}`),
+            ...hostLines,
+            shortcuts.length ? 'Next: double-click the shortcut' : 'Next: friday start (or friday shortcut)',
+            'Then tell Friday what the project is for: friday intent draft (or friday intent ask)',
+          ].join('\n'),
+        );
+      },
+    );
 
   program
     .command('run')
@@ -464,6 +493,20 @@ export function buildProgram(): Command {
         out(g(), res.task, () => `${res.task.task_id}  ${res.task.status}`);
       });
   }
+  task
+    .command('setup <task>')
+    .description("run the install of a task's folder again (after a failed install was fixed)")
+    .action(async (id: string) => {
+      const { client } = operator(g());
+      type Setup = { status: string; reason: string; output_tail: string | null } | null;
+      const res = await client.post<{ setup: Setup }>(client.projectPath(`/tasks/${id}/setup`), {});
+      out(g(), res, () => {
+        const s = res.setup;
+        if (!s) return `${id}  nothing to install: the project declares no install for a task folder`;
+        const tail = s.status === 'passed' || !s.output_tail ? '' : `\n${s.output_tail}`;
+        return `${id}  install ${s.status}: ${s.reason}${tail}`;
+      });
+    });
   task
     .command('role <task> <role>')
     .description('set the task contract role explicitly (a human role assignment)')

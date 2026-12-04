@@ -81,7 +81,11 @@ export function createFridayMascot(
   let currentState: MascotState = toCanonicalState(options?.state ?? 'idle');
   let currentAccessories: MascotAccessory[] = options?.accessories ? [...options.accessories] : [];
   let currentTint: string | undefined = options?.tint;
-  const prefix = options?.idPrefix ?? `friday-${(instanceCounter += 1)}-`;
+  let prefix = options?.idPrefix;
+  if (prefix === undefined || prefix === null) {
+    instanceCounter += 1;
+    prefix = `friday-${instanceCounter}-`;
+  }
   const interactive = options?.interactive !== false;
   let destroyed = false;
 

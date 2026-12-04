@@ -74,7 +74,7 @@ describe('friday-mcp over stdio', () => {
   });
 
   it('runs a task from claim to completion claim, and never shows a token', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes',
       acceptance_criteria: ['tests pass'],
@@ -176,7 +176,12 @@ describe('friday-mcp over stdio', () => {
   });
 
   it('asks another agent through Friday, receives the answer and acknowledges it (M3a)', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()], brain: false });
+    const td = await startTestDaemon(ws(), {
+      git: true,
+      legacyWorkspace: true,
+      extensions: [claudeCodeHooks()],
+      brain: false,
+    });
     // A goal with two parallel tasks: the session (dev-1) and a FakeHarness (be-1) work on the same goal.
     const goal = await td.operator.post<{ goal_id: string }>(td.operator.projectPath('/goals'), {
       request: 'Add currency to checkout',
@@ -323,7 +328,7 @@ describe('friday-mcp over stdio', () => {
   });
 
   it('lets the human decide low- and medium-risk requests in the host, never high-risk ones (ADR-0030 §5)', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
     await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Save the pricing work',
       scope: { write: ['src/**'], read: [] },
@@ -390,7 +395,7 @@ describe('friday-mcp over stdio', () => {
 
   it('leaves a request pending when the host declines its form without an answer (LESSONS CC-25, D-42)', async () => {
     // The VS Code panel answers every form at once with "decline", without showing it.
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
+    const td = await startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()] });
     await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Save the pricing work',
       scope: { write: ['src/**'], read: [] },
@@ -424,7 +429,9 @@ describe('friday-mcp over stdio', () => {
     });
     expect(asked).toBe(1);
     expect(commit.structured).toMatchObject({ status: 'pending' });
-    expect(commit.text).toContain('waiting for a human');
+    // It still waits, and the agent is told it will hear of the decision (2026-11-18).
+    expect(commit.text).toContain('waits: The person was asked in Friday');
+    expect(commit.text).toContain('you get a message when they decide');
     expect(commit.text).not.toContain('rejected');
     const id = commit.structured.approval_id as string;
     const pending = await td.operator.get<{ approvals: { approval_id: string; status: string }[] }>(

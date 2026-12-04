@@ -1,7 +1,10 @@
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import type { SqlDatabase, SqlValue } from '@friday/db';
 import {
   type AgentView,
   type AssignmentView,
+  allTokens,
   type ContextPacket,
   type ControlState,
   type FileReservationView,
@@ -20,6 +23,7 @@ import {
   type ReadinessEvidenceView,
   type RoutingDecisionView,
   type RoutingPinView,
+  type RunBaseline,
   type RunView,
   type TaskRoleDecisionView,
   type TaskStatus,
@@ -28,6 +32,7 @@ import {
   type VerificationView,
   type WorktreeView,
 } from '@friday/protocol';
+import { sameApprovalTarget } from './approval-target.js';
 import type { IntentSnapshot } from './intent.js';
 import {
   type AgentRow,
@@ -104,6 +109,21 @@ const toRecord = (row: HarnessRow): HarnessRecord => ({
   host_cwd: row.host_cwd ?? null,
   observed_model: (row as { observed_model?: string | null }).observed_model ?? null,
 });
+
+/** Whether two filesystem paths refer to the same checkout directory (case-insensitive on Windows). */
+export function sameCheckoutDir(a: string, b: string): boolean {
+  const norm = (p: string): string => {
+    const abs = path.resolve(p);
+    let real = abs;
+    try {
+      real = realpathSync.native(abs);
+    } catch {
+      real = abs;
+    }
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  };
+  return norm(a) === norm(b);
+}
 
 const LIVE_HARNESS = "('REGISTERED','READY','BUSY','DEGRADED','RECONNECTING')";
 
@@ -308,25 +328,35 @@ export class Queries {
   }
 
   /**
-   * The live attached session of `vendor` working as `agentKey` that no hook has reached and no
-   * host session is bound to yet (plan M8b): the MCP server of a host that runs its hooks through a
-   * shell, whose hooks therefore report another parent's pid. A non-shadow one first, then the newest.
+   * The live, primary attached MCP session of `vendor` working as `agentKey` that no hook has
+   * reached and no host session is bound to yet (plan M8b). Never selects a shadow session, a
+   * hooks-only harness, or a session bound to a different checkout (`cwd`). Prefers exact PID match.
    */
   hooklessAttachHarness(
     projectId: string,
     vendor: string,
     agentKey: string,
     nowIso: string,
+    opts?: { cwd?: string | null; pid?: number | null },
   ): HarnessRecord | undefined {
-    const row = this.db
+    const candidates = this.db
       .prepare(
         `${this.harnessSelect} WHERE h.project_id = ? AND h.vendor = ? AND h.attach_mode = 'attach'
-           AND h.hooks_seen_at IS NULL AND h.host_session_id IS NULL AND h.requested_agent_key = ?
-           AND h.status IN ${LIVE_HARNESS} AND l.lease_expires_at > ?
-         ORDER BY h.shadow ASC, h.registered_at DESC LIMIT 1`,
+           AND h.shadow = 0 AND h.hooks_seen_at IS NULL AND h.host_session_id IS NULL
+           AND h.requested_agent_key = ? AND h.status IN ${LIVE_HARNESS} AND l.lease_expires_at > ?
+         ORDER BY h.registered_at DESC`,
       )
-      .get<HarnessRow>(projectId, vendor, agentKey, nowIso);
-    return row ? toRecord(row) : undefined;
+      .all<HarnessRow>(projectId, vendor, agentKey, nowIso)
+      .map(toRecord)
+      .filter(
+        (r) =>
+          r.capabilities?.mcp_tools === true && (!opts?.cwd || !r.host_cwd || sameCheckoutDir(r.host_cwd, opts.cwd)),
+      );
+    if (opts?.pid) {
+      const pidMatch = candidates.find((r) => r.host_pid === opts.pid);
+      if (pidMatch) return pidMatch;
+    }
+    return candidates[0];
   }
 
   harnesses(projectId: string, opts: { all?: boolean } = {}): HarnessView[] {
@@ -473,6 +503,31 @@ export class Queries {
     return toVerificationView(row, checks);
   }
 
+  /**
+   * How long each of the project's own checks took lately (2026-11-19): per name, the longest of
+   * its last ten runs, and whether one of them ran out of time. Targeted runs and Friday's own
+   * checks are left out: they say nothing about a check's time limit.
+   */
+  checkTimes(projectId: string): Map<string, { longest_ms: number; ran_out: boolean; runs: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT name, duration_ms, details_json FROM verification_checks
+          WHERE project_id = ? AND origin = 'configured' AND duration_ms IS NOT NULL
+          ORDER BY rowid DESC LIMIT 400`,
+      )
+      .all<{ name: string; duration_ms: number; details_json: string | null }>(projectId);
+    const out = new Map<string, { longest_ms: number; ran_out: boolean; runs: number }>();
+    for (const r of rows) {
+      const seen = out.get(r.name) ?? { longest_ms: 0, ran_out: false, runs: 0 };
+      if (seen.runs >= 10) continue;
+      seen.runs += 1;
+      seen.longest_ms = Math.max(seen.longest_ms, r.duration_ms);
+      if (r.details_json?.includes('"check.ran_out_of_time"')) seen.ran_out = true;
+      out.set(r.name, seen);
+    }
+    return out;
+  }
+
   /** The newest packet compiled for an agent about a task: what that agent was given (LESSONS D-49). */
   deliveredPacketId(projectId: string, taskId: string, agentId: string): string | undefined {
     return this.db
@@ -560,7 +615,18 @@ export class Queries {
       : this.db
           .prepare('SELECT * FROM routing_decisions WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
           .all<Record<string, unknown>>(projectId, filter.limit ?? 50);
-    return rows.map((r) => ({
+    return rows.map((r) => this.toRoutingDecision(r));
+  }
+
+  routingDecision(decisionId: string): RoutingDecisionView | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM routing_decisions WHERE decision_id = ?')
+      .get<Record<string, unknown>>(decisionId);
+    return row ? this.toRoutingDecision(row) : undefined;
+  }
+
+  private toRoutingDecision(r: Record<string, unknown>): RoutingDecisionView {
+    return {
       ...(JSON.parse(String(r.decision_json)) as Omit<
         RoutingDecisionView,
         'decision_id' | 'task_id' | 'run_id' | 'harness_id' | 'created_at'
@@ -570,17 +636,7 @@ export class Queries {
       run_id: (r.run_id as string | null) ?? null,
       harness_id: (r.harness_id as string | null) ?? null,
       created_at: String(r.created_at),
-    }));
-  }
-
-  routingDecision(decisionId: string): RoutingDecisionView | undefined {
-    const row = this.db
-      .prepare('SELECT project_id, task_id FROM routing_decisions WHERE decision_id = ?')
-      .get<{ project_id: string; task_id: string }>(decisionId);
-    if (!row) return undefined;
-    return this.routingDecisions(row.project_id, { task_id: row.task_id, limit: 1000 }).find(
-      (d) => d.decision_id === decisionId,
-    );
+    };
   }
 
   /** Persisted task role decisions, newest first; the full proposed DAG is included (R2). */
@@ -782,22 +838,72 @@ export class Queries {
     use: { capability: string; target: string; task_id: string | null; run_id: string | null; agent_id: string },
     nowIso: string,
   ): { approval_id: string; expires_at: string | null } | undefined {
+    // The same need asked again in other words (a different `| tail -N`) is the same question.
     return this.db
       .prepare(
-        `SELECT approval_id, expires_at FROM approvals WHERE project_id = ? AND capability = ? AND target = ?
+        `SELECT approval_id, expires_at, target FROM approvals WHERE project_id = ? AND capability = ?
            AND status = 'pending' AND requested_by_kind = 'agent' AND requested_by_id = ?
            AND task_id IS ? AND run_id IS ? AND (expires_at IS NULL OR expires_at > ?)
-         ORDER BY created_at DESC LIMIT 1`,
+         ORDER BY created_at DESC`,
       )
-      .get<{ approval_id: string; expires_at: string | null }>(
+      .all<{ approval_id: string; expires_at: string | null; target: string | null }>(
         projectId,
         use.capability,
-        use.target,
         use.agent_id,
         use.task_id,
         use.run_id,
         nowIso,
-      );
+      )
+      .find((a) => sameApprovalTarget(a.target, use.target));
+  }
+
+  /**
+   * Grants of an attempt that nothing has used yet (2026-11-18): what an agent that stopped to wait
+   * was given while it worked, and never heard of. Oldest first.
+   */
+  unusedGrantsOfRun(
+    projectId: string,
+    runId: string,
+    nowIso: string,
+  ): { approval_id: string; capability: string; target: string | null; reuse: string }[] {
+    return this.db
+      .prepare(
+        `SELECT approval_id, capability, target, reuse FROM approvals WHERE project_id = ? AND run_id = ?
+           AND status = 'granted' AND uses = 0 AND requested_by_kind = 'agent'
+           AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at, approval_id`,
+      )
+      .all<{ approval_id: string; capability: string; target: string | null; reuse: string }>(projectId, runId, nowIso);
+  }
+
+  /** Requests of an attempt nobody has decided: they end with the attempt. */
+  pendingApprovalsOfRun(projectId: string, runId: string): string[] {
+    return this.db
+      .prepare("SELECT approval_id FROM approvals WHERE project_id = ? AND run_id = ? AND status = 'pending'")
+      .all<{ approval_id: string }>(projectId, runId)
+      .map((a) => a.approval_id);
+  }
+
+  /** One approval as the request for it reads it back. */
+  approvalRow(
+    projectId: string,
+    approvalId: string,
+  ):
+    | {
+        approval_id: string;
+        status: string;
+        capability: string;
+        target: string | null;
+        purpose: string | null;
+        risk: string | null;
+        expires_at: string | null;
+        reuse: string;
+      }
+    | undefined {
+    return this.db
+      .prepare(
+        'SELECT approval_id, status, capability, target, purpose, risk, expires_at, reuse FROM approvals WHERE approval_id = ? AND project_id = ?',
+      )
+      .get(approvalId, projectId);
   }
 
   /** File reservations of the project, oldest first (ADR-0025). */
@@ -880,8 +986,8 @@ export class Queries {
   ): string | undefined {
     const rows = this.db
       .prepare(
-        `SELECT approval_id, task_id, run_id, requested_by_kind, requested_by_id, reuse, policy_version FROM approvals
-         WHERE project_id = ? AND capability = ? AND target = ? AND status = 'granted'
+        `SELECT approval_id, task_id, run_id, requested_by_kind, requested_by_id, reuse, policy_version, target FROM approvals
+         WHERE project_id = ? AND capability = ? AND status = 'granted'
            AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at, approval_id`,
       )
       .all<{
@@ -892,7 +998,10 @@ export class Queries {
         requested_by_id: string;
         reuse: string;
         policy_version: string | null;
-      }>(projectId, use.capability, use.target, use.now);
+        target: string | null;
+      }>(projectId, use.capability, use.now)
+      // The command as it was approved, whatever trims its output this time (`approvalKey`).
+      .filter((a) => sameApprovalTarget(a.target, use.target));
     // When several grants cover a use, the narrowest is spent first and broader ones are kept.
     const reach: Record<string, number> = { once: 0, run: 1, task: 2 };
     rows.sort((x, y) => (reach[x.reuse] ?? 0) - (reach[y.reuse] ?? 0));
@@ -1095,6 +1204,19 @@ export class Queries {
     return row?.intent_snapshot_json ? (JSON.parse(row.intent_snapshot_json) as IntentSnapshot) : null;
   }
 
+  /** Pre-attempt content baseline for a run; null for older runs recorded without one. */
+  runBaseline(runId: string): RunBaseline | null {
+    const row = this.db
+      .prepare('SELECT baseline_json FROM task_runs WHERE run_id = ?')
+      .get<{ baseline_json: string | null }>(runId);
+    if (!row?.baseline_json) return null;
+    try {
+      return JSON.parse(row.baseline_json) as RunBaseline;
+    } catch {
+      return null;
+    }
+  }
+
   /** Every version of the project intent, newest first. */
   projectIntents(projectId: string): ProjectIntentView[] {
     return this.db
@@ -1278,8 +1400,10 @@ export class Queries {
       cost_reporters: 0,
     };
     for (const { host } of usage.rows) {
-      if (host.input_tokens !== null || host.output_tokens !== null) {
-        hosts.tokens = (hosts.tokens ?? 0) + (host.input_tokens ?? 0) + (host.output_tokens ?? 0);
+      // Every host counted the same way, the cache included (2026-11-18).
+      const tokens = allTokens(host);
+      if (tokens !== null) {
+        hosts.tokens = (hosts.tokens ?? 0) + tokens;
         hosts.tokens_reporters += 1;
       }
       if (host.cost_usd !== null) {
@@ -1340,6 +1464,21 @@ export class Queries {
            FROM model_calls WHERE project_id = ? AND provider = ? AND created_at >= ?`,
         )
         .get<{ usd: number }>(projectId, provider, sinceIso)?.usd ?? 0
+    );
+  }
+
+  /**
+   * The requests sent to a provider since a moment: every recorded call but the ones refused
+   * before they were sent. What a planner without a known price is held to a day (2026-11-23).
+   */
+  modelCallsSince(projectId: string, provider: string, sinceIso: string): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM model_calls
+           WHERE project_id = ? AND provider = ? AND created_at >= ? AND status <> 'refused'`,
+        )
+        .get<{ n: number }>(projectId, provider, sinceIso)?.n ?? 0
     );
   }
 

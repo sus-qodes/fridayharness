@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 const start = (extra: Parameters<typeof startTestDaemon>[1] = {}) =>
-  startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()], ...extra });
+  startTestDaemon(ws(), { git: true, legacyWorkspace: true, extensions: [claudeCodeHooks()], ...extra });
 
 interface Policy {
   version: string;

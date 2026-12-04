@@ -49,12 +49,15 @@ describe('friday harness config antigravity', () => {
     const [{ value, text }] = printed as [{ value: Record<string, unknown>; text: string }];
     expect(value).toMatchObject({ host: 'antigravity', experimental: true, applied: true, removed: false });
     expect(value.antigravity).toEqual({ cli: null, app: null, hook_level: 'unverified' });
-    expect(text).toContain('Configured Antigravity for Friday project "shop" (this machine\'s agent key: ag-1):');
+    expect(text).toContain(
+      'Configured Antigravity for Friday project "shop" (Antigravity\'s agent key on this machine: ag-1):',
+    );
     expect(text).toContain('+ .agents/hooks.json');
     expect(text).toContain(
-      "Antigravity was not found on this machine: experimental. L1 unverified once a session's hooks reach Friday: what Antigravity does with a call when its hook crashes or times out is not documented",
+      "Antigravity was not found on this machine: experimental. L1 unverified once a session's hooks reach Friday: the Antigravity CLI you open refused a call whose hook crashed or timed out (1.5.23, 2026-12-03), but the Antigravity App was not checked, and Friday cannot yet tell which of the two a session is",
     );
-    expect(text).toContain('There is no spawn mode');
+    expect(text).toContain('Open the project in Antigravity to connect an IDE session to Friday.');
+    expect(text).toContain('Friday can also start Antigravity itself for its tasks');
     expect(text).toContain('Check everything with: friday harness doctor antigravity');
     expect(existsSync(path.join(ws().projectDir, '.agents', 'hooks.json'))).toBe(true);
   });
@@ -102,7 +105,10 @@ describe('friday harness doctor antigravity', () => {
     expect(process.exitCode).toBeUndefined();
     const text = after.printed[0]?.text ?? '';
     expect(text).toContain('Enforcement: L1 unverified (experimental)');
-    expect(text).toContain('[info] ag.spawn no spawn mode');
+    expect(text).toContain('friday harness antigravity-acp --task <id>');
+    expect(text).toContain(
+      '[info] ag.spawn Friday cannot start Antigravity itself: the Antigravity CLI (agy) was not found',
+    );
     expect(text).not.toContain('ag.mcp ');
   });
 });

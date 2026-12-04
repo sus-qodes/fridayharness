@@ -52,7 +52,14 @@ function codex(
   td: TestDaemon,
   agent: string,
   script: Script,
-  opts: { harnessKey?: string; dir?: string; bootstrap?: DaemonClient; stateDir?: string } = {},
+  opts: {
+    harnessKey?: string;
+    dir?: string;
+    bootstrap?: DaemonClient;
+    stateDir?: string;
+    effort?: string;
+    timeLimitMinutes?: number;
+  } = {},
 ) {
   const sent: string[] = [];
   const dir = opts.dir ?? path.join(ws().root, `codex-${agent}`);
@@ -74,6 +81,8 @@ function codex(
     host: { command: process.execPath, args: [FAKE], version: '0.162.1' },
     hostEnv: { ...process.env, FAKE_CODEX_SCRIPT: scriptFile, FAKE_CODEX_LOG: log, FAKE_CODEX_WORK: work },
     sandbox: 'workspace-write',
+    ...(opts.effort ? { effort: opts.effort } : {}),
+    ...(opts.timeLimitMinutes !== undefined ? { timeLimitMinutes: opts.timeLimitMinutes, tickMs: 50 } : {}),
     ...(opts.harnessKey ? { harnessKey: opts.harnessKey } : {}),
     // FRIDAY_TEST_DEBUG=1 shows what the adapter saw.
     ...(process.env.FRIDAY_TEST_DEBUG ? { log: (m: string) => console.error(`[${agent}] ${m}`) } : {}),
@@ -138,6 +147,72 @@ const lastTotal = (c: ReturnType<typeof codex>) =>
     .filter((e) => e.tokenUsage)
     .at(-1)?.tokenUsage as Record<string, number> | undefined;
 
+it('stops a try that runs past its time limit, as the work’s trouble and not Codex’s (2026-12-03)', async () => {
+  const td = await startTestDaemon(ws(), { git: true, brain: false });
+  // A turn that never ends: no final step.
+  const c = codex(td, 'cx-slow', { turns: [[{ op: 'message', text: 'thinking…' }]] }, { timeLimitMinutes: 0.01 });
+  await c.adapter.start();
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'A task that never ends',
+    ready: true,
+    scope: { write: ['src/**'], read: [] },
+  });
+  await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'cx-slow' });
+  const error = await eventually(
+    () =>
+      td.daemon.state.store
+        .readByRef(td.project.project_id, 'task', task.task_id, { types: ['agent.event'] })
+        .map((e) => e.payload as { event_type?: string; message?: string; failure?: unknown })
+        .find((p) => p.event_type === 'error'),
+    Boolean,
+    'the time limit',
+  );
+  expect(error?.message).toMatch(/ran out of time: \d+ minutes? of work without finishing/);
+  expect(error?.failure).toBeUndefined();
+});
+
+it('carries high effort for a cross-module architecture task into its Codex turn', async () => {
+  const td = await startTestDaemon(ws(), { git: true, brain: false });
+  const c = codex(
+    td,
+    'cx-architecture',
+    {
+      turns: [
+        [
+          {
+            op: 'final',
+            status: 'completed',
+            summary: 'Mapped the migration and rollback boundaries',
+            changed_paths: [],
+          },
+        ],
+      ],
+    },
+    { effort: 'low' },
+  );
+  await c.adapter.start();
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'Design a staged migration from synchronous queue writes to a transactional outbox',
+    kind: 'research',
+    role: 'architecture',
+    ready: true,
+    scope: { write: [], read: ['apps/api/**', 'packages/state/**', 'packages/events/**'] },
+    acceptance_criteria: ['Identify the write boundary, replay handling, and rollback plan'],
+  });
+  await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'cx-architecture' });
+  const turn = await eventually(
+    () => c.entries().find((entry) => entry.request === 'turn/start'),
+    Boolean,
+    'architecture turn',
+  );
+  expect(turn?.params).toMatchObject({ model: 'gpt-6-astra', effort: 'high' });
+  expect(td.daemon.state.q.routingDecisions(td.project.project_id, { task_id: task.task_id })[0]).toMatchObject({
+    task_class: 'system_architect',
+    effort: 'high',
+    effort_reason: 'architecture and system-wide trade-offs',
+  });
+});
+
 /** The usage record every host's spend is recorded in, from the host's count (none: unknown, never 0). */
 const usageFrom = (total: Record<string, number> | undefined, model: string) => ({
   cost_usd: null,
@@ -145,6 +220,8 @@ const usageFrom = (total: Record<string, number> | undefined, model: string) => 
   output_tokens: total?.outputTokens ?? null,
   cache_read_input_tokens: total?.cachedInputTokens ?? null,
   cache_creation_input_tokens: total?.cacheWriteInputTokens ?? null,
+  // Its input is the whole prompt: counted once, with the cache in it (2026-11-18).
+  input_includes_cache: true,
   turns: 1,
   model,
 });

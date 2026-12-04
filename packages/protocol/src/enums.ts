@@ -80,6 +80,9 @@ export type Priority = z.infer<typeof Priority>;
 export const RiskLevel = z.enum(['low', 'medium', 'high']);
 export type RiskLevel = z.infer<typeof RiskLevel>;
 
+export const WorkerEffort = z.enum(['low', 'medium', 'high']);
+export type WorkerEffort = z.infer<typeof WorkerEffort>;
+
 export const TaskKind = z.enum(['implementation', 'verification', 'review', 'research', 'docs', 'chore']);
 export type TaskKind = z.infer<typeof TaskKind>;
 

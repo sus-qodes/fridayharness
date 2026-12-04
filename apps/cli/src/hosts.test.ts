@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyHostPlans,
   codexBlock,
+  detectHost,
   hostEntry,
   hostFile,
   machineLauncherPath,
@@ -32,6 +33,20 @@ afterEach(() => {
 });
 
 const L = 'C:/state/hosts/friday-local-mcp.mjs';
+
+it.runIf(process.platform === 'win32')('finds a Windows Antigravity IDE install outside PATH', () => {
+  const ide = path.join(home, 'Programs', 'Antigravity IDE', 'Antigravity IDE.exe');
+  const app = path.join(path.dirname(ide), 'resources', 'app');
+  mkdirSync(app, { recursive: true });
+  writeFileSync(ide, '');
+  writeFileSync(path.join(app, 'product.json'), '{"ideVersion":"2.9.0","version":"1.107.0"}');
+  writeFileSync(path.join(app, 'package.json'), '{"version":"1.107.0"}');
+  expect(detectHost('antigravity', { ...env, LOCALAPPDATA: home })).toMatchObject({
+    installed: true,
+    where: ide,
+    version: '2.9.0',
+  });
+});
 
 describe('mergeJsonEntry', () => {
   it("sets Friday's entry, keeps every other key, and is byte-stable once it is right", () => {

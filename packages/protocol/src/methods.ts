@@ -9,6 +9,7 @@ import {
   Vendor,
   VerificationStatus,
   WaitingReason,
+  WorkerEffort,
 } from './enums.js';
 
 /** Fields every harness → daemon call may carry (spec Part 14 §13–§14). */
@@ -143,6 +144,8 @@ export const TaskStartParams = z.object({
    */
   model: z.string().nullable().default(null),
   model_binding: z.boolean().default(false),
+  /** Omitted for a host which has not declared per-task effort control. */
+  effort: WorkerEffort.nullable().optional(),
   /**
    * The host session this run worked in, as its adapter reported it when it accepted the run
    * (ADR-0032 §3): null for a new attempt; on `task.resume`, the session to resume.
@@ -241,6 +244,11 @@ export const AgentResultParams = z.object({
   run_id: z.string(),
   status: z.enum(['completed_claim', 'blocked']),
   summary: z.string().min(1).max(2000),
+  /**
+   * The whole answer, when the task was a question a person asked (2026-11-18): what they read.
+   * Kept as an artifact, never in an event. A summary is one sentence about it.
+   */
+  answer: z.string().max(60_000).optional(),
   changed_paths: z.array(z.string()).max(200).default([]),
   checks: z.array(CheckReport).max(50).default([]),
   notes: z.array(z.string().max(1000)).max(20).default([]),
@@ -264,6 +272,15 @@ export const AgentErrorParams = z.object({
   worker_stopped: z.boolean().optional(),
   /** Why the host failed, when the adapter could tell (ADR-0035 §3); absent for a work failure. */
   failure: HostFailure.optional(),
+  /**
+   * The host ended the attempt at the spending cap of its own session (Claude Code's
+   * `--max-budget-usd`, 2026-11-17), with the cap and what the attempt had cost when the host said
+   * it. Neither the work nor the host is at fault, and another attempt would spend up to the cap
+   * again: the task waits for a human, who raises the agent's limit or cancels the task.
+   */
+  spending_cap: z
+    .object({ cap_usd: z.number().positive(), cost_usd: z.number().nonnegative().nullable().default(null) })
+    .optional(),
 });
 export const AgentErrorResult = z.object({ task_status: TaskStatus });
 

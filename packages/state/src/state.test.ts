@@ -4,7 +4,7 @@ import { replay } from '@friday/events';
 import { type Actor, FridayError, HarnessRegisterParams } from '@friday/protocol';
 import { FakeClock } from '@friday/test-support';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { type Caller, DOMAIN_TABLES, FridayState } from './index.js';
+import { type Caller, claimDiscrepancies, DOMAIN_TABLES, FridayState } from './index.js';
 
 const PROJECT = 'proj_00000000000000000000000001';
 const human: Actor = { kind: 'human', id: 'local-user' };
@@ -526,5 +526,19 @@ describe('what an acknowledgement makes current (review M8-R03, R05)', () => {
     expect(ack(running.reg, resume?.message_id as string).current).toEqual([resume?.message_id]);
     expect(state.q.task(PROJECT, running.task.task_id).status).toBe('RUNNING');
     expect(state.pollOutbox(PROJECT, blocked.reg.harness_id)).toEqual([]);
+  });
+});
+
+describe('a claim against what the hooks saw', () => {
+  it('takes a path in another case for the same file on Windows only (the live Antigravity run, 2026-12-02)', () => {
+    expect(claimDiscrepancies(['README.md'], ['readme.md'], true)).toEqual([]);
+    expect(claimDiscrepancies(['README.md'], ['readme.md'], false)).toEqual([
+      { path: 'README.md', note: 'claimed but not observed by Friday' },
+      { path: 'readme.md', note: 'changed but not listed in the claim' },
+    ]);
+    expect(claimDiscrepancies(['a.ts', 'b.ts'], ['A.TS', 'c.ts'], true)).toEqual([
+      { path: 'b.ts', note: 'claimed but not observed by Friday' },
+      { path: 'c.ts', note: 'changed but not listed in the claim' },
+    ]);
   });
 });

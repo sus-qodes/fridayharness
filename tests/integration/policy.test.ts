@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { TaskView } from '@friday/protocol';
+import type { TaskView, WorktreeView } from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli } from '../helpers/cli.js';
@@ -42,6 +42,15 @@ const policyFile = (name: string, text: string) => {
 async function session(td: TestDaemon) {
   const pid = 8101;
   const sessionId = 'sess-policy';
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'frontend work',
+    scope: { write: ['**'], read: [] },
+    assign_agent_key: 'fe-1',
+  });
+  const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+    td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+    {},
+  );
   const client = new GenericHarnessClient(td.bootstrap, {
     harness_key: `claude-code:${td.project.project_id}:pid:${pid}`,
     vendor: 'claude-code',
@@ -53,22 +62,17 @@ async function session(td: TestDaemon) {
     capabilities: { hooks: true },
     agent_key: 'fe-1',
     role: 'frontend',
-    host: { pid, session_id: sessionId, cwd: ws().projectDir },
+    host: { pid, session_id: sessionId, cwd: worktree.path },
   });
   await client.register();
   const daemon = { url: td.url, projectId: td.project.project_id, token: td.daemon.tokens.bootstrap };
-  const vars = { projectDir: ws().projectDir, sessionId };
+  const vars = { projectDir: worktree.path, sessionId };
   await postHook(
     daemon,
     'SessionStart',
     { session_id: sessionId, cwd: vars.projectDir, hook_event_name: 'SessionStart', source: 'startup' },
     { claudePid: pid },
   );
-  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-    summary: 'frontend work',
-    scope: { write: ['**'], read: [] },
-    assign_agent_key: 'fe-1',
-  });
   await client.claim({ task_id: task.task_id });
   const pre = async (tool: string, input: Record<string, unknown>) => {
     const res = await postHook(daemon, 'PreToolUse', toolHook('PreToolUse', tool, input, vars), { claudePid: pid });
@@ -76,10 +80,8 @@ async function session(td: TestDaemon) {
     return decisionOf(res.body.hook_output) ?? { decision: 'allow', reason: '' };
   };
   const edit = (rel: string) =>
-    pre('Edit', { file_path: path.join(ws().projectDir, rel), old_string: 'a', new_string: 'b' }).then(
-      (d) => d.decision,
-    );
-  return { client, task, pre, edit };
+    pre('Edit', { file_path: path.join(worktree.path, rel), old_string: 'a', new_string: 'b' }).then((d) => d.decision);
+  return { client, task, pre, edit, taskDir: worktree.path };
 }
 
 const show = (td: TestDaemon) =>
@@ -94,7 +96,7 @@ describe('project policy and trust', () => {
       extensions: [claudeCodeHooks()],
       extraConfig: 'autonomy:\n  git.push: auto\n',
     });
-    const { client, pre, edit } = await session(td);
+    const { client, pre, edit, taskDir } = await session(td);
     const dir = ws().projectDir;
 
     // config.yaml asks for pushes without review: repository content, so not applied yet.
@@ -112,7 +114,7 @@ describe('project policy and trust', () => {
     await reload(td);
     expect(await edit('frontend/a.ts')).toBe('allow');
     const denied = await pre('Edit', {
-      file_path: path.join(dir, 'infra', 'deploy.json'),
+      file_path: path.join(taskDir, 'infra', 'deploy.json'),
       old_string: 'a',
       new_string: 'b',
     });
@@ -139,11 +141,24 @@ describe('project policy and trust', () => {
     await cli(['--project', dir, 'approve', asked2.approval_id as string]);
     expect(await edit('backend/b.ts')).toBe('allow');
 
-    // ...and the trust both end when the loosening changes: it is a different policy.
+    // A second loosening waits for its own trust (2026-11-18): what was trusted stays in force, and
+    // so does the approval, because the policy in force is still the one it was made under. One
+    // hash used to cover the list, so a new file switched off what had been trusted.
     policyFile('relax.yaml', 'risk:\n  shell.git.commit: low\n');
     const changed = await reload(td);
     expect(changed.trusted).toBe(false);
-    expect((await pre('Bash', { command: 'git push' })).decision).toBe('deny');
+    expect(changed.loosening.map((l) => [l.setting, (l as { trusted?: boolean }).trusted])).toEqual([
+      ['autonomy.git.push', true],
+      ['risk.shell.git.commit', false],
+    ]);
+    expect((await pre('Bash', { command: 'git push' })).decision).toBe('allow');
+    expect(await edit('backend/b.ts')).toBe('allow');
+
+    // ...and the approval ends when the policy in force changes: trusting the new setting makes it
+    // a different policy.
+    expect((await cli(['--project', dir, 'policy', 'trust', '--yes'])).code).toBe(0);
+    expect((await show(td)).trusted).toBe(true);
+    expect((await pre('Bash', { command: 'git push' })).decision).toBe('allow');
     expect(await edit('backend/b.ts')).toBe('deny');
   });
 

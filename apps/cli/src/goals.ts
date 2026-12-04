@@ -579,9 +579,12 @@ export function registerGoalCommands(program: Command, g: () => GlobalOptions): 
           `Plans need your approval: ${s.auto_approve ? 'no (auto_approve)' : 'yes'}`,
           `Escalates after ${s.escalate_after_failures} verification failures; at most ${s.max_replans} revisions per goal`,
           // A model on this machine costs nothing and has no budget: the figure is null, never $0 (B31).
-          s.daily_budget_usd === null
-            ? `Spent today: ${usd(Number(s.spent_today_usd))}; budget: none (the model runs on this machine)`
-            : `Spent today: ${usd(Number(s.spent_today_usd))} of ${usd(Number(s.daily_budget_usd))}`,
+          // A remote planner without a price (Codex, Antigravity, a key service) is held to requests a day.
+          (s.requests as { today: number; limit: number } | null | undefined)
+            ? `Requests today: ${(s.requests as { today: number }).today} of ${(s.requests as { limit: number }).limit} (no price is known, so requests are counted)`
+            : s.daily_budget_usd === null
+              ? `Spent today: ${usd(Number(s.spent_today_usd))}; budget: none (the model runs on this machine)`
+              : `Spent today: ${usd(Number(s.spent_today_usd))} of ${usd(Number(s.daily_budget_usd))}`,
           `Events read: ${s.cursor} of ${s.head}`,
         ]
           .filter(Boolean)
@@ -593,14 +596,28 @@ export function registerGoalCommands(program: Command, g: () => GlobalOptions): 
     .description("let this clone use your provider key (the project's config must ask for it too)")
     .option('--provider <name>', 'provider', 'anthropic')
     .option('--budget <usd>', "a daily budget below the project's", Number.parseFloat)
-    .action((o: { provider: string; budget?: number }) => {
+    .option(
+      '--calls <n>',
+      "requests a day below the project's, for a planner without a known price (codex, openai, gemini, deepseek, openrouter)",
+      (v) => Number.parseInt(v, 10),
+    )
+    .action((o: { provider: string; budget?: number; calls?: number }) => {
       const ref = project(g());
       if (o.budget !== undefined && !(o.budget >= 0)) throw new UsageError('--budget must be a number of dollars');
-      const a = approveProvider(ref, o.provider, { daily_budget_usd: o.budget ?? null });
+      if (o.calls !== undefined && !(Number.isInteger(o.calls) && o.calls >= 0)) {
+        throw new UsageError('--calls must be a whole number of requests');
+      }
+      const a = approveProvider(ref, o.provider, { daily_budget_usd: o.budget ?? null, daily_calls: o.calls ?? null });
       const asked = ref.config.providers[o.provider]?.allow_remote ?? false;
+      const limit =
+        o.calls !== undefined
+          ? ` (at most ${o.calls} requests a day)`
+          : o.budget !== undefined
+            ? ` (at most ${usd(o.budget)} a day)`
+            : '';
       out(g(), { provider: o.provider, project: ref.project_id, ...a, project_allows: asked }, () =>
         [
-          `This clone of ${ref.name} may now use your ${o.provider} key${o.budget !== undefined ? ` (at most ${usd(o.budget)} a day)` : ''}.`,
+          `This clone of ${ref.name} may now plan with ${o.provider}${limit}.`,
           asked
             ? 'The project allows remote calls too, so the Master Brain can plan.'
             : `The project does not ask for remote calls yet: set providers.${o.provider}.allow_remote: true in .friday/config.yaml.`,

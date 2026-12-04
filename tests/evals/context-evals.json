@@ -10,24 +10,19 @@
         "pnpm --filter @friday/mcp-server test passes"
       ],
       "scope": {
-        "write": [
-          "packages/mcp-server/src/tools.ts",
-          "tests/mcp/friday-mcp.test.ts",
-          "docs/segments/S05-state-knowledge.md"
-        ],
+        "write": ["packages/mcp-server/src/tools.ts", "tests/mcp/friday-mcp.test.ts"],
         "read": [
           "packages/mcp-server/**",
           "packages/protocol/**",
           "packages/sdk/**",
           "tests/mcp/**",
-          "tests/helpers/**",
-          "docs/segments/S05-state-knowledge.md"
+          "tests/helpers/**"
         ]
       },
       "required": [
         "packages/mcp-server/src/tools.ts",
         "packages/protocol/src/methods.ts",
-        "docs/segments/S05-state-knowledge.md",
+        "packages/sdk/src/config.ts",
         "tests/mcp/friday-mcp.test.ts"
       ],
       "forbidden": ["apps/**", "packages/planner/**", "packages/state/**"]
@@ -38,14 +33,14 @@
       "description": "The per-delivery table of `friday messages show` gets a summary line with how many deliveries ended dead (delivered too often without an acknowledgement) and how many expired.",
       "acceptance_criteria": ["friday messages show prints the summary line", "pnpm --filter @friday/cli test passes"],
       "scope": {
-        "write": ["apps/cli/src/messages.ts", "docs/segments/S05-state-knowledge.md"],
-        "read": ["apps/cli/**", "packages/protocol/**", "docs/segments/S05-state-knowledge.md"]
+        "write": ["apps/cli/src/messages.ts"],
+        "read": ["apps/cli/**", "packages/protocol/**", "tests/integration/messaging.test.ts"]
       },
       "required": [
         "apps/cli/src/messages.ts",
         "apps/cli/src/output.ts",
         "packages/protocol/src/api.ts",
-        "docs/segments/S05-state-knowledge.md"
+        "tests/integration/messaging.test.ts"
       ],
       "forbidden": ["apps/ui/**", "apps/desktop/**", "packages/planner/**", "packages/state/**"]
     },
@@ -85,16 +80,12 @@
         "pnpm --filter @friday/policy test passes"
       ],
       "scope": {
-        "write": [
-          "packages/policy/src/project-policy.ts",
-          "packages/policy/src/paths.ts",
-          "docs/segments/S06-policy-execution.md"
-        ],
+        "write": ["packages/policy/src/project-policy.ts", "packages/policy/src/paths.ts"],
         "read": [
           "packages/policy/**",
           "apps/daemon/src/policy.ts",
           "packages/adapters/claude/src/hooks/**",
-          "docs/segments/S06-policy-execution.md"
+          "docs/SECURITY.md"
         ]
       },
       "required": [
@@ -102,7 +93,7 @@
         "packages/policy/src/paths.ts",
         "apps/daemon/src/policy.ts",
         "packages/adapters/claude/src/hooks/router.ts",
-        "docs/segments/S06-policy-execution.md"
+        "docs/SECURITY.md"
       ],
       "forbidden": ["apps/ui/**", "apps/desktop/**", "packages/planner/**", "packages/state/**"]
     },
@@ -115,21 +106,15 @@
         "the integration suite's daemon tests pass"
       ],
       "scope": {
-        "write": ["apps/daemon/src/app.ts", "packages/mcp-server/src/session.ts", "docs/reference/protocol.md"],
-        "read": [
-          "apps/daemon/**",
-          "packages/mcp-server/**",
-          "packages/state/**",
-          "packages/protocol/**",
-          "docs/reference/protocol.md"
-        ]
+        "write": ["apps/daemon/src/app.ts", "packages/mcp-server/src/session.ts"],
+        "read": ["apps/daemon/**", "packages/mcp-server/**", "packages/state/**", "packages/protocol/**"]
       },
       "required": [
         "apps/daemon/src/app.ts",
         "apps/daemon/src/rpc.ts",
         "packages/state/src/queries.ts",
         "packages/mcp-server/src/session.ts",
-        "docs/reference/protocol.md"
+        "packages/protocol/src/api.ts"
       ],
       "forbidden": ["apps/ui/**", "apps/desktop/**", "packages/planner/**"]
     },
@@ -139,12 +124,11 @@
       "description": "The usage table's READS W/R column is followed by the whole-file share as a percentage, null-safe: an attempt whose host reads Friday does not see shows a dash.",
       "acceptance_criteria": ["friday usage shows the percentage", "tests/integration/usage.test.ts passes"],
       "scope": {
-        "write": ["apps/cli/src/usage.ts", "docs/TESTING.md"],
+        "write": ["apps/cli/src/usage.ts"],
         "read": [
           "apps/cli/**",
           "packages/state/src/usage.ts",
           "packages/protocol/**",
-          "docs/TESTING.md",
           "tests/integration/usage.test.ts"
         ]
       },
@@ -152,7 +136,7 @@
         "apps/cli/src/usage.ts",
         "packages/state/src/usage.ts",
         "packages/protocol/src/api.ts",
-        "docs/TESTING.md",
+        "apps/cli/src/usage.test.ts",
         "tests/integration/usage.test.ts"
       ],
       "forbidden": ["apps/ui/**", "apps/desktop/**", "packages/planner/**"]
@@ -187,14 +171,14 @@
       ],
       "scope": {
         "write": ["packages/code-graph/src/**"],
-        "read": ["packages/code-graph/**", "docs/segments/S08-code-graph.md"]
+        "read": ["packages/code-graph/**"]
       },
       "required": [
         "packages/code-graph/src/extract.ts",
         "packages/code-graph/src/resolve.ts",
         "packages/code-graph/src/graph.ts",
         "packages/code-graph/src/languages.ts",
-        "docs/segments/S08-code-graph.md"
+        "packages/code-graph/src/resolve.test.ts"
       ],
       "forbidden": ["apps/**", "packages/planner/**", "packages/state/**"]
     },
@@ -205,13 +189,13 @@
       "acceptance_criteria": ["the identity's counts are tested", "pnpm --filter @friday/git test passes"],
       "scope": {
         "write": ["packages/git/src/root.ts"],
-        "read": ["packages/git/**", "packages/context/src/compile.ts", "docs/segments/S07-git-verification-recovery.md"]
+        "read": ["packages/git/**", "packages/context/src/compile.ts"]
       },
       "required": [
         "packages/git/src/root.ts",
         "packages/git/src/status.ts",
         "packages/context/src/compile.ts",
-        "docs/segments/S07-git-verification-recovery.md"
+        "packages/git/src/git.test.ts"
       ],
       "forbidden": ["apps/**", "packages/planner/**", "packages/state/**"]
     },
@@ -222,14 +206,14 @@
       "acceptance_criteria": ["the panel's unit tests cover the filter", "pnpm --filter @friday/ui test passes"],
       "scope": {
         "write": ["apps/ui/src/panels/agents-panel.ts"],
-        "read": ["apps/ui/**", "packages/protocol/**", "docs/frontend/**"]
+        "read": ["apps/ui/**", "packages/protocol/**"]
       },
       "required": [
         "apps/ui/src/panels/agents-panel.ts",
         "apps/ui/src/panels/common.ts",
         "apps/ui/src/shell/context.ts",
         "apps/ui/src/model/status.ts",
-        "docs/frontend/PLAN.md"
+        "apps/ui/src/panels/agents-panel.test.ts"
       ],
       "forbidden": ["apps/daemon/**", "apps/desktop/**", "packages/planner/**", "packages/state/**"]
     },
@@ -243,7 +227,7 @@
         "read": [
           "packages/adapters/claude/**",
           "packages/state/src/service.ts",
-          "docs/segments/S05-state-knowledge.md",
+          "packages/mcp-server/src/tools.ts",
           "tests/hooks/**"
         ]
       },
@@ -251,7 +235,7 @@
         "packages/adapters/claude/src/hooks/router.ts",
         "packages/adapters/claude/src/hooks/types.ts",
         "packages/state/src/service.ts",
-        "docs/segments/S05-state-knowledge.md",
+        "packages/mcp-server/src/tools.ts",
         "tests/hooks/router.test.ts"
       ],
       "forbidden": ["apps/ui/**", "apps/desktop/**", "packages/planner/**"]
@@ -265,14 +249,14 @@
         "pnpm --filter @friday/state test passes"
       ],
       "scope": {
-        "write": ["packages/state/src/service.ts", "docs/segments/S05-state-knowledge.md"],
-        "read": ["packages/state/**", "packages/protocol/**", "docs/segments/S05-state-knowledge.md"]
+        "write": ["packages/state/src/service.ts"],
+        "read": ["packages/state/**", "packages/protocol/**"]
       },
       "required": [
         "packages/state/src/service.ts",
         "packages/state/src/queries.ts",
         "packages/protocol/src/envelope.ts",
-        "docs/segments/S05-state-knowledge.md"
+        "packages/state/src/messaging.test.ts"
       ],
       "forbidden": ["apps/**", "packages/code-graph/**", "packages/planner/**"]
     },
@@ -285,14 +269,14 @@
         "pnpm --filter @friday/sdk test passes"
       ],
       "scope": {
-        "write": ["packages/sdk/src/config.ts", "docs/segments/S11-master-brain.md"],
-        "read": ["packages/sdk/**", "docs/segments/S11-master-brain.md"]
+        "write": ["packages/sdk/src/config.ts"],
+        "read": ["packages/sdk/**", "docs/SECURITY.md"]
       },
       "required": [
         "packages/sdk/src/config.ts",
         "packages/sdk/src/provider-trust.ts",
         "packages/sdk/src/sdk.test.ts",
-        "docs/segments/S11-master-brain.md"
+        "docs/SECURITY.md"
       ],
       "forbidden": ["apps/**", "packages/code-graph/**", "packages/planner/**"]
     },
@@ -310,15 +294,14 @@
           "packages/verification/**",
           "apps/daemon/src/verify.ts",
           "apps/daemon/src/execution.ts",
-          "packages/policy/src/paths.ts",
-          "docs/segments/S07-git-verification-recovery.md"
+          "packages/policy/src/paths.ts"
         ]
       },
       "required": [
         "packages/verification/src/analysis.ts",
         "apps/daemon/src/verify.ts",
         "packages/policy/src/paths.ts",
-        "docs/segments/S07-git-verification-recovery.md"
+        "packages/verification/src/analysis.test.ts"
       ],
       "forbidden": ["apps/ui/**", "apps/desktop/**", "packages/planner/**"]
     },

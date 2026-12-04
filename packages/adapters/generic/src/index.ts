@@ -357,8 +357,18 @@ export class GenericHarnessClient {
   }
 }
 
-export { cleanSummary, FINAL_SCHEMA, type Final, type FinalCheck, parseFinal, STRICT_FINAL_SCHEMA } from './final.js';
+export {
+  answerOf,
+  cleanSummary,
+  FINAL_SCHEMA,
+  type Final,
+  type FinalCheck,
+  MAX_ANSWER,
+  parseFinal,
+  STRICT_FINAL_SCHEMA,
+} from './final.js';
 export { classifyHostFailure, type HostFailureSite, retryAfterSeconds } from './host-failure.js';
+export { AppServerError, JsonRpcLines, type JsonRpcLinesOptions, MethodNotFound } from './json-rpc-lines.js';
 export {
   AttemptStops,
   type KeptEvent,

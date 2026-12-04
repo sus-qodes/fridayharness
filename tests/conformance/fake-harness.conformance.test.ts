@@ -7,7 +7,7 @@ const ws = useTestWorkspace();
 
 runHarnessConformance('FakeHarness (generic adapter over HTTP)', async () => {
   const clock = new FakeClock(new Date().toISOString());
-  const td = await startTestDaemon(ws(), { clock });
+  const td = await startTestDaemon(ws(), { clock, git: true });
   return {
     td,
     clock,

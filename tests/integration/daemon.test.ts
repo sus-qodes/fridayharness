@@ -264,6 +264,7 @@ describe('a run that never started', () => {
     ws().track({ close: () => fake?.close() });
     const t = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'never starts',
+      kind: 'research',
       ready: true,
     });
     await td.operator.post(td.operator.projectPath(`/tasks/${t.task_id}/assign`), { agent_key: 'dev-1' });

@@ -3,10 +3,21 @@
  * routed, binding where the harness applies models and advisory where it does not; a human's pin
  * wins; the model that ran is recorded; verified outcomes become evidence.
  */
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
+import { writeHostModels } from '@friday/daemon';
 import { FakePlannerModel } from '@friday/planner';
-import type { RunView, TaskRoleDecisionView, TaskStartParams, TaskView } from '@friday/protocol';
+import type {
+  RunView,
+  TaskRoleDecisionView,
+  TaskStartParams,
+  TaskView,
+  UiSnapshot,
+  WorkerRoutingPreview,
+  WorktreeView,
+} from '@friday/protocol';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeSession } from '../helpers/claude-session.js';
@@ -31,6 +42,37 @@ const inspect = (td: TestDaemon, id: string) =>
   td.operator.get<{ task: TaskView; runs: RunView[] }>(td.operator.projectPath(`/tasks/${id}`));
 
 describe('model routing', () => {
+  it('uses the worker preference shown in Settings in the managed task start', async () => {
+    const td = await startTestDaemon(ws(), { git: true });
+    const op = td.operator;
+    const fake = await FakeHarness.connect(td, {
+      vendor: 'codex',
+      agentKey: 'codex-worker',
+      capabilities: { task_start: true, model_control: 'set', effort_control: 'task', models: ['openai/gpt-6.1-sol'] },
+    });
+    const selected = { model: 'openai/gpt-6.1-sol', effort: 'high' };
+    const updated = await op.post<{ workers: WorkerRoutingPreview[] }>(op.projectPath('/routing/preferences'), {
+      role: 'backend_engineer',
+      preference: selected,
+    });
+    expect(updated.workers.find((entry) => entry.role === 'backend_engineer')).toMatchObject({
+      ...selected,
+      connection: 'codex',
+      personal: selected,
+    });
+    const task = await op.post<TaskView>(op.projectPath('/tasks'), {
+      summary: 'Update the checkout calculation',
+      kind: 'implementation',
+      scope: { write: ['src/**'], read: [] },
+      ready: true,
+    });
+    await op.post(op.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'codex-worker' });
+    expect((await fake.waitFor('task.start', 30_000)).params).toMatchObject({
+      ...selected,
+      model_binding: true,
+    });
+  }, 120_000);
+
   it('dispatches by static role registry and preserves a pin over registry rank', async () => {
     const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()] });
     // A dry run judges each candidate on its own host; this machine has seen Claude Code (ADR-0035).
@@ -87,6 +129,7 @@ describe('model routing', () => {
   it('binds a harness that applies models, advises one that does not, and follows a human pin', async () => {
     const td = await startTestDaemon(ws(), {
       git: true,
+      legacyWorkspace: true,
       extensions: [claudeCodeHooks()],
     });
     const dir = ws().projectDir;
@@ -400,6 +443,16 @@ describe('model routing', () => {
 
     // 2. An attached Claude Code session (its hooks reached Friday) chooses its own model, and no
     // model it can run is local: its claim is refused too.
+    const t2 = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Tidy the docs',
+      kind: 'docs',
+      scope: { write: ['docs/**'], read: [] },
+      ready: true,
+    });
+    const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+      td.operator.projectPath(`/tasks/${t2.task_id}/worktree`),
+      {},
+    );
     const cc = new GenericHarnessClient(td.bootstrap, {
       harness_key: `claude-code:${pid}:pid:8701`,
       vendor: 'claude-code',
@@ -411,21 +464,15 @@ describe('model routing', () => {
       capabilities: { hooks: true },
       agent_key: 'cc-1',
       role: 'developer',
-      host: { pid: 8701, session_id: 'sess-f01', cwd: ws().projectDir },
+      host: { pid: 8701, session_id: 'sess-f01', cwd: worktree.path },
     });
     await cc.register();
     await postHook(
       { url: td.url, projectId: pid, token: td.daemon.tokens.bootstrap },
       'SessionStart',
-      { session_id: 'sess-f01', cwd: ws().projectDir, hook_event_name: 'SessionStart', source: 'startup' },
+      { session_id: 'sess-f01', cwd: worktree.path, hook_event_name: 'SessionStart', source: 'startup' },
       { claudePid: 8701 },
     );
-    const t2 = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-      summary: 'Tidy the docs',
-      kind: 'docs',
-      scope: { write: ['docs/**'], read: [] },
-      ready: true,
-    });
     await expect(cc.claim({ task_id: t2.task_id })).rejects.toMatchObject({ code: 'COS-7003' });
     expect((await inspect(td, t2.task_id)).task.status).toBe('READY');
 
@@ -487,4 +534,150 @@ describe('model routing', () => {
         .filter((e) => e.task_id === t.task_id && e.kind === 'routing_violated'),
     ).toHaveLength(1);
   }, 120_000);
+
+  it('follows a person who gives a task to an agent, where the ranking alone would not start it (2026-11-17)', async () => {
+    const td = await startTestDaemon(ws(), { git: true, brain: { autoStart: false }, extensions: [claudeCodeHooks()] });
+    const pid = td.project.project_id;
+    const asked = (taskId: string) =>
+      td.daemon.state.q.escalations(pid, 'pending').filter((e) => e.task_id === taskId && e.kind === 'routing_blocked');
+    type Explained = {
+      offers: {
+        agent_key: string;
+        host: string;
+        attach_mode: string;
+        free: boolean;
+        blocked: boolean;
+        model: string | null;
+      }[];
+    };
+    const explain = (id: string) => td.operator.get<Explained>(td.operator.projectPath(`/routing/explain/${id}`));
+    // A Codex agent Friday gives its model to, and a pin of a model only Claude Code runs.
+    const codex = await FakeHarness.connect(td, {
+      vendor: 'codex',
+      agentKey: 'codex-1',
+      capabilities: { task_start: true, task_cancel: true, model_control: 'set' },
+    });
+    await td.operator.post(td.operator.projectPath('/routing/pins'), {
+      scope: 'project',
+      target: null,
+      model: 'claude-sonnet-5-5',
+      note: 'use Sonnet for everything',
+    });
+    // The role is one the ranking does not know.
+    const t = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Build the settings page',
+      kind: 'implementation',
+      role: 'fullstack',
+      scope: { write: ['src/**'], read: [] },
+      ready: true,
+    });
+    // Before anyone decides: the dry run is blocked, and the card is told where it could run.
+    const before = await explain(t.task_id);
+    expect(before.offers).toEqual([
+      {
+        agent_key: 'codex-1',
+        host: 'codex',
+        attach_mode: 'spawn',
+        free: true,
+        blocked: false,
+        model: 'openai/gpt-6.1-sol',
+        reason: expect.stringContaining('a person gave this task to this agent'),
+      },
+    ]);
+    // A person gives it to Codex: it starts there, with the model the ranking has for Codex, and
+    // the pin it cannot run is set aside and said.
+    const r = await td.operator.post<{ mode: string }>(td.operator.projectPath(`/tasks/${t.task_id}/assign`), {
+      agent_key: 'codex-1',
+    });
+    expect(r.mode).toBe('assigned');
+    const start = (await codex.waitFor('task.start', 30_000)).params as TaskStartParams;
+    expect(start).toMatchObject({ task_id: t.task_id, model: 'openai/gpt-6.1-sol', model_binding: true });
+    const [decision] = td.daemon.state.q.routingDecisions(pid, { task_id: t.task_id, limit: 1 });
+    expect(decision).toMatchObject({ source: 'registry', model: 'openai/gpt-6.1-sol' });
+    expect(decision?.reason_codes).toEqual(
+      expect.arrayContaining(['pin.set_aside.assignment', 'role.assumed', 'assignment.human']),
+    );
+    expect(decision?.reason).toContain('the pin of claude-sonnet-5-5 is set aside');
+    expect(asked(t.task_id)).toEqual([]);
+    // The board says why, in words (2026-11-18): the person chose the agent, Friday the model.
+    const board = await td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));
+    expect(board.tasks.find((x) => x.task_id === t.task_id)?.why).toEqual({
+      agent_key: 'codex-1',
+      agent: 'you gave it this task',
+      model: 'openai/gpt-6.1-sol',
+      model_reason: "Friday's choice for this kind of work",
+    });
+
+    // The same task left to Friday is not started on Codex: the pin holds for what nobody assigned.
+    const loose = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Tidy the settings page',
+      kind: 'implementation',
+      scope: { write: ['src/**'], read: [] },
+      ready: true,
+    });
+    expect((await explain(loose.task_id)).offers[0]).toMatchObject({
+      agent_key: 'codex-1',
+      free: false,
+      blocked: false,
+    });
+    expect(td.daemon.state.q.task(pid, loose.task_id).status).toBe('READY');
+
+    // Reserved for a busy agent at a person's word: it starts there once the agent is free.
+    const kept = await td.operator.post<{ mode: string }>(td.operator.projectPath(`/tasks/${loose.task_id}/assign`), {
+      agent_key: 'codex-1',
+    });
+    expect(kept.mode).toBe('reserved');
+    expect(td.daemon.state.q.task(pid, loose.task_id)).toMatchObject({
+      reserved_for_agent_key: 'codex-1',
+      reserved_by: 'human',
+    });
+  }, 120_000);
+
+  it('lists the models Antigravity offers on this computer, and drops one it no longer offers (2026-12-03)', async () => {
+    const td = await startTestDaemon(ws(), { git: true });
+    type Models = { models: { id: string; vendors: string[]; notes: string | null }[] };
+    const models = () => td.operator.get<Models>(td.operator.projectPath('/models'));
+    const pinModel = (model: string) =>
+      td.operator.post(td.operator.projectPath('/routing/pins'), { scope: 'kind', target: 'implementation', model });
+    // Its own choice is always there; nothing Antigravity offers is, until it was read.
+    const before = await models();
+    expect(before.models.find((m) => m.id === 'antigravity-default')?.vendors).toEqual(['antigravity']);
+    expect(before.models.some((m) => m.id.startsWith('gemini-4-hydrogen'))).toBe(false);
+
+    // As the agent launcher saves `agy models`: an id that could pass as an option is left out.
+    writeHostModels(
+      td.daemon.privateDir,
+      'antigravity',
+      [
+        { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+        { id: '--dangerous', label: 'not a model' },
+      ],
+      '2026-12-03T10:00:00.000Z',
+    );
+    const read = await models();
+    expect(read.models.find((m) => m.id === 'gemini-4-hydrogen-high')).toMatchObject({
+      vendors: ['antigravity'],
+      notes: 'Gemini 4 Hydrogen (High): offered by Antigravity on this computer',
+    });
+    expect(read.models.some((m) => m.id === '--dangerous')).toBe(false);
+    await expect(pinModel('gemini-4-hydrogen-high')).resolves.toBeTruthy();
+
+    // Google renamed it: the next list no longer has it, so it can no longer be picked.
+    writeHostModels(
+      td.daemon.privateDir,
+      'antigravity',
+      [{ id: 'gemini-5-helium-high', label: 'Gemini 5 Helium (High)' }],
+      '2026-12-04T10:00:00.000Z',
+    );
+    const renamed = await models();
+    expect(renamed.models.some((m) => m.id === 'gemini-4-hydrogen-high')).toBe(false);
+    expect(renamed.models.some((m) => m.id === 'gemini-5-helium-high')).toBe(true);
+    await expect(pinModel('gemini-4-hydrogen-high')).rejects.toMatchObject({ code: expect.any(String) });
+
+    // A damaged file is no list: the catalog stays as it is.
+    writeFileSync(path.join(td.daemon.privateDir, 'host-models.json'), '{not json');
+    const damaged = await models();
+    expect(damaged.models.some((m) => m.id === 'antigravity-default')).toBe(true);
+    expect(damaged.models.some((m) => m.id === 'gemini-5-helium-high')).toBe(false);
+  }, 60_000);
 });

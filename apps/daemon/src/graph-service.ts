@@ -3,6 +3,7 @@ import {
   buildGraph,
   type CodeGraph,
   type FactsCache,
+  isFridayOwn,
   type MerkleStore,
   openFactsCache,
   openMerkleStore,
@@ -56,7 +57,13 @@ export class GraphService {
       // Most recently used last.
       this.#roots.delete(key);
     } else {
-      e = { root: GitRoot.open(root) };
+      const entry: RootGraph = {
+        root: GitRoot.open(root).catch((error: unknown) => {
+          if (this.#roots.get(key) === entry) this.#roots.delete(key);
+          throw error;
+        }),
+      };
+      e = entry;
     }
     this.#roots.set(key, e);
     while (this.#roots.size > (this.opts.maxRoots ?? 16)) {
@@ -88,29 +95,8 @@ export class GraphService {
       await e.building.promise;
       return this.graph(root, undefined, build);
     }
-    // The Merkle tree (ADR-0037 §2): a stat per file, nothing read when nothing changed. When git
-    // could not vouch for the checkout, an unchanged tree keeps the last graph, and a changed one
-    // says which files to read again.
-    const files = await git.files();
-    const scan = await this.merkle().scan(git.root, files);
-    if (e.latest && e.latest.treeHash === scan.root_hash && identity.basis !== 'content') return e.latest;
-    // The last graph of this checkout is the starting point: files git says are unchanged keep
-    // their facts, and only the changed ones are read again (ADR-0020, amendment of 2026-10-20).
-    const previous = e.latest;
-    const changedPaths = previous && previous.treeHash === scan.previous_root_hash ? scan.changed : null;
-    const promise = (this.opts.build ?? buildGraph)(git, {
-      cache: this.cache(),
-      identity,
-      files,
-      changedPaths,
-      treeHash: scan.root_hash,
-      ...(previous ? { previous } : {}),
-      ...(build.onProgress ? { onProgress: build.onProgress } : {}),
-    }).then((graph) => {
-      // The keyword index follows the graph (ADR-0037 §2).
-      this.index().replace(git.root, graph);
-      return graph;
-    });
+    // Reserve the build before listing files so an open graph drawer can join the background build.
+    const promise = this.buildCheckout(e, git, identity, build);
     e.building = { promise };
     try {
       e.latest = await promise;
@@ -118,6 +104,31 @@ export class GraphService {
     } finally {
       if (e.building?.promise === promise) e.building = undefined;
     }
+  }
+
+  private async buildCheckout(
+    entry: RootGraph,
+    git: GitRoot,
+    identity: SourceIdentity,
+    build: { onProgress?: BuildOptions['onProgress'] },
+  ): Promise<CodeGraph> {
+    // The Merkle tree keeps facts for unchanged files even when Git has approximate source identity.
+    const files = (await git.files()).filter((f) => !isFridayOwn(f));
+    const scan = await this.merkle().scan(git.root, files);
+    const previous = entry.latest;
+    if (previous?.treeHash === scan.root_hash && identity.basis !== 'content') return previous;
+    const changedPaths = previous?.treeHash === scan.previous_root_hash ? scan.changed : null;
+    const graph = await (this.opts.build ?? buildGraph)(git, {
+      cache: this.cache(),
+      identity,
+      files,
+      changedPaths,
+      treeHash: scan.root_hash,
+      ...(previous ? { previous } : {}),
+      ...(build.onProgress ? { onProgress: build.onProgress } : {}),
+    });
+    this.index().replace(git.root, graph);
+    return graph;
   }
 
   /** Keyword search over a checkout's symbols and files (BM25), the main checkout's by default. */
@@ -169,7 +180,11 @@ export function query(g: CodeGraph, rawPath: string, depth: number) {
   const file = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
   const node = g.nodes.get(file);
   if (!node) {
-    throw new FridayError('invalid_request', `${file} is not in the code graph (only TS/JS files git sees are)`);
+    // The words the interface recognises: "is not in the code graph" (2026-11-18).
+    throw new FridayError(
+      'invalid_request',
+      `${file} is not in the code graph of your project folder (it holds the TypeScript and JavaScript files git sees there)`,
+    );
   }
   return {
     version: g.version,

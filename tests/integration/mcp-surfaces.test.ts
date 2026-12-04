@@ -7,7 +7,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { GenericHarnessClient } from '@friday/adapter-generic';
 import { createFridayTools, type FridaySession } from '@friday/mcp-server';
-import type { LearningProposalView, OperationResult, TaskStartParams, TaskView } from '@friday/protocol';
+import type { LearningProposalView, OperationResult, TaskStartParams, TaskView, WorktreeView } from '@friday/protocol';
 import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli, REPO_ROOT } from '../helpers/cli.js';
@@ -74,6 +74,14 @@ async function agentOnTask(td: TestDaemon, summary: string, n: number) {
   return { client: fake.client, task, run_id: start.run_id };
 }
 
+async function attachBackend(td: TestDaemon, task: TaskView) {
+  const { worktree } = await td.operator.post<{ worktree: WorktreeView }>(
+    td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+    {},
+  );
+  return FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend', mode: 'attach', cwd: worktree.path });
+}
+
 /** The attached-session tools over a registered client: what an MCP host's agent would call. */
 function toolsOver(client: GenericHarnessClient, me: Record<string, unknown> = {}) {
   const session = { ready: async () => client, me: async () => me } as unknown as FridaySession;
@@ -98,12 +106,12 @@ describe('the code graph for an agent (ADR-0038 §2)', () => {
       });
     }
     await deterministicGit(dir).commitAll('fixture-shop');
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend', mode: 'attach' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes to checkout',
       scope: { write: ['backend/**'], read: [] },
       assign_agent_key: 'be-1',
     });
+    const be = await attachBackend(td, task);
     await be.client.call('task.claim', { task_id: task.task_id });
 
     // A symbol: where it is, who calls it; the answer names the graph it describes.
@@ -277,13 +285,13 @@ describe('raw output and a lesson from a failure (ADR-0038 §3, §5)', () => {
   it('records a lesson from a failed verification with the failure Friday saw, promoted only by authority', async () => {
     const td = await startTestDaemon(ws(), { git: true, brain: false });
     const dir = ws().projectDir;
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend', mode: 'attach' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Fix migrations',
       role: 'backend',
       scope: { write: ['db/**'], read: [] },
       assign_agent_key: 'be-1',
     });
+    const be = await attachBackend(td, task);
     const claim = await be.client.claim({ task_id: task.task_id });
 
     // No failure yet: nothing to learn from.
@@ -353,23 +361,31 @@ describe('raw output and a lesson from a failure (ADR-0038 §3, §5)', () => {
 describe('symbolic patching (ADR-0039)', () => {
   it('previews, writes within the task scope, records the change, and refuses what it cannot do safely', async () => {
     const td = await startTestDaemon(ws(), { git: true });
-    const dir = ws().projectDir;
+    const projectDir = ws().projectDir;
     for (const part of ['backend', 'frontend', 'shared', 'infra', 'tsconfig.json']) {
-      cpSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'fixture-shop', part), path.join(dir, part), {
+      cpSync(path.join(REPO_ROOT, 'tests', 'fixtures', 'fixture-shop', part), path.join(projectDir, part), {
         recursive: true,
       });
     }
-    await deterministicGit(dir).commitAll('fixture-shop');
+    await deterministicGit(projectDir).commitAll('fixture-shop');
     // A spawn-style session that reports L1: its own writes are judged and recorded like a host's.
     const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend', enforcement: 'L1' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Round totals',
       scope: { write: ['backend/**'], read: [] },
-      assign_agent_key: 'be-1',
+      ready: true,
     });
-    const claim = await be.client.claim({ task_id: task.task_id });
+    await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'be-1' });
+    const start = (await be.waitFor('task.start', 30_000)).params as TaskStartParams;
+    await eventually(
+      () => taskOf(td, task.task_id),
+      (t) => t.task.status === 'RUNNING',
+      'the task to run',
+    );
+    const dir = start.working_directory;
     const file = 'backend/src/checkout.service.ts';
     const original = readFileSync(path.join(dir, file), 'utf8');
+    const projectSource = readFileSync(path.join(projectDir, file), 'utf8');
     const body = [
       'export function totalOf(request: CheckoutRequest): Money {',
       "  if (request.items.length === 0) throw new CheckoutError('cart is empty');",
@@ -402,9 +418,10 @@ describe('symbolic patching (ADR-0039)', () => {
     expect(written.status).toBe('written');
     expect(written.sha256?.after).not.toBe(written.sha256?.before);
     const after = readFileSync(path.join(dir, file), 'utf8');
-    expect(after).toContain(
-      'export function totalOf(request: CheckoutRequest): Money {\n  if (request.items.length === 0)',
+    expect(after).toMatch(
+      /export function totalOf\(request: CheckoutRequest\): Money \{\r?\n {2}if \(request\.items\.length === 0\)/,
     );
+    expect(readFileSync(path.join(projectDir, file), 'utf8')).toBe(projectSource);
     expect(after).toContain('request.items.reduce(');
     expect(after).not.toContain('mixed currencies');
     expect(after).toContain('export function checkout(request: CheckoutRequest): CheckoutResponse {');
@@ -412,7 +429,7 @@ describe('symbolic patching (ADR-0039)', () => {
       await td.operator.get<{ runs: { run_id: string; observed_paths?: string[] }[] }>(
         td.operator.projectPath(`/tasks/${task.task_id}`),
       )
-    ).runs.find((r) => r.run_id === claim.run_id);
+    ).runs.find((r) => r.run_id === start.run_id);
     expect(JSON.stringify(run)).toContain(file);
     const events = await td.operator.get<{ events: { type: string; payload: Record<string, unknown> }[] }>(
       `${td.operator.projectPath('/events')}?task=${task.task_id}&limit=200`,
@@ -445,13 +462,16 @@ describe('symbolic patching (ADR-0039)', () => {
     // Later checks start from this content.
     const after2 = both;
 
-    // Outside the task's write scope: the policy's answer, not a patch. Then the refusals.
+    // Outside the task's write scope: the policy's answer, not a patch. Since 2026-11-18 that answer
+    // is a question to the person for that one file; nothing is written meanwhile. Then the refusals.
     const outside = await be.client.call('symbol.patch', {
       path: 'shared/src/api.ts',
       symbol: 'isMoney',
       body: 'export function isMoney(x: unknown): x is Money { return true; }',
     });
-    expect(outside.status).toBe('denied');
+    expect(outside.status).toBe('approval_required');
+    expect(outside.approval_id).toMatch(/^apr_/);
+    expect(outside.reason).toContain('shared/src/api.ts is outside the files this task may change');
     expect(readFileSync(path.join(dir, 'shared/src/api.ts'), 'utf8')).toContain('isMoney');
     const moved = await be.client.call('symbol.patch', { path: file, symbol: 'totalOf', line: 17, body });
     expect(moved).toMatchObject({ status: 'refused', reason: expect.stringContaining('does not start at line 17') });
@@ -523,13 +543,13 @@ describe('the code graph answers under the recipient’s read permission (review
     mkdirSync(path.join(ws().fridayDir, 'policies'), { recursive: true });
     writeFileSync(path.join(ws().fridayDir, 'policies', 'private.yaml'), 'deny:\n  read: ["frontend/**"]\n');
     await td.operator.post(td.operator.projectPath('/policy/reload'), {});
-    const be = await FakeHarness.connect(td, { agentKey: 'be-1', role: 'backend', mode: 'attach' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
       summary: 'Add discount codes to checkout',
       // A declared read scope (ADR-0028): what it does not name is withheld, `.claude/hidden.ts` included.
       scope: { write: ['backend/**'], read: ['shared/**'] },
       assign_agent_key: 'be-1',
     });
+    const be = await attachBackend(td, task);
     await be.client.call('task.claim', { task_id: task.task_id });
     const sentinel = 'REVIEW-SENTINEL-R1';
 

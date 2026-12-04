@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { TaskView, UiLoginCode, UiSession } from '@friday/protocol';
+import type { TaskView, UiLoginCode, UiSession, WorktreeView } from '@friday/protocol';
 import type { TestWorkspace } from '@friday/test-support';
 import { expect } from 'vitest';
 import type { TestDaemon } from './daemon.js';
@@ -80,15 +80,28 @@ export async function signIn(td: TestDaemon): Promise<string> {
   return (r.json as unknown as UiSession).token;
 }
 
-/** An attached session in the main checkout holding a task, as Claude Code in the VS Code panel. */
+/** An attached session holding a task, as Claude Code in the VS Code panel. */
 export async function attachedSession(
   td: TestDaemon,
   opts: { agentKey?: string; pid?: number; sessionId?: string; summary?: string; kind?: string } = {},
 ) {
-  const dir = td.ws.projectDir;
   const pid = opts.pid ?? 8301;
   const sessionId = opts.sessionId ?? 'sess-ui';
   const agentKey = opts.agentKey ?? 'dev-1';
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: opts.summary ?? 'change the readme',
+    kind: opts.kind ?? 'docs',
+    scope: { write: ['**'], read: [] },
+    assign_agent_key: agentKey,
+  });
+  const dir = td.daemon.state.config.requireWorktreeForWrites
+    ? (
+        await td.operator.post<{ worktree: WorktreeView }>(
+          td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+          {},
+        )
+      ).worktree.path
+    : td.ws.projectDir;
   const client = new GenericHarnessClient(td.bootstrap, {
     harness_key: `claude-code:${td.project.project_id}:pid:${pid}`,
     vendor: 'claude-code',
@@ -110,12 +123,6 @@ export async function attachedSession(
     { session_id: sessionId, cwd: dir, hook_event_name: 'SessionStart', source: 'startup' },
     { claudePid: pid },
   );
-  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-    summary: opts.summary ?? 'change the readme',
-    kind: opts.kind ?? 'docs',
-    scope: { write: ['**'], read: [] },
-    assign_agent_key: agentKey,
-  });
   const claimed = await client.claim({ task_id: task.task_id });
   const pre = async (tool: string, input: Record<string, unknown>) => {
     const res = await postHook(
@@ -128,11 +135,31 @@ export async function attachedSession(
     );
     return decisionOf(res.body.hook_output);
   };
-  return { client, task, run_id: claimed.run_id, pre, dir };
+  /**
+   * The agent writes a file in its checkout through its Write tool, so Friday records it as a task change.
+   */
+  const wrote = async (rel: string, content: string | Buffer) => {
+    const file = path.join(dir, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    await postHook(
+      daemon,
+      'PostToolUse',
+      toolHook(
+        'PostToolUse',
+        'Write',
+        { file_path: file, content: String(content) },
+        { projectDir: dir, sessionId },
+        { tool_response: { filePath: file, success: true } },
+      ),
+      { claudePid: pid },
+    );
+  };
+  return { client, task, run_id: claimed.run_id, pre, wrote, dir };
 }
 
-/** Config that keeps spawned runs in the main checkout, so `task.start` is queued at once. */
-export const NO_WORKTREES = 'worktrees:\n  mode: off\n';
+/** Fixture for control and continuation tests of existing shared-checkout runs. */
+export const LEGACY_SHARED_WORKSPACE = { extraConfig: 'worktrees:\n  mode: off\n', legacyWorkspace: true };
 
 /**
  * A spawned agent driven by hand (plan M9 §5.5, §5.6): a spawn-mode harness that registers, takes a

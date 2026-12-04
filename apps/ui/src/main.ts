@@ -6,6 +6,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './styles/forms.css';
 import './styles/shell.css';
+import './styles/desktop-home.css';
 import './styles/canvas.css';
 import './styles/nodes.css';
 import './styles/drawers.css';

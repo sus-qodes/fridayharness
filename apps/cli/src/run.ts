@@ -1,7 +1,15 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { claudeEnvironment, detectClaudeCode } from '@friday/adapter-claude';
+import {
+  SPAWN_MIN as AGY_SPAWN_MIN,
+  agyModels,
+  antigravityEnvironment,
+  compareVersions as compareAgyVersions,
+  findAntigravity,
+} from '@friday/adapter-antigravity';
+import { bundledHookPath, claudeEnvironment, detectClaudeCode } from '@friday/adapter-claude';
+import { findCodex, hostEnvironment } from '@friday/adapter-codex';
 import type { Daemon, DaemonOptions } from '@friday/daemon';
 
 /** The interface's built bundle, next to the CLI in the repository (plan M9 FD-04). */
@@ -29,13 +37,41 @@ export async function runDaemon(opts: RunOptions): Promise<void> {
   // claude-code`): found as the spawn adapter finds it, run with the environment a spawned
   // session gets (the user's login, nothing of a parent session).
   const claude = detectClaudeCode();
+  // The installed Codex, for a Master Brain that plans through it (`master_brain.provider: codex`,
+  // 2026-11-23): found as the spawn adapter finds it, run with Codex's own login and none of
+  // Friday's variables.
+  const codex = findCodex().binary;
+  // The installed Antigravity CLI, for a Master Brain that plans through it (2026-12-03): 1.5.15 or
+  // newer, with its own sign-in, and Friday's hook launcher keeping each planning session read-only.
+  const agy = findAntigravity().cli;
+  const agyPlans = Boolean(agy?.version && compareAgyVersions(agy.version, AGY_SPAWN_MIN) >= 0);
+  let hookLauncher: string | null = null;
+  try {
+    hookLauncher = bundledHookPath();
+  } catch {
+    hookLauncher = null;
+  }
+  const planners = {
+    ...(claude ? { claudeCode: { command: claude.binary, env: claudeEnvironment() } } : {}),
+    ...(codex ? { codex: { command: codex, env: hostEnvironment() } } : {}),
+    ...(agy && agyPlans && hookLauncher
+      ? {
+          antigravity: {
+            command: agy.binary,
+            env: antigravityEnvironment(),
+            hookLauncher,
+            models: agyModels(agy.binary, 4_000),
+          },
+        }
+      : {}),
+  };
   let daemon: Daemon;
   daemon = await createDaemon({
     projectRoot: opts.project ?? process.cwd(),
     logToConsole: true,
     ...(opts.port !== undefined ? { port: opts.port } : {}),
     ...(opts.logLevel ? { logLevel: opts.logLevel } : {}),
-    ...(claude ? { brain: { claudeCode: { command: claude.binary, env: claudeEnvironment() } } } : {}),
+    ...(Object.keys(planners).length ? { brain: planners } : {}),
     extensions: daemonPlugins.extensions,
     ...(uiBundleDir() ? { uiDir: uiBundleDir() as string } : {}),
     ...(daemonPlugins.verify ? { verify: daemonPlugins.verify } : {}),

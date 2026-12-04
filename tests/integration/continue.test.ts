@@ -3,7 +3,14 @@ import type { ContinueResult, EscalationView, TaskView } from '@friday/protocol'
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
 import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
-import { attachedSession, NO_WORKTREES, nextMessage, noMessage, raw, spawnedSession } from '../helpers/ui.js';
+import {
+  attachedSession,
+  LEGACY_SHARED_WORKSPACE,
+  nextMessage,
+  noMessage,
+  raw,
+  spawnedSession,
+} from '../helpers/ui.js';
 
 /**
  * Spawned agents carry on after a human decides (docs/frontend/PLAN.md §5.6, FD-22), denials reach
@@ -44,7 +51,7 @@ async function blockedOnApproval(td: TestDaemon) {
 
 describe('a spawned agent after an approval decision', () => {
   it('continues in the same run and session when the request is granted', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     const s = await blockedOnApproval(td);
     await td.operator.post(td.operator.projectPath(`/approvals/${s.approvalId}/approve`), { reuse: 'once', via: 'ui' });
     const resume = await nextMessage(s.client, 'task.resume');
@@ -60,7 +67,7 @@ describe('a spawned agent after an approval decision', () => {
   });
 
   it('continues with the denial, whose reason also reaches the agent as a message', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     const s = await blockedOnApproval(td);
     await td.operator.post(td.operator.projectPath(`/approvals/${s.approvalId}/reject`), {
       via: 'ui',
@@ -109,7 +116,7 @@ describe('an attached agent after a denial', () => {
 
 describe('Continue and resume', () => {
   it('continues a spawned task that blocked while Friday was paused, once Friday resumes', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     const s = await spawnedSession(td, { hooks: true });
     await raw(td, 'POST', td.operator.projectPath('/control/pause'), { token: td.daemon.tokens.operator, body: '{}' });
     await s.client.reportResult({
@@ -127,7 +134,7 @@ describe('Continue and resume', () => {
   });
 
   it('lets a human answer and continue a spawned task, and says when an attached one must be asked in its editor', async () => {
-    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()], extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { git: true, extensions: [claudeCodeHooks()], ...LEGACY_SHARED_WORKSPACE });
     const s = await spawnedSession(td, { hooks: true });
     await s.client.reportResult({
       task_id: s.task.task_id,
@@ -168,7 +175,7 @@ describe('Continue and resume', () => {
 
 describe("an agent's own question", () => {
   it('continues the spawned agent that waited for the answer, with the answer', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE });
     const s = await spawnedSession(td, { hooks: true });
     const asked = (await s.client.escalate({
       task_id: s.task.task_id,
@@ -192,7 +199,8 @@ describe("an agent's own question", () => {
   });
 
   it('does not restart a later run when a question of an earlier run is answered (review M9i)', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    // The task comes back and is given out by hand here, not by delegation.
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE, brain: { autoStart: false } });
     const s = await spawnedSession(td, { hooks: true });
     const asked = (await s.client.escalate({
       task_id: s.task.task_id,
@@ -232,7 +240,7 @@ describe("an agent's own question", () => {
 
   it('sends a resume held through a pause longer than its expiry once Friday resumes (review M9i)', async () => {
     const clock = new FakeClock(new Date().toISOString());
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES, clock });
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE, clock });
     const s = await blockedOnApproval(td);
     const op = (route: string) =>
       raw(td, 'POST', td.operator.projectPath(route), { token: td.daemon.tokens.operator, body: '{}' });
@@ -248,7 +256,8 @@ describe("an agent's own question", () => {
 
 describe("Friday's own questions", () => {
   it('settles a recovery question when a human performs a recovery action', async () => {
-    const td = await startTestDaemon(ws(), { extraConfig: NO_WORKTREES });
+    // The task comes back and is given out by hand here, not by delegation.
+    const td = await startTestDaemon(ws(), { ...LEGACY_SHARED_WORKSPACE, brain: { autoStart: false } });
     const s = await spawnedSession(td, { hooks: true });
     await s.client.reportError({
       task_id: s.task.task_id,

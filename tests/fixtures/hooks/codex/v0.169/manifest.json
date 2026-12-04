@@ -1,0 +1,21 @@
+{
+  "host": "codex",
+  "host_version": "0.169",
+  "os": "any",
+  "written_at": "2026-12-03",
+  "recorded": false,
+  "source": "Written by hand from Codex's documented hook input and replies (learn.chatgpt.com/docs/hooks, read 2026-12-03), not recorded from a run. Replace with recordings after the live check.",
+  "fixtures": [
+    "PostToolUse.bash",
+    "PreToolUse.apply_patch",
+    "PreToolUse.apply_patch.move",
+    "PreToolUse.bash",
+    "PreToolUse.mcp",
+    "PreToolUse.mcp-friday",
+    "PreToolUse.update_plan",
+    "SessionEnd",
+    "SessionStart",
+    "Stop",
+    "UserPromptSubmit"
+  ]
+}

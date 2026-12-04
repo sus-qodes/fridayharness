@@ -1,0 +1,246 @@
+.dt-home {
+  height: 100%;
+  overflow: auto;
+  padding: clamp(20px, 5vw, 68px);
+  background: var(--bg-canvas);
+}
+
+.dt-home-content {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.dt-home-header,
+.dt-home-actions,
+.dt-home-row,
+.dt-home-recent,
+.dt-home-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dt-home-header {
+  margin-bottom: 24px;
+}
+
+.dt-home-header h1 {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 34px);
+}
+
+.dt-home-header h1:focus {
+  outline: none;
+}
+
+.dt-home-actions {
+  flex-wrap: wrap;
+  margin-block: 16px;
+}
+
+.dt-home-panel {
+  padding: 20px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.dt-home-panel h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.dt-home-panel p,
+.dt-setup-body p,
+.dt-home-project-name small {
+  margin: 4px 0 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.dt-home-list {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.dt-home-row {
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-medium);
+}
+
+.dt-home-row > div {
+  flex: 1 1 160px;
+}
+
+.dt-home-status,
+.dt-home-toggle,
+.dt-home-missing {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.dt-home-status[data-status="ready"] {
+  color: var(--green-2);
+}
+
+.dt-home-missing summary {
+  padding-block: 8px;
+  cursor: pointer;
+}
+
+.dt-home-recent {
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-top: 1px solid var(--border-medium);
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dt-home-recent:hover:not(:disabled),
+.dt-home-recent:focus-visible {
+  background: var(--bg-surface-elevated);
+}
+
+.dt-home-recent:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.dt-home-project-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dt-home-error,
+.dt-setup-body .dt-home-error {
+  color: var(--red-text);
+}
+
+/*
+ * PC setup (setup.ts): one screen at a time. The screen scrolls on its own and the footer with
+ * Back and the main action stays in view, at the Studio's smallest size and with Windows text
+ * scaling.
+ */
+.dt-home[data-view="setup"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dt-home[data-view="setup"] .dt-home-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.dt-home[data-view="setup"] .dt-home-header {
+  margin-bottom: 12px;
+}
+
+.dt-setup {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 760px;
+}
+
+.dt-setup-progress {
+  margin-bottom: 12px;
+}
+
+.dt-setup-count {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.dt-setup-progress ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  counter-reset: dt-step;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.dt-setup-progress li {
+  counter-increment: dt-step;
+}
+
+.dt-setup-progress li::before {
+  content: counter(dt-step) ". ";
+}
+
+.dt-setup-progress li[data-state="done"]::before {
+  content: "✓ ";
+}
+
+.dt-setup-progress li[aria-current="step"] {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dt-setup-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow-wrap: anywhere;
+}
+
+.dt-setup-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+.dt-setup-title:focus {
+  outline: none;
+}
+
+.dt-setup-purpose,
+.dt-setup-note,
+.dt-setup-status {
+  margin: 4px 0 0;
+  color: var(--dim);
+}
+
+.dt-setup-body > button,
+.dt-setup-body > .pn-brain-picker,
+.dt-setup-overrides {
+  margin-top: 12px;
+}
+
+.dt-setup-route {
+  font-size: 13px;
+}
+
+.dt-setup-overrides summary {
+  padding-block: 8px;
+  cursor: pointer;
+}
+
+.dt-setup-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+}

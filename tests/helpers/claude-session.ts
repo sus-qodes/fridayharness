@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { GenericHarnessClient } from '@friday/adapter-generic';
-import type { TaskView } from '@friday/protocol';
+import type { TaskView, WorktreeView } from '@friday/protocol';
 import type { TestWorkspace } from '@friday/test-support';
 import type { TestDaemon } from './daemon.js';
 import { decisionOf, postHook, toolHook } from './hooks.js';
@@ -21,6 +21,19 @@ export async function claudeSession(
   const pid = 8600 + next;
   const sessionId = `sess-claude-${next}`;
   const agent = o.agent ?? `dev-${next}`;
+  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: o.summary ?? `work of ${agent}`,
+    scope: { write: o.write ?? ['src/**'], read: [] },
+    assign_agent_key: agent,
+  });
+  const dir = td.daemon.state.config.requireWorktreeForWrites
+    ? (
+        await td.operator.post<{ worktree: WorktreeView }>(
+          td.operator.projectPath(`/tasks/${task.task_id}/worktree`),
+          {},
+        )
+      ).worktree.path
+    : ws.projectDir;
   const client = new GenericHarnessClient(td.bootstrap, {
     harness_key: `claude-code:${td.project.project_id}:pid:${pid}`,
     vendor: 'claude-code',
@@ -32,11 +45,11 @@ export async function claudeSession(
     capabilities: { hooks: true },
     agent_key: agent,
     role: o.role ?? 'developer',
-    host: { pid, session_id: sessionId, cwd: ws.projectDir },
+    host: { pid, session_id: sessionId, cwd: dir },
   });
   await client.register();
   const daemon = { url: td.url, projectId: td.project.project_id, token: td.daemon.tokens.bootstrap };
-  const vars = { projectDir: ws.projectDir, sessionId };
+  const vars = { projectDir: dir, sessionId };
   const started = await postHook(
     daemon,
     'SessionStart',
@@ -44,11 +57,6 @@ export async function claudeSession(
     { claudePid: pid },
   );
   if (started.status !== 200) throw new Error(`SessionStart failed: ${JSON.stringify(started.body)}`);
-  const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-    summary: o.summary ?? `work of ${agent}`,
-    scope: { write: o.write ?? ['src/**'], read: [] },
-    assign_agent_key: agent,
-  });
   const claimed = await client.claim({ task_id: task.task_id });
   const pre = async (tool: string, input: Record<string, unknown>) => {
     const res = await postHook(daemon, 'PreToolUse', toolHook('PreToolUse', tool, input, vars), { claudePid: pid });
@@ -57,7 +65,7 @@ export async function claudeSession(
   };
   const edit = (target: string) =>
     pre('Edit', {
-      file_path: path.isAbsolute(target) ? target : path.join(ws.projectDir, target),
+      file_path: path.isAbsolute(target) ? target : path.join(dir, target),
       old_string: 'a',
       new_string: 'b',
     }).then((d) => d.decision);

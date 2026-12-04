@@ -1,7 +1,7 @@
 import type { DaemonContext } from '@friday/daemon';
 import { canonicalize } from '@friday/policy';
 import { type Actor, FridayError, HarnessRegisterParams, type TaskView } from '@friday/protocol';
-import { renderContextMarkdown } from '@friday/sdk';
+import { checkoutRoot, renderContextMarkdown } from '@friday/sdk';
 import type { HarnessRecord } from '@friday/state';
 import type { Hono } from 'hono';
 import { actionFromTool } from './actions.js';
@@ -17,6 +17,11 @@ interface HookBody {
   claude_pid?: number;
   host_pid?: number;
   agent_key?: string | null;
+  /**
+   * The run a spawn adapter started this session for (`FRIDAY_SPAWN_RUN`, launcher 0.3.0): the
+   * session belongs to that run's spawned harness, whatever else the hook says.
+   */
+  spawn_run?: string | null;
   local_decision?: 'deny' | null;
   /** The hook in Friday's vocabulary: Claude Code's own input, or another host's translated by its module. */
   hook: Record<string, unknown>;
@@ -31,17 +36,40 @@ interface HookBody {
     /** Stop: false where the host says the turn ended other than by the agent (a human's stop, an error). */
     stop_completed?: boolean | null;
     stop_reason?: string | null;
+    /** The checkout folder (`git rev-parse --show-toplevel`) reported by the hook launcher. */
+    cwd?: string | null;
+    /** Stop: the host's error text for a turn that ended on one. */
+    stop_error?: string | null;
   };
 }
 
 /** The router's answer: Friday's judgment, or the `allow` only Claude Code's spawned sessions get (ADR-0032 §11). */
 type Outcome = HookJudgment | { decision: 'allow'; reason: string };
 
+/** How long a session's hooks wait for its MCP server before `/friday` is left to the model. */
+export const TOOLS_STARTING_MS = 60_000;
+
+/**
+ * Whether a prompt is the `/friday` command (2026-11-19): typed as such, or as Antigravity may pass
+ * it, expanded into Friday's skill (its marker, or the sentence it opens with). In words, where the
+ * host has no /friday command (Codex, 2026-12-03): "take your Friday task", alone. Nothing else counts.
+ */
+export function isFridayCommand(prompt: string): boolean {
+  const p = prompt.trimStart();
+  return (
+    /^\/friday(\s|$)/i.test(p) ||
+    /^(?:please\s+)?take\s+(?:your|my|the)\s+(?:next\s+)?friday\s+task[.!]?\s*$/i.test(p) ||
+    p.includes('<!-- friday:skill -->') ||
+    /^The user asked you to work on their Friday task\./.test(p)
+  );
+}
+
 /**
  * Daemon routes for every host's hooks (plan M1.10, M8b.1): POST
  * /api/v1/projects/:pid/hooks/:vendor/:event with the bootstrap token, `:event` in Friday's names.
  * Friday only restricts: "allow" returns no decision, so the host's own permission rules still
- * apply. Claude Code gets its hook output (`hook_output`), as it always has; every host gets
+ * apply (Antigravity, which takes no reply without a decision, is told allow: see `saysAllow`).
+ * Claude Code gets its hook output (`hook_output`), as it always has; every host gets
  * Friday's judgment (`judgment`), which the launcher's host module turns into the host's reply.
  */
 export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
@@ -51,22 +79,90 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
 
     const hostPid = (body: HookBody) => body.host_pid ?? body.claude_pid;
     const keyFor = (vendor: HookVendor, body: HookBody) => `${vendor}:${pid}:pid:${hostPid(body)}`;
+    const hookCheckout = (hook: Record<string, unknown>, body: HookBody): string | undefined => {
+      const fromHost = typeof body.host?.cwd === 'string' && body.host.cwd ? body.host.cwd : undefined;
+      if (fromHost) return fromHost;
+      const fromHook = typeof hook.cwd === 'string' && hook.cwd ? hook.cwd : undefined;
+      return fromHook ? (checkoutRoot(fromHook) ?? fromHook) : undefined;
+    };
 
     const harnessFor = (
       vendor: HookVendor,
       hook: Record<string, unknown>,
       body: HookBody,
+      mayBind = true,
     ): HarnessRecord | undefined => {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
+      const hp = hostPid(body);
+      const agentKey = body.agent_key || state.config.defaultAgentKey;
+      // A session a spawn adapter started for a run (launcher 0.3.0): it is that run's harness's,
+      // and its hooks may arrive before the adapter bound its id (Antigravity names a conversation
+      // only as it starts). It never falls through to an attached session of the same host.
+      if (body.spawn_run) {
+        const run = state.q.findRun(body.spawn_run);
+        const spawnedBy = run ? state.q.findHarness(run.harness_id) : undefined;
+        if (!spawnedBy || spawnedBy.vendor !== vendor || spawnedBy.attach_mode !== 'spawn') return undefined;
+        if (!mayBind) return spawnedBy;
+        if (sid && run && !run.session_ref) state.noteRunSession(pid, run.run_id, spawnedBy.harness_id, sid);
+        if (sid && spawnedBy.status !== 'TERMINATED' && spawnedBy.host_session_id !== sid) {
+          state.bindSession(pid, vendor, sid, spawnedBy.harness_id, null);
+          return state.q.harness(spawnedBy.harness_id);
+        }
+        return spawnedBy;
+      }
       const bySession = sid ? state.q.harnessBySession(pid, vendor, sid) : undefined;
-      if (bySession && bySession.status !== 'TERMINATED') return bySession;
-      const byKey = hostPid(body) ? state.q.harnessByKey(pid, keyFor(vendor, body)) : undefined;
-      if (byKey || vendor === 'claude-code' || !sid) return byKey;
+      if (bySession && bySession.attach_mode === 'attach' && bySession.status !== 'TERMINATED') {
+        // The conversation outlived the session its hooks were first linked to (2026-11-17): its
+        // MCP server started again (Friday restarted, the host reloaded its servers, or MCP finished
+        // connecting after hooks arrived first) and registered a new session that no hook has reached.
+        if (
+          mayBind &&
+          vendor !== 'claude-code' &&
+          sid &&
+          (bySession.status === 'DISCONNECTED' ||
+            (vendor === 'antigravity' &&
+              (!state.q.isHarnessLive(bySession.harness_id, state.clock.now()) ||
+                (bySession.capabilities?.hooks_route === true && bySession.capabilities?.mcp_tools !== true))))
+        ) {
+          const live = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now(), {
+            cwd: hookCheckout(hook, body),
+            pid: hp,
+          });
+          if (live) {
+            state.bindSession(pid, vendor, sid, live.harness_id, null);
+            return state.q.harness(live.harness_id);
+          }
+        }
+        return bySession;
+      }
+      const rawByKey = hp ? state.q.harnessByKey(pid, keyFor(vendor, body)) : undefined;
+      const byKey = rawByKey?.attach_mode === 'attach' ? rawByKey : undefined;
+      if (byKey) {
+        if (!mayBind || vendor === 'claude-code' || !sid) return byKey;
+        const staleOrHookOnly =
+          byKey.status === 'DISCONNECTED' ||
+          !state.q.isHarnessLive(byKey.harness_id, state.clock.now()) ||
+          (byKey.capabilities?.hooks_route === true && byKey.capabilities?.mcp_tools !== true);
+        if (staleOrHookOnly) {
+          const mcp = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now(), {
+            cwd: hookCheckout(hook, body),
+            pid: hp,
+          });
+          if (mcp) {
+            state.bindSession(pid, vendor, sid, mcp.harness_id, null);
+            return state.q.harness(mcp.harness_id);
+          }
+        }
+        return byKey.status === 'DISCONNECTED' ? undefined : byKey;
+      }
+      if (!mayBind || vendor === 'claude-code' || !sid) return undefined;
       // Cursor, Antigravity and Gemini CLI run hooks through a shell, so a hook's parent is never
       // the process that started the MCP server, and the server is not told the session's id: the
-      // session is the live attached one of this host and agent that no hook has reached yet.
-      const agentKey = body.agent_key || state.config.defaultAgentKey;
-      const mcp = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now());
+      // session is the live attached one of this host, checkout and agent that no hook has reached yet.
+      const mcp = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now(), {
+        cwd: hookCheckout(hook, body),
+        pid: hp,
+      });
       if (!mcp) return undefined;
       state.bindSession(pid, vendor, sid, mcp.harness_id, null);
       return state.q.harness(mcp.harness_id);
@@ -81,7 +177,9 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
       const hostVersion = typeof body.host?.version === 'string' && body.host.version ? body.host.version : undefined;
       const hp = hostPid(body);
-      if (!h && hp) {
+      const cwd = hookCheckout(hook, body);
+      // A spawned session is its run's harness's or nobody's: never an attached one registered here.
+      if (!h && hp && !body.spawn_run) {
         // The hook can arrive before the MCP server registered; register the same harness key it will use.
         state.registerHarness(
           pid,
@@ -97,7 +195,11 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
             // Another host's MCP server registers apart from its hooks (another parent pid): when it
             // does, it takes this session over (`hooks_route`), so the agent keeps one harness.
             capabilities: vendor === 'claude-code' ? { hooks: true } : { hooks: true, hooks_route: true },
-            host: { pid: hp, ...(sid ? { session_id: sid.slice(0, 200) } : {}) },
+            host: {
+              pid: hp,
+              ...(cwd ? { cwd: cwd.slice(0, 500) } : {}),
+              ...(sid ? { session_id: sid.slice(0, 200) } : {}),
+            },
             agent: { ...(body.agent_key ? { agent_key: body.agent_key } : {}) },
           }),
         );
@@ -116,6 +218,9 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
     const agentOf = (h: HarnessRecord | undefined) => {
       if (!h) return undefined;
       const bound = state.q.agents(pid).find((a) => a.harness_id === h.harness_id);
+      // An old or shadow Antigravity session may still send hooks. Its reports cannot speak for
+      // the primary session's task, even when both use the same configured agent name.
+      if (h.vendor === 'antigravity' && h.attach_mode === 'attach') return h.shadow ? undefined : bound;
       return bound ?? (h.requested_agent_key ? state.q.agentByKey(pid, h.requested_agent_key) : undefined);
     };
 
@@ -154,17 +259,26 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
         throw new FridayError('invalid_request', `hook event mismatch (${String(hook.hook_event_name)} vs ${event})`);
       }
       /**
+       * Antigravity takes no reply without a decision (it reads one as a denial), so there a call
+       * Friday's rules pass is answered `allow`: the owner's choice of 2026-11-16, over a prompt to
+       * the person at every such step (HookJudgment). No other host is told allow.
+       */
+      const saysAllow = vendor === 'antigravity';
+      /**
        * The reply: Claude Code's hook output as it has always been, and Friday's judgment for every
-       * host. Friday's judgment never says allow, even where Claude Code's spawned session is told so.
+       * host. Friday's judgment says allow to Antigravity alone, even where Claude Code's spawned
+       * session is told so through its own hook output.
        */
       const reply = (o: Outcome) =>
         c.json({
           ok: true,
           hook_output: claude ? claudeHookOutput(o) : null,
-          judgment: (o.decision === 'allow' ? { decision: 'none' } : o) satisfies HookJudgment,
+          judgment: (o.decision === 'allow' && !saysAllow ? { decision: 'none' } : o) satisfies HookJudgment,
         });
       const none = () => reply({ decision: 'none' });
-      const found = event === 'SessionStart' ? ensureHarness(vendor, hook, body) : harnessFor(vendor, hook, body);
+      const mayBind = vendor !== 'antigravity' || (event !== 'Stop' && event !== 'SessionEnd');
+      const found =
+        event === 'SessionStart' ? ensureHarness(vendor, hook, body) : harnessFor(vendor, hook, body, mayBind);
       // A Friday hook from this session reached the daemon: the evidence behind L1 (review F09).
       // For an attached Cursor session, the level also rests on its hooks file and the version its
       // hooks report (plan B21): read once, when the first hook arrives.
@@ -235,6 +349,57 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
           return reply({ decision: 'context', text: additionalContext });
         }
 
+        case 'UserPromptSubmit': {
+          // `/friday` with nothing to take (2026-11-19, U8/F21): it cost a model call, about 1.3k
+          // tokens, for the agent to find out and say so. Now the turn ends before the model is
+          // called, with Friday's words. Anything else, and any doubt, goes on as before.
+          const prompt = typeof hook.prompt === 'string' ? hook.prompt : '';
+          const asked = isFridayCommand(prompt);
+          // What the host passes for a slash command is not documented: recorded, so a live
+          // session shows it (the first words of a prompt that starts with "/", nothing else).
+          if (asked || prompt.trimStart().startsWith('/')) {
+            state.recordObservation(
+              pid,
+              actor,
+              'harness.prompt_seen',
+              {
+                session_id: hook.session_id ?? null,
+                friday_command: asked,
+                starts: prompt.trimStart().slice(0, 40),
+                length: prompt.length,
+              },
+              refs(null),
+            );
+          }
+          if (!asked || !agent || !harness || spawned || harness.shadow) return none();
+          if (state.q.control(pid).paused) {
+            return reply({
+              decision: 'halt',
+              text: 'Friday: Friday is paused, so no task can be taken; the model was not called. Resume Friday in its app, then type /friday again.',
+            });
+          }
+          if (state.nextTaskFor(pid, agent.agent_id)) {
+            // Something waits, but this session's Friday tools are not connected yet (2026-11-23):
+            // its hooks registered it a moment ago and its MCP server has not taken it over. The
+            // model could not claim, and in the live session it spent about 1k tokens to say "type
+            // /friday again". A session whose server never connects is left to the model after a
+            // minute, so nobody is held at this sentence.
+            const caps = harness.capabilities;
+            const young = state.clock.nowMs() - Date.parse(harness.registered_at) < TOOLS_STARTING_MS;
+            if (caps.hooks_route === true && !caps.mcp_tools && young) {
+              return reply({
+                decision: 'halt',
+                text: "Friday: Friday's tools are still starting in this session, so the model was not called. Type /friday again in a few seconds.",
+              });
+            }
+            return none();
+          }
+          return reply({
+            decision: 'halt',
+            text: `Friday: nothing waits for ${agent.agent_key} right now, so the model was not called and no tokens were used. Friday's app tells you when a task is given to this agent; type /friday then.`,
+          });
+        }
+
         case 'PreToolUse': {
           const toolName = String(hook.tool_name ?? '');
           const action = actionFromTool(toolName, (hook.tool_input as Record<string, unknown>) ?? {});
@@ -270,14 +435,17 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
           if (result.decision === 'ask' && cannotAsk) {
             return reply({
               decision: 'deny',
-              reason: `${result.reason}. A human decides this${approval_id ? ` (approval ${approval_id})` : ''}: it is declined until then. Do not try it another way; if you cannot finish without it, end as blocked and say so.`,
+              // It said "declined… end as blocked", and nothing ever said "granted" (2026-11-18):
+              // an agent whose three requests were all approved within seconds ended blocked.
+              reason: `${result.reason} The person was asked in Friday${approval_id ? ` (approval ${approval_id})` : ''}. Do not try it another way. Go on with whatever else the task needs: you get a message when they decide, and this same command passes then. If nothing else is left, end your turn and say you wait for ${approval_id ?? 'that approval'}.`,
             });
           }
           if (result.decision === 'allow') {
             // Friday decides for Claude Code's spawned session: what it allows goes ahead without a
             // prompt nobody would answer. Attached sessions: Friday only restricts, and the host's
-            // own rules still apply.
-            return decidesForHost ? reply({ decision: 'allow', reason: result.reason }) : none();
+            // own rules still apply. Antigravity is the exception (`saysAllow`): it has no reply
+            // that leaves a call to its own rules without asking its person.
+            return decidesForHost || saysAllow ? reply({ decision: 'allow', reason: result.reason }) : none();
           }
           return reply({ decision: result.decision, reason: result.reason });
         }
@@ -348,7 +516,17 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
             pid,
             actor,
             'agent.turn_ended',
-            { harness_id: harness?.harness_id ?? null, task_id: task?.task_id ?? null },
+            {
+              harness_id: harness?.harness_id ?? null,
+              task_id: task?.task_id ?? null,
+              // Why it ended, where the host says (2026-11-18): an agent its person runs stopped on
+              // "no capacity" and then on a used-up quota, and Friday went on showing it as running.
+              ...(body.host?.stop_reason ? { reason: String(body.host.stop_reason).slice(0, 80) } : {}),
+              ...(typeof body.host?.stop_completed === 'boolean' ? { completed: body.host.stop_completed } : {}),
+              ...(body.host?.stop_error
+                ? { error: state.redactor.redactString(String(body.host.stop_error)).value.slice(0, 400) }
+                : {}),
+            },
             refs(task),
           );
           // A spawned session's end is its adapter's to report.
