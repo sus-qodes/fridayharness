@@ -9,7 +9,9 @@ use serde_json::Value;
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::{
-    blocking, daemon, platform_windows, settings::PcSetup, state, CmdError, GIT_DOWNLOAD, NODE_DOWNLOAD, STUDIO,
+    blocking, daemon, platform_windows,
+    settings::{PcSetup, SETUP_STEPS},
+    state, CmdError, GIT_DOWNLOAD, NODE_DOWNLOAD, STUDIO,
 };
 
 fn studio(window: &WebviewWindow) -> Result<(), CmdError> {
@@ -23,12 +25,15 @@ fn studio(window: &WebviewWindow) -> Result<(), CmdError> {
 #[tauri::command]
 pub fn pc_setup_preferences(app: AppHandle, window: WebviewWindow) -> Result<PcSetup, CmdError> {
     studio(&window)?;
-    Ok(state(&app).settings.lock().unwrap().pc_setup.clone())
+    Ok(state(&app).settings.lock().unwrap().pc_setup.clone().checked())
 }
 
 #[tauri::command]
 pub fn save_pc_setup_preferences(app: AppHandle, window: WebviewWindow, prefs: PcSetup) -> Result<(), CmdError> {
     studio(&window)?;
+    if prefs.step.as_deref().is_some_and(|s| !SETUP_STEPS.contains(&s)) {
+        return Err(CmdError::bad_request("unknown PC setup step"));
+    }
     if prefs.disabled_connections.len() > 32
         || prefs
             .disabled_connections

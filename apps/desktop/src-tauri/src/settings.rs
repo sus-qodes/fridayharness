@@ -8,11 +8,28 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// The PC setup screens in their order (2026-12-04): check this PC, connect your tools, choose
+/// Friday's brain, review worker routing.
+pub const SETUP_STEPS: [&str; 4] = ["checks", "connections", "brain", "workers"];
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PcSetup {
     pub complete: bool,
     pub disabled_connections: BTreeSet<String>,
+    /// The screen an unfinished setup resumes at, one of `SETUP_STEPS`; none (or a name this
+    /// version does not know) starts at the first.
+    pub step: Option<String>,
+}
+
+impl PcSetup {
+    /// As the Studio may read it: a step this version does not know is dropped.
+    pub fn checked(mut self) -> PcSetup {
+        if self.step.as_deref().is_some_and(|s| !SETUP_STEPS.contains(&s)) {
+            self.step = None;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -125,6 +142,7 @@ mod tests {
         s.shortcuts.insert("studio".into(), "Ctrl+Alt+Shift+S".into());
         s.pc_setup.complete = true;
         s.pc_setup.disabled_connections.insert("codex".into());
+        s.pc_setup.step = Some("brain".into());
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
         fs::write(dir.join(FILE), "{not json").unwrap();
@@ -132,5 +150,20 @@ mod tests {
         fs::write(dir.join(FILE), r#"{"show_notch": false, "unknown": 1}"#).unwrap();
         assert!(!Settings::load(&dir).show_notch);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn setup_resumes_at_a_known_screen_and_older_files_start_it_over() {
+        // A settings file from before PC setup: setup is not complete and starts at the first screen.
+        let old: Settings = serde_json::from_str(r#"{"last_project": "C:\\work\\shop", "show_notch": true}"#).unwrap();
+        assert!(!old.pc_setup.complete);
+        assert_eq!(old.pc_setup.step, None);
+        // A file from 92e2935, before the screens were saved: complete stays as it was.
+        let done: Settings = serde_json::from_str(r#"{"pc_setup": {"complete": true, "disabled_connections": []}}"#).unwrap();
+        assert!(done.pc_setup.complete);
+        assert_eq!(done.pc_setup.step, None);
+        let at = |step: &str| PcSetup { step: Some(step.into()), ..PcSetup::default() }.checked().step;
+        assert_eq!(at("workers").as_deref(), Some("workers"));
+        assert_eq!(at("welcome"), None);
     }
 }

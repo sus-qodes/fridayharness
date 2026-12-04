@@ -680,7 +680,7 @@ fn notify(
     if window.label() != island::LABEL {
         return Err(CmdError::bad_request("notifications come from the Notch window"));
     }
-    Ok(st.notifier.notify(&app, st.island.is_parked(), &title, &body))
+    Ok(st.notifier.notify(&app, st.island.is_offscreen(), &title, &body))
 }
 
 fn too_many_notifications() -> CmdError {
@@ -1406,6 +1406,7 @@ fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool) {
     let chosen = choose_project(&app, initial);
     let Some(project) = chosen else {
         set_status(&app, "no_project", None);
+        state(&app).island.set_held(&app, true);
         state(&app).choosing.store(false, Ordering::SeqCst);
         if show {
             show_studio_window(&app, None);
@@ -1417,6 +1418,8 @@ fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool) {
     };
     *state(&app).project.write().unwrap() = Some(project);
     set_status(&app, "starting", None);
+    // A project is open: the Notch may come on screen (as the tray says), drawn once Friday is ready.
+    state(&app).island.set_held(&app, false);
     state(&app).choosing.store(false, Ordering::SeqCst);
     if show {
         show_studio_window(&app, None);
@@ -1503,7 +1506,9 @@ fn switch_project(app: &AppHandle, initial: Option<PathBuf>) {
         }
     }
     set_status(app, "starting", None);
-    // Both windows hold the old project's board: they load again, and find the new one.
+    // Both windows hold the old project's board: they load again, and find the new one. The
+    // Notch's old island is forgotten first, so neither the mouse nor the shortcut acts on it.
+    st.island.page_reloads(app);
     let _ = app.emit("project-changed", json!({}));
     show_studio_window(app, None);
     ensure_daemon(app);
@@ -1614,6 +1619,12 @@ fn on_shortcut(app: &AppHandle, id: &str) {
         "studio" => show_studio_window(app, None),
         "notch" => {
             let st = state(app);
+            // Nothing is drawn yet (no project open, Friday starting, the page loading again): the
+            // Studio shows why, instead of an empty window taking the keyboard.
+            if !st.island.has_drawn() {
+                show_studio_window(app, None);
+                return;
+            }
             if st.island.is_parked() {
                 st.island.set_parked(app, false);
             }
@@ -1784,6 +1795,9 @@ pub fn run() {
                 platform_windows::keep_tool_window(platform_windows::raw_hwnd(&notch));
                 let _ = notch.set_ignore_cursor_events(true);
             }
+            // Home and PC setup have no Notch: the window waits off-screen until a project opens
+            // (a black box over the Studio before, 2026-12-04).
+            island.set_held(&handle, startup_project.is_none());
             island.set_parked(&handle, !show_notch);
             island.spawn_poll(handle.clone());
             let items = tray::build(&handle, show_notch)?;

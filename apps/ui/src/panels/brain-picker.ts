@@ -3,11 +3,15 @@ import { modelName } from '../model/models.js';
 import { button, h, replace } from '../ui/dom.js';
 import { field, select } from './common.js';
 
-/** Use the same model-first control on the PC and in project Settings. */
+/**
+ * Use the same model-first control on the PC and in project Settings. `saveLabel` names the save
+ * button where saving also moves on (PC setup's "Save and continue").
+ */
 export function brainPicker(
   models: readonly BrainCatalogEntry[],
   current: BrainChoice | null,
   save: (choice: BrainChoice) => Promise<void>,
+  { saveLabel = 'Save brain choice' }: { saveLabel?: string } = {},
 ): HTMLElement {
   const el = h('div', { class: 'pn-brain-picker' });
   if (!models.length) {
@@ -65,7 +69,7 @@ export function brainPicker(
         (options.length ? '' : 'This model has no supported planning connection here.'))
       : '';
     controls.replaceChildren(
-      button('Save brain choice', () => void submit({ model, provider }), { disabled: saving || !model || !provider }),
+      button(saveLabel, () => void submit({ model, provider }), { disabled: saving || !model || !provider }),
       ...(recommended
         ? [
             button(

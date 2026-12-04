@@ -1,77 +1,65 @@
-import type { BrainCatalogEntry, BrainChoice, WorkerRoutingPreview } from '@friday/protocol';
 import { visible } from '../model/text.js';
-import { brainPicker } from '../panels/brain-picker.js';
-import { workerPreferences } from '../panels/worker-preferences.js';
 import type { TauriCore } from '../platform/tauri-transport.js';
 import { errorDetail } from '../shell/act.js';
 import type { RecentProject } from '../shell/context.js';
 import { productMark } from '../shell/mark.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
+import {
+  desktopSetup,
+  downloadButton,
+  isSetupStep,
+  type PcChecks,
+  type PcPreferences,
+  type SetupStep,
+  type SetupView,
+} from './setup.js';
 
-interface PcPreferences {
-  complete: boolean;
-  disabled_connections: string[];
-}
-
-interface PcChecks {
-  friday_found: boolean;
-  node_version: string | null;
-  node_supported: boolean;
-  git_version: string | null;
-  storage_writable: boolean;
-  storage_free_bytes: number | null;
-}
-
-const CONNECTION_STATUS = {
-  ready: 'Ready',
-  unverified: 'Sign-in unverified',
-  setup: 'Needs setup',
-  project: 'Needs a project',
-  detected: 'Detected only',
-  missing: 'Not installed',
-};
-
-interface Connection {
-  id: string;
-  label: string;
-  status: keyof typeof CONNECTION_STATUS;
-  detail: string;
-}
-
-/** The desktop's project-free screen. The shell still owns folder picking and starting Friday. */
+/**
+ * The desktop's project-free screen: PC setup until it is finished (setup.ts), then Home with Open
+ * Folder and Recent Projects. The shell still owns folder picking and starting Friday. A project
+ * shortcut opens its project without passing here, finished setup or not.
+ */
 export function desktopHome(core: TauriCore): HTMLElement {
   const content = h('section', { class: 'dt-home-content', aria: { labelledby: 'dt-home-title' } });
   const el = h('main', { class: 'dt-home' }, content);
   let view: 'loading' | 'setup' | 'home' = 'loading';
   let prefs: PcPreferences = { complete: false, disabled_connections: [] };
+  let setup: SetupView | null = null;
+  // This PC's last checks in this run, from setup or from Home's own "Check again".
   let checks: PcChecks | null = null;
-  let connections: Connection[] = [];
-  let brainModels: BrainCatalogEntry[] = [];
-  let brain: BrainChoice | null = null;
-  type Inventory = {
-    connections: Connection[];
-    models?: BrainCatalogEntry[];
-    brain?: BrainChoice | null;
-    workers?: WorkerRoutingPreview[];
-    worker_models?: { id: string; vendors: string[] }[];
-  };
-  let workers: WorkerRoutingPreview[] = [];
-  let workerModels: NonNullable<Inventory['worker_models']> = [];
+  let checking = false;
   let recents: RecentProject[] | null = null;
-  let scanning = false;
-  let saving = false;
   let opening = false;
   let error = '';
-  let scanError = '';
 
-  function changeView(next: 'setup' | 'home', focus = false): void {
-    view = next;
+  function showSetup(start: SetupStep, focus = false): void {
+    setup?.destroy();
+    setup = desktopSetup(core, {
+      prefs,
+      start,
+      onPrefs: (next) => {
+        prefs = next;
+      },
+      onChecks: (next) => {
+        checks = next;
+      },
+      onDone: () => showHome(true),
+    });
+    view = 'setup';
     error = '';
     render();
     if (focus) content.querySelector<HTMLElement>('h1')?.focus();
-    if (view === 'setup') void scan();
-    if (view === 'home') void loadRecents();
+  }
+
+  function showHome(focus = false): void {
+    setup?.destroy();
+    setup = null;
+    view = 'home';
+    error = '';
+    render();
+    if (focus) content.querySelector<HTMLElement>('h1')?.focus();
+    void loadRecents();
   }
 
   async function loadRecents(): Promise<void> {
@@ -83,60 +71,16 @@ export function desktopHome(core: TauriCore): HTMLElement {
     render();
   }
 
-  async function scan(): Promise<void> {
-    if (scanning) return;
-    scanning = true;
-    scanError = '';
+  async function recheck(): Promise<void> {
+    if (checking) return;
+    checking = true;
     render();
     try {
       checks = await core.invoke<PcChecks>('pc_setup_checks');
-      render();
-      const inventory: Inventory =
-        checks.friday_found && checks.node_supported
-          ? await core.invoke<Inventory>('pc_setup_connections')
-          : { connections: [] };
-      connections = inventory.connections;
-      brainModels = inventory.models ?? [];
-      brain = inventory.brain ?? null;
-      workers = inventory.workers ?? [];
-      workerModels = inventory.worker_models ?? [];
-    } catch (e) {
-      scanError = errorDetail(e);
-    } finally {
-      scanning = false;
-      render();
-    }
-  }
-
-  async function save(next: PcPreferences, goHome = false): Promise<void> {
-    if (saving) return;
-    saving = true;
-    error = '';
-    render();
-    try {
-      await core.invoke('save_pc_setup_preferences', { prefs: next });
-      prefs = next;
-      if (goHome) changeView('home', true);
-      else if (!scanning && brainModels.length) void scan();
-    } catch (e) {
-      if (goHome) changeView('home', true);
-      error = errorDetail(e);
-    } finally {
-      saving = false;
-      render();
-    }
-  }
-
-  async function saveBrain(choice: BrainChoice): Promise<boolean> {
-    try {
-      await core.invoke('save_pc_brain', { ...choice });
-      brain = choice;
-      error = '';
-      return true;
     } catch (e) {
       error = errorDetail(e);
-      return false;
     } finally {
+      checking = false;
       render();
     }
   }
@@ -157,188 +101,36 @@ export function desktopHome(core: TauriCore): HTMLElement {
     }
   }
 
-  function download(tool: 'git' | 'node', label: string): HTMLButtonElement {
-    return button(label, () => {
-      void core.invoke('pc_setup_download', { tool }).catch((e: unknown) => {
-        error = errorDetail(e);
-        render();
-      });
-    });
+  function failed(detail: string): void {
+    error = detail;
+    render();
   }
 
-  function checkList(c: PcChecks): HTMLElement {
+  /** What setup found missing, with the same fix, until a check finds it fixed. */
+  function fixes(c: PcChecks): HTMLElement | null {
+    const rows: HTMLElement[] = [];
     const row = (label: string, detail: string, action?: HTMLButtonElement) =>
       h('li', { class: 'dt-home-row' }, h('div', null, h('strong', null, label), h('p', null, detail)), action);
-    const free = c.storage_free_bytes;
-    const storageSpace =
-      free === null ? '' : ` ${(free / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 })} GB free.`;
-    return h(
-      'ul',
-      { class: 'dt-home-list' },
-      row('Friday', c.friday_found ? 'Installation found.' : 'Reinstall Friday to restore the desktop runtime.'),
-      row(
-        'Node.js',
-        c.node_supported && c.node_version
-          ? c.node_version
-          : 'Install a supported Node.js release (22.18 through 26) to open projects and find tools.',
-        c.node_supported ? undefined : download('node', 'Get Node.js'),
-      ),
-      row(
-        'Git',
-        c.git_version ?? 'Install Git for code indexing and task worktrees.',
-        c.git_version ? undefined : download('git', 'Get Git'),
-      ),
-      row(
-        'Local storage',
-        (c.storage_writable
-          ? free === 0
-            ? 'Free space for Friday’s local data.'
-            : 'Friday can save local data.'
-          : 'Make Friday’s local data folder writable, then check again.') + storageSpace,
-      ),
-    );
-  }
-
-  function toolRow(tool: Connection): HTMLElement {
-    const enabled = !prefs.disabled_connections.includes(tool.id);
-    const toggle =
-      tool.status === 'ready'
-        ? h(
-            'label',
-            { class: 'dt-home-toggle' },
-            h('input', {
-              type: 'checkbox',
-              checked: enabled,
-              disabled: saving,
-              aria: { label: `Enable ${tool.label}` },
-              on: {
-                change: () =>
-                  void save({
-                    ...prefs,
-                    disabled_connections: enabled
-                      ? [...prefs.disabled_connections, tool.id]
-                      : prefs.disabled_connections.filter((id) => id !== tool.id),
-                  }),
-              },
-            }),
-            'Enable',
-          )
-        : null;
-    return h(
-      'li',
-      { class: 'dt-home-row' },
-      h('div', null, h('strong', null, tool.label), h('p', null, tool.detail)),
-      h('span', { class: 'dt-home-status', dataset: { status: tool.status } }, CONNECTION_STATUS[tool.status]),
-      toggle,
-    );
-  }
-
-  function setup(): HTMLElement {
-    const found = connections.filter((c) => c.status !== 'missing');
-    const missing = connections.filter((c) => c.status === 'missing');
-    const recommendation = brainModels.find((entry) => entry.connections.some((item) => item.ready));
-    const preferredConnection = recommendation?.connections.find((item) => item.ready);
-    return h(
-      'div',
-      { class: 'dt-home-setup' },
-      h(
-        'div',
-        { class: 'dt-home-sections' },
-        h(
-          'section',
-          { class: 'dt-home-panel' },
-          h('h2', null, 'System requirements'),
-          checks
-            ? checkList(checks)
-            : h('p', { role: 'status' }, scanning ? 'Checking this PC…' : 'Checks are unavailable.'),
+    if (!c.friday_found) rows.push(row('Friday', 'Reinstall Friday to restore the desktop runtime.'));
+    if (!c.node_supported)
+      rows.push(
+        row(
+          'Node.js',
+          'Install a supported Node.js release (22.18 through 26): Friday needs it to open a project.',
+          downloadButton(core, 'node', 'Get Node.js', failed),
         ),
-        h(
-          'section',
-          { class: 'dt-home-panel' },
-          h('h2', null, 'Coding tools'),
-          h(
-            'p',
-            { role: 'status' },
-            scanning
-              ? 'Looking for tools and existing sign-ins…'
-              : found.length
-                ? 'Ready connections are enabled by default.'
-                : 'You can open a project and connect a tool later.',
-          ),
-          scanError ? h('p', { role: 'alert' }, scanError) : null,
-          found.length ? h('ul', { class: 'dt-home-list' }, found.map(toolRow)) : null,
-          missing.length
-            ? h(
-                'details',
-                { class: 'dt-home-missing' },
-                h('summary', null, 'Tools you can install'),
-                h('ul', { class: 'dt-home-list' }, missing.map(toolRow)),
-              )
-            : null,
-        ),
-      ),
-      brainModels.length
-        ? h(
-            'section',
-            { class: 'dt-home-panel' },
-            h('h2', null, 'Friday’s brain'),
-            brainPicker(brainModels, brain, async (choice) => {
-              await saveBrain(choice);
-            }),
-          )
-        : null,
-      workers.length
-        ? h(
-            'details',
-            { class: 'dt-home-panel' },
-            h('summary', null, 'Worker recommendations'),
-            h('p', null, 'Friday uses these recommendations when you leave model and effort on Automatic.'),
-            workerPreferences(workers, workerModels, async (role, preference) => {
-              try {
-                const result = await core.invoke<Inventory>('save_pc_worker', { role, ...preference });
-                workers = result.workers ?? workers;
-                error = '';
-              } catch (e) {
-                error = errorDetail(e);
-              }
-              const panel = el.querySelector<HTMLDetailsElement>('details:has(.pn-worker-preference)');
-              render();
-              if (panel?.open) {
-                const next = el.querySelector<HTMLDetailsElement>('details:has(.pn-worker-preference)');
-                if (next) next.open = true;
-              }
-            }),
-          )
-        : null,
-      h(
-        'div',
-        { class: 'dt-home-actions' },
-        button('Check again', () => void scan(), { disabled: scanning }),
-        recommendation && preferredConnection && !brain
-          ? button(
-              'Use recommended setup',
-              () => {
-                void (async () => {
-                  if (saving) return;
-                  saving = true;
-                  render();
-                  const saved = await saveBrain({
-                    model: recommendation.model,
-                    provider: preferredConnection.provider,
-                  });
-                  saving = false;
-                  if (saved) await save({ ...prefs, complete: true }, true);
-                  else render();
-                })();
-              },
-              { disabled: scanning || saving },
-            )
-          : null,
-        button('Continue to Home', () => void save({ ...prefs, complete: true }, true), {
-          class: 'btn btn-primary',
-          disabled: saving,
-        }),
-      ),
+      );
+    if (!c.git_version)
+      rows.push(
+        row('Git', 'Install Git for code indexing and task worktrees.', downloadButton(core, 'git', 'Get Git', failed)),
+      );
+    if (!rows.length) return null;
+    return h(
+      'section',
+      { class: 'dt-home-panel', aria: { labelledby: 'dt-home-fixes' } },
+      h('h2', { id: 'dt-home-fixes' }, 'Before you open a project'),
+      h('ul', { class: 'dt-home-list' }, rows),
+      button(checking ? 'Checking…' : 'Check again', () => void recheck(), { disabled: checking }),
     );
   }
 
@@ -350,8 +142,9 @@ export function desktopHome(core: TauriCore): HTMLElement {
         'div',
         { class: 'dt-home-actions' },
         button('Open Folder', () => void open(), { class: 'btn btn-primary', disabled: opening }),
-        button('PC setup', () => changeView('setup', true), { disabled: opening }),
+        button('Review setup', () => showSetup('checks', true), { disabled: opening }),
       ),
+      checks ? fixes(checks) : null,
       h(
         'section',
         { class: 'dt-home-panel' },
@@ -389,20 +182,31 @@ export function desktopHome(core: TauriCore): HTMLElement {
   }
 
   function render(): void {
-    const active = document.activeElement;
-    const label = content.contains(active) ? (active?.getAttribute('aria-label') ?? active?.textContent) : null;
+    const active =
+      document.activeElement instanceof HTMLElement && content.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const label = active ? (active.getAttribute('aria-label') ?? active.textContent) : null;
+    el.dataset.view = view;
     replace(
       content,
       h(
         'header',
         { class: 'dt-home-header' },
         productMark(38),
-        h('h1', { id: 'dt-home-title', tabIndex: -1 }, view === 'setup' ? 'Set up Friday on this PC' : 'Friday'),
+        h(
+          'h1',
+          { id: 'dt-home-title', tabIndex: -1 },
+          view === 'setup' ? (prefs.complete ? 'Review Friday’s setup' : 'Set up Friday on this PC') : 'Friday',
+        ),
       ),
-      view === 'setup' ? setup() : view === 'home' ? home() : h('p', { role: 'status' }, 'Loading Friday…'),
+      view === 'setup' && setup ? setup.el : view === 'home' ? home() : h('p', { role: 'status' }, 'Loading Friday…'),
       error ? h('p', { class: 'dt-home-error', role: 'alert' }, error) : null,
     );
-    if (label) {
+    // An element kept across the redraw (setup's) takes the keyboard back; Home's buttons are drawn
+    // again, so the one with the same name takes it.
+    if (active && content.contains(active)) active.focus();
+    else if (label) {
       const target = [...content.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), h1')].find(
         (item) => (item.getAttribute('aria-label') ?? item.textContent) === label,
       );
@@ -414,10 +218,11 @@ export function desktopHome(core: TauriCore): HTMLElement {
   void core.invoke<PcPreferences>('pc_setup_preferences').then(
     (stored) => {
       prefs = stored ?? prefs;
-      changeView(prefs.complete ? 'home' : 'setup');
+      if (prefs.complete) showHome();
+      else showSetup(isSetupStep(prefs.step) ? prefs.step : 'checks');
     },
     (e: unknown) => {
-      changeView('setup');
+      showSetup('checks');
       error = errorDetail(e);
       render();
     },

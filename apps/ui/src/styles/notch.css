@@ -11,6 +11,16 @@
   background: transparent;
 }
 
+/*
+ * And before the island is drawn: no project open, Friday starting, the page loading again for
+ * another project. base.css paints html and body dark, which showed as a black box over the Studio
+ * at the top of the screen (2026-12-04).
+ */
+html.notch-window,
+html.notch-window body {
+  background: transparent;
+}
+
 .nt-island {
   --nt-w: 200px;
   --nt-h: 32px;

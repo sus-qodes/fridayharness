@@ -11,9 +11,12 @@ import {
   decideRoute,
   loadModelCatalog,
   mergeModels,
+  plainWorkerReason,
+  previewWorkerRoutes,
   type ReadinessEvidence,
   ROLE_REGISTRY_SOURCE,
   type RouteInput,
+  type RoutingDecision,
   type RoutingPin,
   withBenchmarkResults,
   withProjectRoleCandidates,
@@ -851,5 +854,67 @@ describe('readiness filters candidates and never reorders (ADR-0035 §2)', () =>
     const d = decideRoute(architect({ readiness: readiness([seen]) }));
     expect(d).toMatchObject({ model: 'claude-opus-5-5', selected_rank: 1 });
     expect(d.readiness[0]).toMatchObject({ dispatchable: true, reason: 'ready' });
+  });
+});
+
+describe('the worker preview in PC setup and Settings', () => {
+  const preview = (extra: Partial<Parameters<typeof previewWorkerRoutes>[0]> = {}) =>
+    previewWorkerRoutes({
+      models: catalog.models,
+      settings: DEFAULT_ROUTING,
+      pins: [],
+      role_registry: ROLE_REGISTRY_SOURCE,
+      ...extra,
+    });
+
+  it('says why each kind of task gets its model and effort in plain words', () => {
+    const workers = preview();
+    expect(workers).toHaveLength(6);
+    for (const w of workers) expect(w.reason).not.toMatch(/rank \d|for role|_engineer|registry|pin_/);
+    expect(workers.find((w) => w.role === 'system_architect')?.reason).toContain(
+      'High effort for architecture and system-wide trade-offs.',
+    );
+    // A task's own routing record keeps the technical reason.
+    expect(
+      decideRoute(base({ task: { ...base().task, role: 'system_architect' }, vendor: null, model_control: 'set' }))
+        .reason,
+    ).toMatch(/rank \d+ for role/);
+    const mine = preview({
+      personalPreference: (role) =>
+        role === 'frontend_engineer' ? { model: 'claude-sonnet-5-5', effort: 'low' } : null,
+    });
+    expect(mine.find((w) => w.role === 'frontend_engineer')?.reason).toBe(
+      'You chose this model. You chose the effort.',
+    );
+  });
+
+  it('names a model’s place in the ranking, a pin, and what cannot run', () => {
+    const d = (extra: Partial<RoutingDecision>) =>
+      ({
+        blocked: false,
+        source: 'registry',
+        pin_id: null,
+        selected_rank: 1,
+        effort: 'medium',
+        effort_reason: 'standard implementation or investigation',
+        ...extra,
+      }) as RoutingDecision;
+    expect(plainWorkerReason(d({}))).toBe(
+      'Ranked first for this kind of task. Medium effort for standard implementation or investigation.',
+    );
+    expect(plainWorkerReason(d({ selected_rank: 4 }))).toContain(
+      'Ranked fourth for this kind of task: the ones ranked above it cannot run on your tools right now.',
+    );
+    expect(plainWorkerReason(d({ selected_rank: 12 }))).toContain('Ranked number 12');
+    expect(plainWorkerReason(d({ source: 'pin', pin_id: 'pin_1', selected_rank: null }))).toContain(
+      'This project pins this model.',
+    );
+    expect(plainWorkerReason(d({ effort_reason: 'host default' }))).toContain('The tool sets the effort.');
+    expect(plainWorkerReason(d({ blocked: true, source: 'none', selected_rank: null, effort: null }))).toBe(
+      'None of your connected tools can run a model for this kind of task yet.',
+    );
+    expect(
+      plainWorkerReason(d({ blocked: true, source: 'none', pin_id: 'personal:frontend_engineer', effort: null })),
+    ).toContain('You chose a model that no connected tool can run now');
   });
 });
