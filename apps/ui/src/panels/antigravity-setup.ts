@@ -213,7 +213,7 @@ export function antigravitySetupModal(
           ),
         ),
         note(
-          `Look for ${visible(agentKey())} under Agents. It will say “Ready to take work” after Friday’s tools connect. If Antigravity is already open, reopen the project to load the setup.`,
+          `Passing setup checks confirm Friday's launcher and files work; tasks only dispatch after the live Antigravity session connects under Agents (${visible(agentKey())}) and shows “Ready to take work”. If Antigravity is already open, reopen the project to load the setup.`,
         ),
       ),
     );

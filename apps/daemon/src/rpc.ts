@@ -3,7 +3,7 @@ import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { blastRadius, type CodeGraph, languageOf, lookupSymbol, planPatch, skeletonOf } from '@friday/code-graph';
-import { GitRoot, type SourceIdentity } from '@friday/git';
+import { captureBaseline, GitRoot, type SourceIdentity } from '@friday/git';
 import {
   type Autonomy,
   type Capability,
@@ -28,6 +28,7 @@ import {
   type ResultOf,
   RpcRequest,
   type RpcResponse,
+  type RunBaseline,
   rpcError,
   rpcResult,
   type TokenClass,
@@ -700,7 +701,27 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
           throw new FridayError('token_revoked', 'this poll belongs to an expired registration');
         }
         const messages = state.pollOutbox(pid, harnessId, p.max);
-        if (messages.length > 0 || Date.now() >= deadline || deps.signal?.aborted) return { messages };
+        if (messages.length > 0 || Date.now() >= deadline || deps.signal?.aborted) {
+          for (const m of messages) {
+            if (m.method !== 'task.start' && m.method !== 'task.resume') continue;
+            const runId = typeof m.params?.run_id === 'string' ? m.params.run_id : null;
+            const run = runId ? state.q.findRun(runId) : undefined;
+            if (!run || run.branch_ref || !run.execution_root || state.q.runBaseline(run.run_id)) continue;
+            let baseline: RunBaseline;
+            try {
+              const b = await captureBaseline(run.execution_root);
+              baseline = { status: 'ready', root: b.root, head: b.head, tree: b.tree, captured_at: state.clock.now() };
+            } catch (e) {
+              baseline = {
+                status: 'unavailable',
+                reason: (e as Error).message || 'could not snapshot shared checkout before the attempt started',
+                captured_at: state.clock.now(),
+              };
+            }
+            state.recordRunBaseline(pid, { kind: 'system', id: 'friday' }, run.run_id, baseline);
+          }
+          return { messages };
+        }
         await sleep(Math.min(deps.pollIntervalMs ?? 200, Math.max(0, deadline - Date.now())));
       }
     }

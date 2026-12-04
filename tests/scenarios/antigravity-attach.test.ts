@@ -10,7 +10,7 @@
  * could complete. A person tries Antigravity itself after this passes, not instead of it.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { claudeCodeHooks } from '@friday/adapter-claude';
 import { GenericHarnessClient } from '@friday/adapter-generic';
@@ -528,5 +528,236 @@ describe('an Antigravity session that stops, or asks in its own window (2026-11-
     // It goes on (the person typed "continue" there): the board says nothing of it again.
     expect((await ag.tool('read_file', { Path: readme })).decision).toBe('allow');
     expect(await attention()).toBeNull();
+  }, 120_000);
+});
+
+describe('Antigravity receipt repair, CWD resolution, and session identity correlation (Fix 2)', () => {
+  async function connectLauncherMcp(
+    projectRoot: string,
+    opts: { spawnCwd?: string; extraEnv?: Record<string, string | undefined> } = {},
+  ) {
+    const entry = (
+      JSON.parse(text(path.join(projectRoot, '.agents', 'mcp_config.json'))) as {
+        mcpServers: { friday: { command: string; args: string[]; env: Record<string, string> } };
+      }
+    ).mcpServers.friday;
+    const rawEnv: Record<string, string | undefined> = {
+      ...entry.env,
+      FRIDAY_STATE_DIR: ws().stateDir,
+      ...opts.extraEnv,
+    };
+    const mergedEnv = hostEnv(
+      Object.fromEntries(Object.entries(rawEnv).filter((pair): pair is [string, string] => pair[1] !== undefined)),
+    );
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [path.resolve(projectRoot, entry.args[0] as string)],
+      cwd: opts.spawnCwd ?? projectRoot,
+      env: mergedEnv,
+      stderr: 'pipe',
+    });
+    const client = new Client({ name: 'antigravity', version: '1.5.24' });
+    await client.connect(transport);
+    ws().track({ close: () => client.close() });
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const res = (await client.callTool({ name, arguments: args })) as {
+        content?: { text?: string }[];
+        structuredContent?: Record<string, unknown>;
+        isError?: boolean;
+      };
+      const said = (res.content ?? []).map((c) => c.text ?? '').join('\n');
+      return { ok: !res.isError, text: said, structured: res.structuredContent ?? {} };
+    };
+    return { client, call, close: () => client.close() };
+  }
+
+  async function fireAntigravityHook(
+    projectRoot: string,
+    event: string,
+    input: Record<string, unknown> = {},
+    extraEnv: Record<string, string> = {},
+  ) {
+    const hooks = JSON.parse(text(path.join(projectRoot, '.agents', 'hooks.json'))).friday as Record<
+      string,
+      ({ command: string } & { hooks?: { command: string }[] })[]
+    >;
+    const command = hooks[event]?.[0]?.hooks?.[0]?.command ?? hooks[event]?.[0]?.command;
+    if (!command) throw new Error(`missing hook ${event}`);
+    const [, ...args] = command.split(' ');
+    return await new Promise<{ json: Record<string, unknown> }>((resolve, reject) => {
+      const child = spawn(process.execPath, args, {
+        cwd: path.join(projectRoot, '.agents'),
+        env: hostEnv({ FRIDAY_STATE_DIR: ws().stateDir, ...extraEnv }),
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8').on('data', (c: string) => {
+        stdout += c;
+      });
+      child.stderr.setEncoding('utf8').on('data', (c: string) => {
+        stderr += c;
+      });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code !== 0 || stderr) return reject(new Error(`${event}: exit ${code}: ${stderr || stdout}`));
+        resolve({ json: JSON.parse(stdout || '{}') as Record<string, unknown> });
+      });
+      child.stdin.end(
+        JSON.stringify({
+          conversationId: 'conv-fix2-default',
+          workspacePaths: [projectRoot],
+          modelName: 'gemini-3.8-flash-high',
+          lastUserInput: '/friday',
+          hookEventName: event,
+          cwd: projectRoot,
+          ...input,
+        }),
+      );
+    });
+  }
+
+  it('writes install.json during project connect and resolves project & tools regardless of host starting cwd', async () => {
+    const { root } = materializeFixtureShop(path.join(ws().root, 'shop'));
+    const receipt = path.join(ws().stateDir, 'install.json');
+    expect(existsSync(receipt)).toBe(false);
+
+    const configured = await cli(['--project', root, 'harness', 'config', 'antigravity', '--agent', 'dev-1']);
+    expect(configured.code, configured.stderr).toBe(0);
+    expect(existsSync(receipt)).toBe(true);
+    const parsed = JSON.parse(readFileSync(receipt, 'utf8')) as { mcp_server_entry: string };
+    expect(existsSync(parsed.mcp_server_entry)).toBe(true);
+
+    // Corrupt receipt, then re-connect via config -> receipt is repaired automatically.
+    unlinkSync(receipt);
+    expect(existsSync(receipt)).toBe(false);
+    const repaired = await cli(['--project', root, 'harness', 'config', 'antigravity', '--agent', 'dev-1']);
+    expect(repaired.code, repaired.stderr).toBe(0);
+    expect(existsSync(receipt)).toBe(true);
+
+    await deterministicGit(root, { startEpoch: 1_767_300_000 }).commitAll('Antigravity Fix 2');
+    const daemon = await createDaemon({
+      projectRoot: root,
+      stateDir: ws().stateDir,
+      tickMs: 0,
+      pollIntervalMs: 25,
+      extensions: [claudeCodeHooks()],
+      brain: { autoStart: false },
+    });
+    ws().track({ close: () => daemon.close('test cleanup') });
+
+    // Start launch-mcp.mjs from OUTSIDE the project cwd, with a bogus inherited FRIDAY_PROJECT_DIR and NO FRIDAY_MCP_ENTRY.
+    const outsideCwd = path.join(ws().root, 'elsewhere');
+    const mcp = await connectLauncherMcp(root, {
+      spawnCwd: ws().root,
+      extraEnv: { FRIDAY_PROJECT_DIR: outsideCwd, CLAUDE_PROJECT_DIR: outsideCwd },
+    });
+    const tools = await mcp.client.listTools();
+    expect(tools.tools.map((t) => t.name)).toContain('friday_whoami');
+    expect(tools.tools.length).toBeGreaterThanOrEqual(25);
+
+    // MCP-first registration stays L0 (policy_blocked); standalone doctor must not promote it.
+    const whoL0 = await mcp.call('friday_whoami');
+    expect(whoL0.text).toContain('Enforcement: L0');
+    const doc = await cli(['--project', root, '--json', 'harness', 'doctor', 'antigravity', '--quick']);
+    expect(doc.code).toBe(0);
+    expect((await mcp.call('friday_whoami')).text).toContain('Enforcement: L0');
+
+    // Only its own hook reaching the daemon promotes it to L1.
+    await fireAntigravityHook(root, 'SessionStart', { conversationId: 'conv-mcp-first' });
+    expect((await mcp.call('friday_whoami')).text).toContain('Enforcement: L1');
+  }, 120_000);
+
+  it('correlates hook-first, reload, new conversation, and keeps shadow / cross-checkout sessions isolated', async () => {
+    const { root } = materializeFixtureShop(path.join(ws().root, 'shop'));
+    expect((await cli(['--project', root, 'harness', 'config', 'antigravity', '--agent', 'dev-1'])).code).toBe(0);
+    await deterministicGit(root, { startEpoch: 1_767_300_000 }).commitAll('Antigravity Fix 2 session tests');
+    const daemon = await createDaemon({
+      projectRoot: root,
+      stateDir: ws().stateDir,
+      tickMs: 0,
+      pollIntervalMs: 25,
+      extensions: [claudeCodeHooks()],
+      brain: { autoStart: false },
+    });
+    ws().track({ close: () => daemon.close('test cleanup') });
+    const pid = daemon.project.project_id;
+    const td = wrap(daemon);
+
+    // 1) Hook-first -> MCP connects -> takes over conv-1 cleanly at L1.
+    await fireAntigravityHook(root, 'SessionStart', { conversationId: 'conv-hook-first' });
+    const hookHolder = daemon.state.q.harnessBySession(pid, 'antigravity', 'conv-hook-first');
+    expect(hookHolder?.capabilities?.hooks_route).toBe(true);
+
+    const mcp1 = await connectLauncherMcp(root, { extraEnv: { FRIDAY_HOST_PID: '77001' } });
+    expect((await mcp1.call('friday_whoami')).text).toContain('Enforcement: L1');
+
+    // 2) Reload: close first MCP -> start second MCP -> next prompt in same conversation binds conv-hook-first -> L1.
+    await mcp1.close();
+    for (let i = 0; i < 60; i += 1) {
+      const live = daemon.state.q
+        .harnesses(pid)
+        .filter((h) => h.vendor === 'antigravity' && h.status !== 'DISCONNECTED');
+      if (live.length === 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const mcp2 = await connectLauncherMcp(root, { extraEnv: { FRIDAY_HOST_PID: '77002' } });
+    expect((await mcp2.call('friday_whoami')).text).toContain('Enforcement: L0');
+
+    // Simultaneous shadow session opened on the same agent key must stay isolated at L0.
+    const shadow = new GenericHarnessClient(td.bootstrap, {
+      harness_key: `antigravity:${pid}:pid:990001`,
+      vendor: 'antigravity',
+      name: 'Antigravity',
+      attach_mode: 'attach',
+      project_id: pid,
+      agent_key: 'dev-1',
+      capabilities: { hooks: true, mcp_tools: true },
+      host: { pid: 990001, cwd: root },
+    });
+    const shadowReg = await shadow.register();
+    expect(shadowReg.shadow).toBe(true);
+
+    // Rebinding conv-hook-first must promote primary mcp2 to L1, NOT shadow.
+    await fireAntigravityHook(root, 'PreInvocation', {
+      conversationId: 'conv-hook-first',
+      lastUserInput: 'continue',
+      invocationNum: 0,
+    });
+    expect((await mcp2.call('friday_whoami')).text).toContain('Enforcement: L1');
+    const shadowRecord = daemon.state.q.harness(shadowReg.harness_id);
+    expect(shadowRecord.hooks_seen_at).toBeNull();
+    expect(shadowRecord.enforcement_level).toBe('L0');
+
+    // Cross-checkout session: a hook from a separate worktree cannot promote or hijack main checkout session.
+    const otherTask = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Worktree check task',
+      kind: 'docs',
+      scope: { write: ['README.md'], read: ['README.md'] },
+      assign_agent_key: 'dev-1',
+    });
+    const { worktree } = await prepareTaskWorktree(td, otherTask.task_id);
+    await mcp2.close();
+    for (let i = 0; i < 60; i += 1) {
+      const livePrimary = daemon.state.q
+        .harnesses(pid)
+        .filter(
+          (h) =>
+            h.vendor === 'antigravity' && !daemon.state.q.harness(h.harness_id).shadow && h.status !== 'DISCONNECTED',
+        );
+      if (livePrimary.length === 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const mainMcp = await connectLauncherMcp(root, { extraEnv: { FRIDAY_HOST_PID: '77003' } });
+    expect((await mainMcp.call('friday_whoami')).text).toContain('Enforcement: L0');
+
+    // Hook fires inside `worktree.path` -> must NOT bind to `mainMcp` (`host_cwd: root`).
+    await fireAntigravityHook(worktree.path, 'SessionStart', { conversationId: 'conv-worktree-only' });
+    expect((await mainMcp.call('friday_whoami')).text).toContain('Enforcement: L0');
+
+    // A new conversation in `root` itself binds to `mainMcp` and reaches L1.
+    await fireAntigravityHook(root, 'SessionStart', { conversationId: 'conv-new-root' });
+    expect((await mainMcp.call('friday_whoami')).text).toContain('Enforcement: L1');
   }, 120_000);
 });

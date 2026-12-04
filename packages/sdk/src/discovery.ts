@@ -88,7 +88,9 @@ export function checkoutRoot(start: string): string | undefined {
 }
 
 /** Finds the project root from a directory: git main worktree first, then the nearest `.friday/config.yaml`. */
-export function findProjectRoot(start: string = process.env.FRIDAY_PROJECT_DIR ?? process.cwd()): string | undefined {
+export function findProjectRoot(
+  start: string = process.env.FRIDAY_PROJECT_DIR?.trim() || process.cwd(),
+): string | undefined {
   const abs = path.resolve(start);
   const viaGit = gitMainRoot(abs);
   if (viaGit && existsSync(path.join(viaGit, FRIDAY_DIR, CONFIG_FILE))) return realpath(viaGit);
@@ -126,11 +128,12 @@ export function loadProject(start?: string): ProjectRef {
 
 /** Per-user private state directory (ADR-0008). */
 export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.FRIDAY_STATE_DIR) return path.resolve(env.FRIDAY_STATE_DIR);
+  const custom = env.FRIDAY_STATE_DIR?.trim();
+  if (custom) return path.resolve(custom);
   if (process.platform === 'win32') {
-    return path.join(env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Friday');
+    return path.join(env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local'), 'Friday');
   }
-  return path.join(env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'friday');
+  return path.join(env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), '.local', 'state'), 'friday');
 }
 
 export function privateDirFor(ref: Pick<ProjectRef, 'project_key'>, env: NodeJS.ProcessEnv = process.env): string {
@@ -214,8 +217,21 @@ export function readInstallInfo(env: NodeJS.ProcessEnv = process.env): InstallIn
   }
 }
 
-/** Where the MCP server's launcher sits inside a copy of Friday, a checkout or an installed archive. */
+/** Where the CLI and MCP server launchers sit inside a copy of Friday, a checkout or an installed archive. */
+const CLI_ENTRY_IN_COPY = ['apps', 'cli', 'bin', 'friday.mjs'];
 const MCP_ENTRY_IN_COPY = ['packages', 'mcp-server', 'bin', 'friday-mcp.mjs'];
+
+function entryInCopy(parts: readonly string[], from: string): string | undefined {
+  let dir = path.dirname(path.resolve(from));
+  for (let up = 0; up < 8; up += 1) {
+    const entry = path.join(dir, ...parts);
+    if (existsSync(entry)) return entry;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return undefined;
+}
 
 /**
  * The MCP server launcher of the copy of Friday this code runs from: the nearest folder above this
@@ -224,15 +240,45 @@ const MCP_ENTRY_IN_COPY = ['packages', 'mcp-server', 'bin', 'friday-mcp.mjs'];
  * It is the path `friday setup`, run by this copy, records as `mcp_server_entry`.
  */
 export function ownMcpEntry(from: string = fileURLToPath(import.meta.url)): string | undefined {
-  let dir = path.dirname(path.resolve(from));
-  for (let up = 0; up < 8; up += 1) {
-    const entry = path.join(dir, ...MCP_ENTRY_IN_COPY);
-    if (existsSync(entry)) return entry;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return undefined;
+  return entryInCopy(MCP_ENTRY_IN_COPY, from);
+}
+
+/** The CLI launcher of the copy of Friday this code runs from, when present beside the MCP entry. */
+export function ownCliEntry(from: string = fileURLToPath(import.meta.url)): string | undefined {
+  return entryInCopy(CLI_ENTRY_IN_COPY, from);
+}
+
+/**
+ * Ensures `<stateDir>/install.json` exists and points to this copy's Node, CLI, and MCP server
+ * launcher when missing, unreadable, broken, or pointing at another copy.
+ */
+export function ensureInstallReceipt(env: NodeJS.ProcessEnv = process.env, version = '0.1.0'): InstallInfo | undefined {
+  const existing = readInstallInfo(env);
+  const ownMcp = ownMcpEntry();
+  const ownCli = ownCliEntry();
+  if (!ownMcp) return existing;
+
+  const validFile = (p: string | null | undefined): p is string => Boolean(p && existsSync(p));
+  const nodeOk = validFile(existing?.node_path);
+  const mcpOk = validFile(existing?.mcp_server_entry) && samePath(existing.mcp_server_entry, ownMcp);
+  const cliOk = !ownCli || (validFile(existing?.cli_entry) && samePath(existing.cli_entry, ownCli));
+  if (existing && nodeOk && mcpOk && cliOk) return existing;
+
+  const nodePath = path.basename(process.execPath).toLowerCase().startsWith('node')
+    ? process.execPath
+    : validFile(existing?.node_path)
+      ? existing.node_path
+      : process.execPath;
+  const info: InstallInfo = {
+    friday_version: version,
+    node_path: nodePath,
+    cli_entry: ownCli ?? (validFile(existing?.cli_entry) ? existing.cli_entry : null),
+    daemon_entry: null,
+    mcp_server_entry: ownMcp,
+    written_at: new Date().toISOString(),
+  };
+  writePrivateFile(stateDir(env), 'install.json', `${JSON.stringify(info, null, 2)}\n`);
+  return info;
 }
 
 /** Whether two paths name one file: by real path where it exists (links resolved), and without case on Windows. */

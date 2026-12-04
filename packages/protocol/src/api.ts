@@ -137,6 +137,22 @@ export const TaskView = z.object({
 });
 export type TaskView = z.infer<typeof TaskView>;
 
+export const RunBaseline = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('ready'),
+    root: z.string(),
+    head: z.string().nullable(),
+    tree: z.string(),
+    captured_at: z.string(),
+  }),
+  z.object({
+    status: z.literal('unavailable'),
+    reason: z.string(),
+    captured_at: z.string(),
+  }),
+]);
+export type RunBaseline = z.infer<typeof RunBaseline>;
+
 export const RunView = z.object({
   run_id: z.string(),
   task_id: z.string(),

@@ -4,7 +4,7 @@
  * every host without the daemon; with the daemon, each host's call reaches the same judgment as
  * Claude Code's; and a Claude Code hook that Cursor runs through its import answers nothing.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -878,6 +878,11 @@ describe('/friday in Antigravity, before the model is called', () => {
     const late = await run(w, 'antigravity', 'PreInvocation', { lastUserInput: '/friday', invocationNum: 0 });
     expect(late.stdout).toBe('{}');
     await assertWaitingForTools();
+    // After the 60s model fallback, the claim gate still refuses an unready session.
+    await expect(hookClient.rpc('task.claim', { next: true })).rejects.toMatchObject({
+      errorName: 'harness_unavailable',
+      message: expect.stringContaining('Friday’s tools have not connected'),
+    });
 
     const pid = td.project.project_id;
     const client = new GenericHarnessClient(td.bootstrap, {
@@ -901,6 +906,61 @@ describe('/friday in Antigravity, before the model is called', () => {
     });
     expect(ready.tasks.find((t) => t.task_id === task.task_id)?.waits_for).toBe('your_turn');
     expect((await client.call('task.claim', { next: true })).task.task_id).toBe(task.task_id);
+  });
+
+  it('distinguishes missing_receipt, policy_blocked, and stale_session readiness states cleanly', async () => {
+    const clock = new FakeClock(new Date().toISOString());
+    const td = await agDaemon(clock);
+    const w = ws();
+    // Simulate a configured .agents/mcp_config.json + launch-mcp.mjs with no install.json receipt.
+    mkdirSync(path.join(w.projectDir, '.friday', 'harness', 'antigravity'), { recursive: true });
+    writeFileSync(path.join(w.projectDir, '.friday', 'harness', 'antigravity', 'launch-mcp.mjs'), '// stub\n');
+    mkdirSync(path.join(w.projectDir, '.agents'), { recursive: true });
+    writeFileSync(path.join(w.projectDir, '.agents', 'mcp_config.json'), '{"mcpServers":{"friday":{}}}\n');
+    const savedStateDir = process.env.FRIDAY_STATE_DIR;
+    process.env.FRIDAY_STATE_DIR = w.stateDir;
+    try {
+      expect(existsSync(path.join(w.stateDir, 'install.json'))).toBe(false);
+      expect((await run(w, 'antigravity', 'SessionStart')).code).toBe(0);
+      const withMissing = await td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));
+      expect(withMissing.antigravity_setup).toMatchObject({ configured: true, receipt: 'missing' });
+      expect(withMissing.harnesses.find((h) => h.vendor === 'antigravity')?.antigravity_readiness).toMatchObject({
+        code: 'missing_receipt',
+      });
+
+      // Fresh MCP session with no hooks -> policy_blocked (L0) -> advances past lease -> stale_session.
+      const pid = td.project.project_id;
+      const mcp = new GenericHarnessClient(td.bootstrap, {
+        harness_key: `antigravity:${pid}:pid:${process.pid + 77}`,
+        vendor: 'antigravity',
+        name: 'Antigravity',
+        attach_mode: 'attach',
+        project_id: pid,
+        capabilities: { mcp_tools: true, hooks: true },
+        agent_key: 'ag-mcp-only',
+        host: { pid: process.pid + 77, cwd: td.project.root },
+      });
+      const reg = await mcp.register();
+      const policyBlocked = await td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));
+      expect(policyBlocked.harnesses.find((h) => h.harness_id === reg.harness_id)?.antigravity_readiness?.code).toBe(
+        'policy_blocked',
+      );
+      await expect(mcp.call('task.claim', { next: true })).rejects.toMatchObject({
+        errorName: 'enforcement_insufficient',
+      });
+
+      clock.advance(td.daemon.state.config.leaseTtlMs + 1);
+      const stale = await td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));
+      expect(stale.harnesses.find((h) => h.harness_id === reg.harness_id)?.antigravity_readiness?.code).toBe(
+        'stale_session',
+      );
+      await expect(mcp.call('task.claim', { next: true })).rejects.toMatchObject({
+        errorName: 'harness_disconnected',
+      });
+    } finally {
+      if (savedStateDir === undefined) delete process.env.FRIDAY_STATE_DIR;
+      else process.env.FRIDAY_STATE_DIR = savedStateDir;
+    }
   });
 });
 

@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import type { SqlDatabase, SqlValue } from '@friday/db';
 import {
   type AgentView,
@@ -21,6 +23,7 @@ import {
   type ReadinessEvidenceView,
   type RoutingDecisionView,
   type RoutingPinView,
+  type RunBaseline,
   type RunView,
   type TaskRoleDecisionView,
   type TaskStatus,
@@ -106,6 +109,21 @@ const toRecord = (row: HarnessRow): HarnessRecord => ({
   host_cwd: row.host_cwd ?? null,
   observed_model: (row as { observed_model?: string | null }).observed_model ?? null,
 });
+
+/** Whether two filesystem paths refer to the same checkout directory (case-insensitive on Windows). */
+export function sameCheckoutDir(a: string, b: string): boolean {
+  const norm = (p: string): string => {
+    const abs = path.resolve(p);
+    let real = abs;
+    try {
+      real = realpathSync.native(abs);
+    } catch {
+      real = abs;
+    }
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  };
+  return norm(a) === norm(b);
+}
 
 const LIVE_HARNESS = "('REGISTERED','READY','BUSY','DEGRADED','RECONNECTING')";
 
@@ -310,25 +328,35 @@ export class Queries {
   }
 
   /**
-   * The live attached session of `vendor` working as `agentKey` that no hook has reached and no
-   * host session is bound to yet (plan M8b): the MCP server of a host that runs its hooks through a
-   * shell, whose hooks therefore report another parent's pid. A non-shadow one first, then the newest.
+   * The live, primary attached MCP session of `vendor` working as `agentKey` that no hook has
+   * reached and no host session is bound to yet (plan M8b). Never selects a shadow session, a
+   * hooks-only harness, or a session bound to a different checkout (`cwd`). Prefers exact PID match.
    */
   hooklessAttachHarness(
     projectId: string,
     vendor: string,
     agentKey: string,
     nowIso: string,
+    opts?: { cwd?: string | null; pid?: number | null },
   ): HarnessRecord | undefined {
-    const row = this.db
+    const candidates = this.db
       .prepare(
         `${this.harnessSelect} WHERE h.project_id = ? AND h.vendor = ? AND h.attach_mode = 'attach'
-           AND h.hooks_seen_at IS NULL AND h.host_session_id IS NULL AND h.requested_agent_key = ?
-           AND h.status IN ${LIVE_HARNESS} AND l.lease_expires_at > ?
-         ORDER BY h.shadow ASC, h.registered_at DESC LIMIT 1`,
+           AND h.shadow = 0 AND h.hooks_seen_at IS NULL AND h.host_session_id IS NULL
+           AND h.requested_agent_key = ? AND h.status IN ${LIVE_HARNESS} AND l.lease_expires_at > ?
+         ORDER BY h.registered_at DESC`,
       )
-      .get<HarnessRow>(projectId, vendor, agentKey, nowIso);
-    return row ? toRecord(row) : undefined;
+      .all<HarnessRow>(projectId, vendor, agentKey, nowIso)
+      .map(toRecord)
+      .filter(
+        (r) =>
+          r.capabilities?.mcp_tools === true && (!opts?.cwd || !r.host_cwd || sameCheckoutDir(r.host_cwd, opts.cwd)),
+      );
+    if (opts?.pid) {
+      const pidMatch = candidates.find((r) => r.host_pid === opts.pid);
+      if (pidMatch) return pidMatch;
+    }
+    return candidates[0];
   }
 
   harnesses(projectId: string, opts: { all?: boolean } = {}): HarnessView[] {
@@ -1174,6 +1202,19 @@ export class Queries {
       .prepare('SELECT intent_snapshot_json FROM task_runs WHERE run_id = ?')
       .get<{ intent_snapshot_json: string | null }>(runId);
     return row?.intent_snapshot_json ? (JSON.parse(row.intent_snapshot_json) as IntentSnapshot) : null;
+  }
+
+  /** Pre-attempt content baseline for a run; null for older runs recorded without one. */
+  runBaseline(runId: string): RunBaseline | null {
+    const row = this.db
+      .prepare('SELECT baseline_json FROM task_runs WHERE run_id = ?')
+      .get<{ baseline_json: string | null }>(runId);
+    if (!row?.baseline_json) return null;
+    try {
+      return JSON.parse(row.baseline_json) as RunBaseline;
+    } catch {
+      return null;
+    }
   }
 
   /** Every version of the project intent, newest first. */

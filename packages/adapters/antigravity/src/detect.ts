@@ -98,11 +98,16 @@ export function findAntigravity(
   if (win) {
     const local = env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local');
     cliCandidates.push([path.join(local, 'agy', 'bin', exe), 'per-user']);
+    const home = env.USERPROFILE ?? env.HOME ?? (env === process.env ? os.homedir() : undefined);
+    if (home) cliCandidates.push([path.join(home, '.gemini', 'bin', exe), 'per-user']);
     if (env.ProgramFiles ?? env.PROGRAMFILES)
       cliCandidates.push([
         path.join((env.ProgramFiles ?? env.PROGRAMFILES) as string, 'Google', 'antigravity-cli', exe),
         'per-machine',
       ]);
+  } else {
+    const home = env.HOME ?? (env === process.env ? os.homedir() : undefined);
+    if (home) cliCandidates.push([path.join(home, '.gemini', 'bin', exe), 'per-user']);
   }
   let cli: AntigravityInstall | null = null;
   for (const [binary, source] of cliCandidates) {

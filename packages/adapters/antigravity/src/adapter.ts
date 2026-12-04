@@ -51,7 +51,7 @@ import {
   SpawnLink,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
 import { SPAWNED_AGENT_TOOLS, spawnedAgentTools } from '@friday/mcp-server';
 import type { InboxItem, OutboundMessage, TaskStartParams } from '@friday/protocol';
 import { type DaemonClient, FRIDAY_VERSION, renderContextMarkdown } from '@friday/sdk';
@@ -145,6 +145,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   /** The conversation `init` named (null until then); the one to continue, when continuing. */
   conversation: string | null;
   /** A conversation this attempt continues (rework or resume): started fresh once if it cannot be. */
@@ -509,6 +511,8 @@ export class AntigravitySpawnAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: null,
       conversation: continuing,
       continuing,
       effort: p.effort ?? this.opts.effort ?? null,
@@ -574,6 +578,7 @@ export class AntigravitySpawnAdapter {
       ? // Why it continues: the human's decision, or why verification refused the claim.
         `${p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.'}\n\nWhen you are done, give your final answer again in the structured format you were given.`
       : await this.#prompt(p, true);
+    if (a.shared) a.baseline = await captureBaseline(p.working_directory).catch(() => null);
     const go = () => {
       if (a.done || a.stopping) return;
       a.started = true;
@@ -877,20 +882,20 @@ export class AntigravitySpawnAdapter {
           spent,
         );
       } else {
-        // The changed paths are the worktree's, never the model's list (plan M13.4).
-        const changed = new Set<string>();
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the attempt's own changes, never pre-existing shared-checkout dirt.
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [],
+        });
         void reports.report(
           'result',
           {
             ...ids,
             status: 'completed_claim',
             summary: final.summary.slice(0, 2000) || 'done',
-            changed_paths: [...changed]
+            changed_paths: changed
               .filter((x) => !x.replaceAll('\\', '/').startsWith(`${SPAWN_PLUGIN_DIR}/`))
               .slice(0, 200),
             checks: final.checks,

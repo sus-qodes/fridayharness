@@ -22,6 +22,7 @@ import {
   FRIDAY_DIR,
   FRIDAY_VERSION,
   type FridayConfig,
+  installCheck,
   LINT_SKIP_FOLDERS,
   loadProject,
   type ProjectRef,
@@ -752,6 +753,12 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     control: new ControlManager({ state, project, logger, operations, recovering: (t) => recovery.isBusy(t) }),
     uiInfo: () => {
       configs.current();
+      const agConfigured =
+        existsSync(path.join(project.root, '.agents', 'mcp_config.json')) &&
+        existsSync(path.join(project.root, '.friday', 'harness', 'antigravity', 'launch-mcp.mjs'));
+      const ic = installCheck();
+      const receipt: 'ok' | 'missing' | 'other_copy' =
+        ic.status === 'ok' ? 'ok' : ic.status === 'fail' ? 'missing' : 'other_copy';
       return {
         has_commit: Boolean(head),
         worktrees_mode: worktreeMode,
@@ -761,6 +768,11 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
         // Whether the project's loosening applies on this clone: the rail's "Policy change not yet
         // trusted" row and the checklist's item rest on it (M9k.8).
         policy_trusted: currentPolicy().trusted,
+        antigravity_setup: {
+          configured: agConfigured,
+          receipt,
+          reason: ic.status === 'ok' ? null : ic.message,
+        },
       };
     },
     instanceId,

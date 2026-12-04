@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { GitRoot, runGit } from '@friday/git';
+import { diffTrees, GitRoot, runGit } from '@friday/git';
 import { sensitiveClassOf } from '@friday/policy';
 import { FridayError, type GoalDiff, type TaskDiff, type TaskDiffFile } from '@friday/protocol';
 import type { ProjectRef } from '@friday/sdk';
@@ -329,8 +329,24 @@ export async function taskDiff(
         // them: those its agent was seen making or named in its claim. A task there showed "13 files,
         // +3509" for one changed file: Friday's own setup files and the person's edits were counted.
         const shared = sameFolder(root, project.root);
-        const mine = shared ? ownPaths(run, root) : null;
         const fold = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+        let mine = shared ? ownPaths(run, root) : null;
+        if (mine) {
+          const harness = state.q.findHarness(run.harness_id);
+          const baseline = harness?.attach_mode === 'spawn' ? state.q.runBaseline(run.run_id) : null;
+          if (baseline?.status === 'ready') {
+            try {
+              const after = await git.contentTree();
+              const delta = await diffTrees(git.root, baseline.tree, after.tree);
+              if (delta.length) {
+                mine = new Set(mine);
+                for (const d of delta) mine.add(fold(d.path));
+              }
+            } catch {
+              // Fall back to observed + claimed when the baseline tree cannot be compared.
+            }
+          }
+        }
         const changes = mine
           ? since.changes.filter(
               (x) => mine.has(fold(x.path)) || (x.origPath !== undefined && mine.has(fold(x.origPath))),

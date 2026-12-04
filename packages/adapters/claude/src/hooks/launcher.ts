@@ -98,10 +98,11 @@ export function checkoutOf(start: string): string | undefined {
 }
 
 export function stateDirFromEnv(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.FRIDAY_STATE_DIR) return path.resolve(env.FRIDAY_STATE_DIR);
+  const custom = env.FRIDAY_STATE_DIR?.trim();
+  if (custom) return path.resolve(custom);
   if (process.platform === 'win32')
-    return path.join(env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Friday');
-  return path.join(env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'friday');
+    return path.join(env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local'), 'Friday');
+  return path.join(env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), '.local', 'state'), 'friday');
 }
 
 export function projectIdOf(root: string): string | undefined {
@@ -247,19 +248,21 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
       ? 0
       : answer({ decision: 'allow', reason: 'one of Friday’s own tools, which Friday’s protocol judges' });
   }
-  const start = input.project_dir || input.cwd || process.cwd();
-  const root = findRoot(start);
+  const start = input.project_dir || input.cwd || env.FRIDAY_PROJECT_DIR?.trim() || process.cwd();
+  const scriptDir =
+    argv[1] && /[\\/]\.friday[\\/]harness[\\/]/.test(argv[1]) ? path.dirname(path.resolve(argv[1])) : '';
+  const root = findRoot(start) ?? (scriptDir ? findRoot(scriptDir) : undefined);
   if (!root) return none(); // not a Friday project: stay out of the way
   const projectId = projectIdOf(root);
   if (!projectId) return none();
   const stateDir = stateDirFromEnv(env);
 
   // 1. Sensitive paths are decided locally, for every host: no daemon needed, so this cannot fail open.
+  // Also resolve checkout root (`mainRoot` vs a linked task worktree) for session correlation.
+  const checkout = checkoutOf(start) ?? root;
   let localDeny: HookJudgment | null = null;
   if (event === 'PreToolUse' && toolName) {
     const action = actionFromTool(toolName, input.tool_input ?? {});
-    // A session in a task worktree judges paths in its checkout; the main checkout stays protected (ADR-0023 §6).
-    const checkout = checkoutOf(start) ?? root;
     const local = action ? evaluateSensitive(action, { projectRoot: checkout, mainRoot: root, stateDir }) : null;
     if (local) localDeny = { decision: 'deny', reason: local.reason };
     else if (input.shape_error) localDeny = { decision: 'deny', reason: input.shape_error };
@@ -306,7 +309,7 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
     local_decision: localDeny ? 'deny' : null,
     // Claude Code's own input goes as it always has; another host's goes in Friday's vocabulary.
     hook: stripHookPayload(claude ? raw : wireHook(input)),
-    ...(claude ? {} : { host: wireHost(input) }),
+    ...(claude ? {} : { host: { ...wireHost(input), cwd: checkout } }),
   };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), LAUNCHER_BUDGET_MS[event] ?? LAUNCHER_DEFAULT_BUDGET_MS);

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
-import { installCheck, ownMcpEntry, samePath } from './index.js';
+import { ensureInstallReceipt, installCheck, ownCliEntry, ownMcpEntry, samePath, stateDir } from './index.js';
 
 const ws = useTestWorkspace({ prefix: 'fri-ic-' });
 const env = () => ({ FRIDAY_STATE_DIR: ws().stateDir });
@@ -173,5 +173,30 @@ describe('installCheck', () => {
       message: `MCP server entry: ${old.entry}`,
       entry: old.entry,
     });
+  });
+
+  it('writes or repairs install.json to match this copy and trims empty state dir env', () => {
+    const written = ensureInstallReceipt(env());
+    expect(written?.mcp_server_entry).toBe(ownMcpEntry());
+    expect(written?.cli_entry).toBe(ownCliEntry());
+    expect(installCheck({ env: env() })).toMatchObject({ status: 'ok', entry: ownMcpEntry() });
+
+    // Corrupt receipt, missing mcp entry, and another copy all repair to this copy.
+    writeFileSync(path.join(ws().stateDir, 'install.json'), '{ broken');
+    expect(ensureInstallReceipt(env())?.mcp_server_entry).toBe(ownMcpEntry());
+    expect(installCheck({ env: env() })).toMatchObject({ status: 'ok' });
+
+    const old = copy('old');
+    record(old.entry);
+    expect(installCheck({ env: env() })).toMatchObject({ status: 'warn' });
+    ensureInstallReceipt(env());
+    expect(installCheck({ env: env() })).toMatchObject({ status: 'ok', entry: ownMcpEntry() });
+
+    record(path.join(ws().root, 'missing', 'friday-mcp.mjs'));
+    ensureInstallReceipt(env());
+    expect(installCheck({ env: env() })).toMatchObject({ status: 'ok', entry: ownMcpEntry() });
+
+    // Empty or whitespace-only FRIDAY_STATE_DIR is ignored rather than resolving to cwd.
+    expect(stateDir({ FRIDAY_STATE_DIR: '   ', LOCALAPPDATA: ws().stateDir })).toBe(path.join(ws().stateDir, 'Friday'));
   });
 });

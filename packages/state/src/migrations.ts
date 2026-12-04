@@ -1080,6 +1080,17 @@ ALTER TABLE goals ADD COLUMN mode TEXT NOT NULL DEFAULT 'plan';
   },
 ];
 
+export const RUN_BASELINE_MIGRATIONS: Migration[] = [
+  {
+    // Pre-attempt content baseline for shared-checkout runs (NULL for older runs without a baseline).
+    version: 30,
+    name: 'run_baseline',
+    up: `
+ALTER TABLE task_runs ADD COLUMN baseline_json TEXT;
+`,
+  },
+];
+
 /** Every migration for a Friday project database, in order. */
 export const ALL_MIGRATIONS: Migration[] = [
   ...EVENT_MIGRATIONS,
@@ -1107,6 +1118,7 @@ export const ALL_MIGRATIONS: Migration[] = [
   ...READINESS_MIGRATIONS,
   ...PLAN_ASSIGNMENT_MIGRATIONS,
   ...GOAL_MODE_MIGRATIONS,
+  ...RUN_BASELINE_MIGRATIONS,
 ];
 
 /** Domain tables cleared by a replay, children first. */

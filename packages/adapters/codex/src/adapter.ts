@@ -15,7 +15,7 @@ import {
   STRICT_FINAL_SCHEMA,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline, GitRoot } from '@friday/git';
 import {
   callTool,
   type FridayTool,
@@ -122,6 +122,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   group: ProcessGroup;
   proc: InteractiveProcess;
   rpc: JsonRpcLines;
@@ -403,6 +405,8 @@ export class CodexAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       group,
       proc,
       rpc: new JsonRpcLines(
@@ -819,13 +823,13 @@ export class CodexAdapter {
           spent,
         );
       } else {
-        // The changed paths are the thread's file changes and the worktree's, never the model's list (plan M13.4).
-        const changed = new Set(a.changed);
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the thread's file changes plus attempt-local checkout changes (never pre-existing dirt).
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [...a.changed],
+        });
         void reports.report(
           'result',
           {
@@ -834,7 +838,7 @@ export class CodexAdapter {
             summary: final.summary.slice(0, 2000) || 'done',
             // A question's answer, when the thread gave one (Friday keeps it only for a question).
             ...answerOf(final, ''),
-            changed_paths: [...changed].slice(0, 200),
+            changed_paths: changed.slice(0, 200),
             // What the thread says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },

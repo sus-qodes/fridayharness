@@ -1,4 +1,4 @@
-import type { AgentProcess, AgentProfile } from '@friday/protocol';
+import type { AgentProcess, AgentProfile, AntigravityReadiness } from '@friday/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enforcementWords } from '../model/status.js';
 import { ApiError } from '../platform/transport.js';
@@ -602,6 +602,43 @@ describe('agents drawer', () => {
     expect(rows(d.el)[0]?.textContent).toContain('opened in Antigravity');
     // Friday did not start it, so the row offers no Stop, Start again or Forget.
     expect(shownButtons(rows(d.el)[0] as HTMLElement)).toEqual([]);
+    d.destroy();
+  });
+
+  it('surfaces missing_receipt, pending_registration, tools_missing, stale_session, and policy_blocked distinctly', () => {
+    const ctx = makeContext({ answers: { ...quiet, 'GET /agent-processes': { processes: [], profiles: [] } } });
+    const d = agentsDrawer(ctx, { kind: 'agents', tab: 'antigravity' });
+    const card = d.el.querySelector('.pn-antigravity')?.closest('section') as HTMLElement;
+
+    ctx.board(
+      makeSnapshot({
+        antigravity_setup: { configured: true, receipt: 'missing', reason: 'install.json missing in state dir' },
+      }),
+    );
+    expect(card.textContent).toContain('Missing receipt');
+    expect(card.textContent).toContain('install.json missing in state dir');
+
+    ctx.board(
+      makeSnapshot({
+        antigravity_setup: { configured: true, receipt: 'ok', reason: null },
+      }),
+    );
+    expect(card.textContent).toContain('Pending registration');
+
+    const ag = makeHarness({ vendor: 'antigravity', attach_mode: 'attach', enforcement_status: 'unverified' });
+    const cases: Array<[AntigravityReadiness, string]> = [
+      [{ code: 'missing_receipt', reason: 'No install.json found.' }, 'Missing receipt'],
+      [{ code: 'pending_registration', reason: 'Completing registration.' }, 'Pending registration'],
+      [{ code: 'tools_missing', reason: 'Reload the MCP server.' }, 'Waiting for Friday tools'],
+      [{ code: 'stale_session', reason: 'Stopped sending heartbeats.' }, 'Stale session'],
+      [{ code: 'policy_blocked', reason: 'L1 enforcement required.' }, 'Project rules block work'],
+    ];
+    for (const [readiness, expectedLabel] of cases) {
+      ctx.board(makeSnapshot({ harnesses: [{ ...ag, antigravity_readiness: readiness }] }));
+      expect(card.textContent).toContain(expectedLabel);
+      expect(shownBadges(rows(d.el)[0] as HTMLElement)).toContain(expectedLabel);
+      expect(rows(d.el)[0]?.textContent).toContain('opened in Antigravity');
+    }
     d.destroy();
   });
 

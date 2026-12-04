@@ -9,7 +9,7 @@ import {
   type Registration,
   SpawnLink,
 } from '@friday/adapter-generic';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
 import type { OutboundMessage, TaskStartParams } from '@friday/protocol';
 import { type DaemonClient, FRIDAY_VERSION, firstTaskMessage, holdsContract, renderContextMarkdown } from '@friday/sdk';
 import { OpenCodeSpawnAdapter } from './adapter.js';
@@ -162,6 +162,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   host: OpenCodeSpawnAdapter;
   sessionId: string;
   stopping: boolean;
@@ -321,6 +323,8 @@ export class OpenCodeWorker {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       host,
       sessionId: '',
       stopping: false,
@@ -380,13 +384,13 @@ export class OpenCodeWorker {
         spent,
       );
     } else {
-      // The changed paths are the worktree's, never the model's list (plan M13.4).
-      let changed: string[] = [];
-      try {
-        changed = [...(await (await GitRoot.open(a.cwd)).identity()).paths];
-      } catch {
-        // optional evidence: verification reads the worktree itself
-      }
+      // The changed paths are the attempt's own changes, never pre-existing shared-checkout dirt.
+      const changed = await attemptChangedPaths({
+        cwd: a.cwd,
+        shared: a.shared,
+        baseline: a.baseline,
+        observed: [],
+      });
       void this.#link.reports.report(
         'result',
         {

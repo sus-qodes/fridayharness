@@ -75,6 +75,7 @@ const LABELS: Record<string, string> = {
   'run.resumed': 'Going again',
   'run.ended': 'The try ended',
   'run.workspace_ready': 'Task folder ready',
+  'run.baseline_recorded': 'Starting folder state recorded',
   'run.rebound': 'Work brought into a task folder on this computer',
   'run.session_noted': 'The agent’s session for this try is known',
   'run.model_observed': 'Model in use',

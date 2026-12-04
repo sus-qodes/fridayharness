@@ -1131,7 +1131,11 @@ fn adopt_install(app: &AppHandle, install: daemon::Install) -> daemon::Install {
 /// The same for a start that opens no project, where nothing else looks for Friday: the install is
 /// adopted when it is found without asking anything, and left for `ensure_install` when it is not.
 fn adopt_install_quietly(app: &AppHandle) {
-    if state(app).install.lock().unwrap().is_some() {
+    if let Some(i) = state(app).install.lock().unwrap().clone() {
+        if let Err(e) = daemon::refresh_install_file(&i) {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "friday-desktop: {e}");
+        }
         return;
     }
     if let Some(i) = daemon::find_install(None) {
@@ -1140,9 +1144,13 @@ fn adopt_install_quietly(app: &AppHandle) {
 }
 
 /// Friday's install, asked for when it is not found; `install.json` is made to name it (see
-/// `adopt_install`).
+/// `adopt_install`), and checked again on later opens so a missing or stale receipt is repaired.
 fn ensure_install(app: &AppHandle) -> Option<daemon::Install> {
     if let Some(i) = state(app).install.lock().unwrap().clone() {
+        if let Err(e) = daemon::refresh_install_file(&i) {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "friday-desktop: {e}");
+        }
         return Some(i);
     }
     let mut chosen: Option<PathBuf> = None;

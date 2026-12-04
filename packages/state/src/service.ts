@@ -29,6 +29,7 @@ import {
   type AgentStatus,
   type AgentView,
   type AntigravityReadiness,
+  type AntigravitySetupStatus,
   COST_ORDER,
   type ContextPacket,
   type ControlState,
@@ -52,6 +53,7 @@ import {
   type PlanTaskView,
   type PlanVersionView,
   type RoutingPinView,
+  type RunBaseline,
   type RunStatus,
   type RunView,
   TaskCreateRequest,
@@ -83,7 +85,7 @@ import { LearningService } from './learnings.js';
 import { MemoryService } from './memory.js';
 import { ALL_MIGRATIONS } from './migrations.js';
 import { StateProjector } from './projector.js';
-import { type HarnessRecord, Queries } from './queries.js';
+import { type HarnessRecord, Queries, sameCheckoutDir } from './queries.js';
 import { type HostFailure, ReadinessService } from './readiness.js';
 import type { DeliveryRow, MessageRow } from './rows.js';
 
@@ -376,17 +378,38 @@ export interface HookEvidence {
  * with tools. Claude Code's hooks and MCP server share one harness key, so they never register apart.
  */
 function takesOverHooksSession(
-  holder: { vendor: string; attach_mode: string; capabilities?: Record<string, unknown> | null },
-  params: { vendor: string; attach_mode: string; capabilities: Record<string, unknown> },
+  holder: {
+    vendor: string;
+    attach_mode: string;
+    host_cwd?: string | null;
+    host_session_id?: string | null;
+    capabilities?: Record<string, unknown> | null;
+  },
+  params: {
+    vendor: string;
+    attach_mode: string;
+    host?: { cwd?: string | undefined; session_id?: string | undefined };
+    capabilities: Record<string, unknown>;
+  },
 ): boolean {
-  return (
-    holder.vendor === params.vendor &&
-    params.vendor !== 'claude-code' &&
-    holder.attach_mode === 'attach' &&
-    params.attach_mode === 'attach' &&
-    holder.capabilities?.hooks_route === true &&
-    params.capabilities.mcp_tools === true
-  );
+  if (
+    holder.vendor !== params.vendor ||
+    params.vendor === 'claude-code' ||
+    holder.attach_mode !== 'attach' ||
+    params.attach_mode !== 'attach' ||
+    holder.capabilities?.hooks_route !== true ||
+    holder.capabilities?.mcp_tools === true ||
+    params.capabilities.mcp_tools !== true
+  ) {
+    return false;
+  }
+  if (holder.host_cwd && params.host?.cwd && !sameCheckoutDir(holder.host_cwd, params.host.cwd)) {
+    return false;
+  }
+  if (holder.host_session_id && params.host?.session_id && holder.host_session_id !== params.host.session_id) {
+    return false;
+  }
+  return true;
 }
 
 export function hookEvidenceOf(capabilities: Record<string, unknown> | null | undefined): HookEvidence {
@@ -2973,6 +2996,9 @@ export class FridayState {
     if (readiness && readiness.code !== 'ready') {
       const name = {
         disconnected: 'harness_disconnected',
+        stale_session: 'harness_disconnected',
+        pending_registration: 'harness_unavailable',
+        missing_receipt: 'harness_unavailable',
         shadow: 'harness_shadowed',
         tools_missing: 'harness_unavailable',
         policy_blocked: 'enforcement_insufficient',
@@ -5059,17 +5085,42 @@ export class FridayState {
    * Whether a session its person opened can take work: Antigravity's, and from 2026-12-03 a Codex's,
    * whose hooks may register it before its Friday tools connect.
    */
-  antigravityReadiness(h: HarnessRecord, now: string): AntigravityReadiness | undefined {
+  antigravityReadiness(
+    h: HarnessRecord,
+    now: string,
+    opts?: { antigravitySetup?: AntigravitySetupStatus | undefined },
+  ): AntigravityReadiness | undefined {
     if ((h.vendor !== 'antigravity' && h.vendor !== 'codex') || h.attach_mode !== 'attach') return undefined;
     const host = h.vendor === 'codex' ? 'Codex' : 'Antigravity';
     const hookOnly = h.capabilities?.hooks_route === true && h.capabilities.mcp_tools !== true;
-    if (h.status === 'TERMINATED' || (!hookOnly && !this.q.isHarnessLive(h.harness_id, now))) {
+    const setup = h.vendor === 'antigravity' ? opts?.antigravitySetup : undefined;
+    if (h.status === 'TERMINATED' || h.status === 'DISCONNECTED') {
       return { code: 'disconnected', reason: `Open this project in ${host} and start a new conversation.` };
+    }
+    if (h.status === 'REGISTERED' || h.status === 'RECONNECTING') {
+      return {
+        code: 'pending_registration',
+        reason: `${host} is registering (${h.status.toLowerCase()}). Finish connecting before dispatching tasks.`,
+      };
+    }
+    if (!hookOnly && !this.q.isHarnessLive(h.harness_id, now)) {
+      return {
+        code: 'stale_session',
+        reason: `${host} stopped sending heartbeats (stale session). Reload the MCP server or reopen the project in ${host}.`,
+      };
     }
     if (h.shadow) {
       return { code: 'shadow', reason: 'Another session is using this agent name. Give this session its own name.' };
     }
     if (h.capabilities?.mcp_tools !== true) {
+      if (setup?.configured && setup.receipt === 'missing') {
+        return {
+          code: 'missing_receipt',
+          reason:
+            setup.reason ??
+            'Friday setup receipt (install.json) is missing or broken. Repair setup and reload Antigravity.',
+        };
+      }
       return {
         code: 'tools_missing',
         reason:
@@ -7957,6 +8008,22 @@ export class FridayState {
         refs: [
           { kind: 'context', id: packet.context_id },
           ...(packet.task_id ? [{ kind: 'task' as const, id: packet.task_id }] : []),
+        ],
+      });
+    });
+  }
+
+  /** Records a shared checkout's pre-attempt baseline once before the model acts. */
+  recordRunBaseline(projectId: string, actor: Actor, runId: string, baseline: RunBaseline): void {
+    this.exec({ name: 'run.baseline', project_id: projectId, actor }, (ctx) => {
+      const run = this.q.findRun(runId);
+      if (!run || this.q.runBaseline(runId) !== null) return;
+      ctx.emit({
+        type: 'run.baseline_recorded',
+        payload: { run_id: runId, task_id: run.task_id, baseline },
+        refs: [
+          { kind: 'run', id: runId },
+          { kind: 'task', id: run.task_id },
         ],
       });
     });

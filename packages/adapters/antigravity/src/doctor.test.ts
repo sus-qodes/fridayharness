@@ -321,6 +321,17 @@ describe('finding Antigravity', () => {
       const found = findAntigravity({ PATH: '', LOCALAPPDATA: local }, fakeAgy('1.4.2'));
       expect(found.cli).toEqual({ kind: 'cli', binary: exe, version: '1.4.2', source: 'per-user' });
       expect(found.app).toEqual({ kind: 'app', binary: app, version: '2.24.0', source: 'per-user' });
+
+      // Standalone Windows installer also installs agy.exe under %USERPROFILE%\.gemini\bin\agy.exe.
+      const home = path.join(ws().root, 'home');
+      const gemExe = path.join(home, '.gemini', 'bin', 'agy.exe');
+      mkdirSync(path.dirname(gemExe), { recursive: true });
+      writeFileSync(gemExe, '');
+      const gemFound = findAntigravity(
+        { PATH: '', LOCALAPPDATA: path.join(ws().root, 'empty'), USERPROFILE: home },
+        fakeAgy('1.5.24'),
+      );
+      expect(gemFound.cli).toEqual({ kind: 'cli', binary: gemExe, version: '1.5.24', source: 'per-user' });
     },
   );
 

@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { bundledHookPath, type FileChange } from '@friday/adapter-claude';
 import { FridayError } from '@friday/protocol';
-import { DaemonClient, type ProjectRef, privateDirFor } from '@friday/sdk';
+import { DaemonClient, ensureInstallReceipt, type ProjectRef, privateDirFor } from '@friday/sdk';
 import { AntigravitySpawnAdapter, DEFAULT_TIME_LIMIT_MIN } from './adapter.js';
 import { applyAntigravityPlan, planAntigravity } from './config.js';
 import { agyModels, antigravityEnvironment, compareVersions, findAntigravity, SPAWN_MIN } from './detect.js';
@@ -77,7 +77,10 @@ export function antigravityConfigCli(
     ...(flags.remove ? { remove: true } : {}),
   });
   changes.push(...(io.extraChanges?.(ref.root, flags.remove ? { host: 'antigravity' } : undefined) ?? []));
-  if (!flags.print) applyAntigravityPlan(changes);
+  if (!flags.print) {
+    applyAntigravityPlan(changes);
+    if (!flags.remove) ensureInstallReceipt(env);
+  }
   const agentLine = changes.find((c) => c.display.startsWith('(private)'))?.note;
   const summary = {
     host: 'antigravity',

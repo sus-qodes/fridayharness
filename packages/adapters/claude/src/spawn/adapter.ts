@@ -16,7 +16,7 @@ import {
   SpawnLink,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
 import { type FridayTool, SPAWNED_AGENT_TOOLS, spawnedAgentToolsFor, spawnedToolsRule } from '@friday/mcp-server';
 import type { InboxItem, OutboundMessage, TaskStartParams } from '@friday/protocol';
 import { type DaemonClient, FRIDAY_VERSION, firstTaskMessage, holdsContract, renderContextMarkdown } from '@friday/sdk';
@@ -109,6 +109,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   sessionId: string;
   group: ProcessGroup;
   /** The session's process; a continued session that could not resume is replaced by a new one. */
@@ -445,6 +447,8 @@ export class ClaudeSpawnAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       sessionId,
       group,
       proc: launch(mode !== 'start', group),
@@ -805,13 +809,13 @@ export class ClaudeSpawnAdapter {
           spent,
         );
       } else {
-        // The changed paths are the worktree's, never the model's list (plan M13.4).
-        const changed = new Set<string>();
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the attempt's own changes, never pre-existing shared-checkout dirt.
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [],
+        });
         void reports.report(
           'result',
           {
@@ -821,7 +825,7 @@ export class ClaudeSpawnAdapter {
             // A question's answer: the field it was asked for, else what the session last wrote
             // when that says more than its summary (Friday keeps it only for a question).
             ...answerOf(final, a.lastText),
-            changed_paths: [...changed].slice(0, 200),
+            changed_paths: changed.slice(0, 200),
             // What the session says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },

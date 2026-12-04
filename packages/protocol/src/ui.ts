@@ -316,10 +316,27 @@ export interface BrainJobView {
   goal_id: string | null;
 }
 
-/** Whether an attached Antigravity session can take a Friday task. */
+/** Whether an attached Antigravity (or Codex) session can take a Friday task. */
 export type AntigravityReadiness =
   | { code: 'ready' }
-  | { code: 'disconnected' | 'shadow' | 'tools_missing' | 'policy_blocked'; reason: string };
+  | {
+      code:
+        | 'missing_receipt'
+        | 'pending_registration'
+        | 'tools_missing'
+        | 'stale_session'
+        | 'policy_blocked'
+        | 'disconnected'
+        | 'shadow';
+      reason: string;
+    };
+
+/** Standalone launcher receipt & project config status (distinct from any live session's readiness). */
+export interface AntigravitySetupStatus {
+  configured: boolean;
+  receipt: 'ok' | 'missing' | 'other_copy';
+  reason: string | null;
+}
 
 /** A harness with the fields only its own record carries. */
 export type HarnessEntry = HarnessView & {
@@ -607,6 +624,8 @@ export interface UiSnapshot {
   usage: Record<string, UsageView>;
   agents: AgentView[];
   harnesses: HarnessEntry[];
+  /** Machine receipt & project configuration status for Antigravity; independent of whether a live session is open. */
+  antigravity_setup?: AntigravitySetupStatus | undefined;
   approvals: ApprovalRow[];
   escalations: EscalationView[];
   inbox: SnapshotInboxItem[];

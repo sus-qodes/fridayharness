@@ -171,6 +171,12 @@ export class StateProjector implements Projector {
           .prepare('UPDATE task_runs SET session_ref = ? WHERE run_id = ? AND session_ref IS NULL')
           .run(str(p.session_ref), str(p.run_id));
         return;
+      case 'run.baseline_recorded':
+        // Captured once before the attempt's model can act; kept if resumed so verification spans the run.
+        this.db
+          .prepare('UPDATE task_runs SET baseline_json = ? WHERE run_id = ? AND baseline_json IS NULL')
+          .run(toJson(p.baseline), str(p.run_id));
+        return;
       case 'run.rebound':
         // The run's work now lives in a worktree of this clone (review M7.1 R05).
         this.db

@@ -296,6 +296,74 @@ export async function changedBetween(root: string, a: string, b: string): Promis
   return r.stdout.split('\0').filter(Boolean);
 }
 
+/** Per-path change kinds between two git tree objects (from `GitRoot.contentTree()`). */
+export interface TreeChange {
+  path: string;
+  change: 'added' | 'modified' | 'deleted';
+}
+
+/** Content-addressed working-tree baseline captured before a run can act. */
+export interface ContentBaseline {
+  root: string;
+  head: string | null;
+  tree: string;
+}
+
+/** Lists added, modified, and deleted paths between two git trees without rename guessing. */
+export async function diffTrees(root: string, fromTree: string, toTree: string): Promise<TreeChange[]> {
+  if (fromTree === toTree) return [];
+  const r = await runGit(root, ['diff-tree', '-r', '--name-status', '--no-renames', '-z', fromTree, toTree]);
+  const tokens = r.stdout.split('\0');
+  const out: TreeChange[] = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const code = tokens[i];
+    const filePath = tokens[i + 1];
+    if (!code || !filePath) continue;
+    const change: TreeChange['change'] = code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified';
+    out.push({ path: filePath.replaceAll('\\', '/'), change });
+  }
+  return out;
+}
+
+/** Captures the non-ignored content tree of a git checkout without touching its index. */
+export async function captureBaseline(dir: string): Promise<ContentBaseline> {
+  const git = await GitRoot.open(dir);
+  const { head, tree } = await git.contentTree();
+  return { root: git.root, head, tree };
+}
+
+/**
+ * Computes attempt-local changed paths for completion reporting:
+ * - Isolated worktrees (`shared === false`) include writer events plus the worktree's own diff.
+ * - Shared checkouts (`shared === true`) compare against the pre-attempt content baseline plus
+ *   observed writer events, never sweeping pre-existing checkout dirt into the claim.
+ */
+export async function attemptChangedPaths(opts: {
+  cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
+  observed: readonly string[];
+}): Promise<string[]> {
+  const changed = new Set(opts.observed);
+  if (!opts.shared) {
+    try {
+      for (const x of (await (await GitRoot.open(opts.cwd)).identity()).paths) changed.add(x);
+    } catch {
+      // the worktree's own changes are optional evidence; verification reads them itself
+    }
+    return [...changed];
+  }
+  if (!opts.baseline) return [...changed];
+  try {
+    const git = await GitRoot.open(opts.cwd);
+    const after = await git.contentTree();
+    for (const c of await diffTrees(git.root, opts.baseline.tree, after.tree)) changed.add(c.path);
+  } catch {
+    // Verification handles unavailable baselines; never fall back to whole-checkout identity().paths.
+  }
+  return [...changed];
+}
+
 /**
  * Commits exactly `tree`, content Friday verified, on top of `parent` in a checkout, and moves the
  * checkout's HEAD there only while it still names `parent` (review F04). The commit is built from

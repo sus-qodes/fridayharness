@@ -1,7 +1,7 @@
 import type { DaemonContext } from '@friday/daemon';
 import { canonicalize } from '@friday/policy';
 import { type Actor, FridayError, HarnessRegisterParams, type TaskView } from '@friday/protocol';
-import { renderContextMarkdown } from '@friday/sdk';
+import { checkoutRoot, renderContextMarkdown } from '@friday/sdk';
 import type { HarnessRecord } from '@friday/state';
 import type { Hono } from 'hono';
 import { actionFromTool } from './actions.js';
@@ -36,6 +36,8 @@ interface HookBody {
     /** Stop: false where the host says the turn ended other than by the agent (a human's stop, an error). */
     stop_completed?: boolean | null;
     stop_reason?: string | null;
+    /** The checkout folder (`git rev-parse --show-toplevel`) reported by the hook launcher. */
+    cwd?: string | null;
     /** Stop: the host's error text for a turn that ended on one. */
     stop_error?: string | null;
   };
@@ -77,6 +79,12 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
 
     const hostPid = (body: HookBody) => body.host_pid ?? body.claude_pid;
     const keyFor = (vendor: HookVendor, body: HookBody) => `${vendor}:${pid}:pid:${hostPid(body)}`;
+    const hookCheckout = (hook: Record<string, unknown>, body: HookBody): string | undefined => {
+      const fromHost = typeof body.host?.cwd === 'string' && body.host.cwd ? body.host.cwd : undefined;
+      if (fromHost) return fromHost;
+      const fromHook = typeof hook.cwd === 'string' && hook.cwd ? hook.cwd : undefined;
+      return fromHook ? (checkoutRoot(fromHook) ?? fromHook) : undefined;
+    };
 
     const harnessFor = (
       vendor: HookVendor,
@@ -85,6 +93,8 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
       mayBind = true,
     ): HarnessRecord | undefined => {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
+      const hp = hostPid(body);
+      const agentKey = body.agent_key || state.config.defaultAgentKey;
       // A session a spawn adapter started for a run (launcher 0.3.0): it is that run's harness's,
       // and its hooks may arrive before the adapter bound its id (Antigravity names a conversation
       // only as it starts). It never falls through to an attached session of the same host.
@@ -101,25 +111,23 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
         return spawnedBy;
       }
       const bySession = sid ? state.q.harnessBySession(pid, vendor, sid) : undefined;
-      if (bySession && bySession.status !== 'TERMINATED') {
+      if (bySession && bySession.attach_mode === 'attach' && bySession.status !== 'TERMINATED') {
         // The conversation outlived the session its hooks were first linked to (2026-11-17): its
-        // MCP server started again (Friday restarted, the host reloaded its servers) and registered
-        // a new session that no hook has reached. Its hooks follow it there. Before, they kept
-        // counting for the dead session, and the live one stayed "no hook has reached the daemon":
-        // it could take no work until the person started a new conversation.
+        // MCP server started again (Friday restarted, the host reloaded its servers, or MCP finished
+        // connecting after hooks arrived first) and registered a new session that no hook has reached.
         if (
           mayBind &&
           vendor !== 'claude-code' &&
           sid &&
           (bySession.status === 'DISCONNECTED' ||
-            (vendor === 'antigravity' && !state.q.isHarnessLive(bySession.harness_id, state.clock.now())))
+            (vendor === 'antigravity' &&
+              (!state.q.isHarnessLive(bySession.harness_id, state.clock.now()) ||
+                (bySession.capabilities?.hooks_route === true && bySession.capabilities?.mcp_tools !== true))))
         ) {
-          const live = state.q.hooklessAttachHarness(
-            pid,
-            vendor,
-            body.agent_key || state.config.defaultAgentKey,
-            state.clock.now(),
-          );
+          const live = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now(), {
+            cwd: hookCheckout(hook, body),
+            pid: hp,
+          });
           if (live) {
             state.bindSession(pid, vendor, sid, live.harness_id, null);
             return state.q.harness(live.harness_id);
@@ -127,13 +135,34 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
         }
         return bySession;
       }
-      const byKey = hostPid(body) ? state.q.harnessByKey(pid, keyFor(vendor, body)) : undefined;
-      if (byKey || !mayBind || vendor === 'claude-code' || !sid) return byKey;
+      const rawByKey = hp ? state.q.harnessByKey(pid, keyFor(vendor, body)) : undefined;
+      const byKey = rawByKey?.attach_mode === 'attach' ? rawByKey : undefined;
+      if (byKey) {
+        if (!mayBind || vendor === 'claude-code' || !sid) return byKey;
+        const staleOrHookOnly =
+          byKey.status === 'DISCONNECTED' ||
+          !state.q.isHarnessLive(byKey.harness_id, state.clock.now()) ||
+          (byKey.capabilities?.hooks_route === true && byKey.capabilities?.mcp_tools !== true);
+        if (staleOrHookOnly) {
+          const mcp = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now(), {
+            cwd: hookCheckout(hook, body),
+            pid: hp,
+          });
+          if (mcp) {
+            state.bindSession(pid, vendor, sid, mcp.harness_id, null);
+            return state.q.harness(mcp.harness_id);
+          }
+        }
+        return byKey.status === 'DISCONNECTED' ? undefined : byKey;
+      }
+      if (!mayBind || vendor === 'claude-code' || !sid) return undefined;
       // Cursor, Antigravity and Gemini CLI run hooks through a shell, so a hook's parent is never
       // the process that started the MCP server, and the server is not told the session's id: the
-      // session is the live attached one of this host and agent that no hook has reached yet.
-      const agentKey = body.agent_key || state.config.defaultAgentKey;
-      const mcp = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now());
+      // session is the live attached one of this host, checkout and agent that no hook has reached yet.
+      const mcp = state.q.hooklessAttachHarness(pid, vendor, agentKey, state.clock.now(), {
+        cwd: hookCheckout(hook, body),
+        pid: hp,
+      });
       if (!mcp) return undefined;
       state.bindSession(pid, vendor, sid, mcp.harness_id, null);
       return state.q.harness(mcp.harness_id);
@@ -148,6 +177,7 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
       const sid = typeof hook.session_id === 'string' ? hook.session_id : undefined;
       const hostVersion = typeof body.host?.version === 'string' && body.host.version ? body.host.version : undefined;
       const hp = hostPid(body);
+      const cwd = hookCheckout(hook, body);
       // A spawned session is its run's harness's or nobody's: never an attached one registered here.
       if (!h && hp && !body.spawn_run) {
         // The hook can arrive before the MCP server registered; register the same harness key it will use.
@@ -165,7 +195,11 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
             // Another host's MCP server registers apart from its hooks (another parent pid): when it
             // does, it takes this session over (`hooks_route`), so the agent keeps one harness.
             capabilities: vendor === 'claude-code' ? { hooks: true } : { hooks: true, hooks_route: true },
-            host: { pid: hp, ...(sid ? { session_id: sid.slice(0, 200) } : {}) },
+            host: {
+              pid: hp,
+              ...(cwd ? { cwd: cwd.slice(0, 500) } : {}),
+              ...(sid ? { session_id: sid.slice(0, 200) } : {}),
+            },
             agent: { ...(body.agent_key ? { agent_key: body.agent_key } : {}) },
           }),
         );

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import type {
+  AntigravitySetupStatus,
   ApprovalRow,
   BrainJobView,
   BrainStatusView,
@@ -72,6 +73,8 @@ export interface UiSnapshotInfo {
    * Left out, the snapshot reports nothing untrusted: the daemon that knows its policy says so.
    */
   policy_trusted?: boolean;
+  /** Antigravity machine receipt and project setup status, independent of any live session. */
+  antigravity_setup?: AntigravitySetupStatus;
 }
 
 /**
@@ -263,6 +266,13 @@ export function buildUiSnapshot(deps: {
     };
   }
 
+  const info = deps.info ?? {
+    has_commit: true,
+    worktrees_mode: project.config.worktrees.mode,
+    config: { loaded_hash: 'unknown', current_hash: null },
+    auto_verification: false,
+  };
+
   const harnesses: HarnessEntry[] = cap(
     state.q.harnesses(pid).map((h) => {
       const r = state.q.harness(h.harness_id);
@@ -272,7 +282,9 @@ export function buildUiSnapshot(deps: {
         requested_agent_key: r.requested_agent_key ?? null,
         observed_model: r.observed_model ?? null,
         host_cwd: r.host_cwd ?? null,
-        antigravity_readiness: state.antigravityReadiness(r, facts.nowIso),
+        antigravity_readiness: state.antigravityReadiness(r, facts.nowIso, {
+          antigravitySetup: info.antigravity_setup,
+        }),
       };
     }),
     'harnesses',
@@ -301,13 +313,6 @@ export function buildUiSnapshot(deps: {
   const memoriesToReview = state.memory
     .search(pid, HUMAN_MEMORY, { limit: MEMORY_REVIEW_SCAN })
     .filter((m) => m.needs_review).length;
-
-  const info = deps.info ?? {
-    has_commit: true,
-    worktrees_mode: project.config.worktrees.mode,
-    config: { loaded_hash: 'unknown', current_hash: null },
-    auto_verification: false,
-  };
 
   return {
     ui_api: UI_API_VERSION,
@@ -344,6 +349,7 @@ export function buildUiSnapshot(deps: {
     usage: lastUsage(state, pid, new Set(Object.values(runs).map((r) => r.run_id))),
     agents: cap(allAgents, 'agents'),
     harnesses,
+    ...(info.antigravity_setup ? { antigravity_setup: info.antigravity_setup } : {}),
     approvals,
     escalations: cap(
       state.q.escalations(pid, 'pending').map((e) => escalationView(e) as unknown as EscalationView),

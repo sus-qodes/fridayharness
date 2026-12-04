@@ -536,6 +536,9 @@ fn setup_reason_in(state: &Path, install: &Install) -> Option<&'static str> {
     if !there(&file.node_path) || !there(&file.cli_entry) {
         return Some("names a Node.js or a Friday that is not there");
     }
+    if file.mcp_server_entry.is_some() && !there(&file.mcp_server_entry) {
+        return Some("names a Friday MCP server that is not there");
+    }
     // Found through the file itself: it names this Friday, and there is nothing to compare.
     if install.from_file {
         return None;
@@ -1023,12 +1026,15 @@ mod tests {
         write_install_file(&state, text(&node), Some(&shouted), Some(&slashed));
         assert_eq!(setup_reason_in(&state, &in_folder), None);
 
-        // Friday found through the file itself: it is the file's copy, there is nothing to compare.
+        // Friday found through the file itself: it is the file's copy, there is nothing to compare
+        // unless the recorded MCP entry points to a missing path.
         write_install_file(&state, text(&node), Some(text(&other_cli)), Some(text(&other_mcp)));
         let through_file = Install { node: node.clone(), cli: other_cli.clone(), from_file: true };
         assert_eq!(setup_reason_in(&state, &through_file), None);
         write_install_file(&state, text(&node), Some(text(&other_cli)), None);
         assert_eq!(setup_reason_in(&state, &through_file), None);
+        write_install_file(&state, text(&node), Some(text(&other_cli)), Some(text(&gone)));
+        assert_eq!(setup_reason_in(&state, &through_file), Some("names a Friday MCP server that is not there"));
 
         // A copy without its MCP server has nothing to offer: a file that works is left alone.
         fs::remove_file(&own_mcp).unwrap();

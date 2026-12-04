@@ -154,12 +154,14 @@ if (process.env.${SPAWN_RUN_ENV}) {
   process.stderr.write('[friday] This session was started by Friday, which gives it Friday\\'s tools itself.\\n');
   process.exit(0);
 }
+const envStateDir = process.env.FRIDAY_STATE_DIR?.trim();
 const stateDir =
-  process.env.FRIDAY_STATE_DIR ||
-  (process.platform === 'win32'
-    ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Friday')
-    : path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'friday'));
-let entry = process.env.FRIDAY_MCP_ENTRY;
+  envStateDir
+    ? path.resolve(envStateDir)
+    : (process.platform === 'win32'
+        ? path.join(process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local'), 'Friday')
+        : path.join(process.env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), '.local', 'state'), 'friday'));
+let entry = process.env.FRIDAY_MCP_ENTRY?.trim() || undefined;
 if (!entry) {
   try {
     entry = JSON.parse(readFileSync(path.join(stateDir, 'install.json'), 'utf8')).mcp_server_entry;
@@ -172,11 +174,11 @@ if (!entry || !existsSync(entry)) {
   process.exit(1);
 }
 // Antigravity does not document the folder it starts a server in: the project is the one this file is in.
-// A Claude Code session's variables (Antigravity started from its terminal) name another host's project and session.
+// Overwrite inherited host variables even when set by another workspace or outer host terminal.
 delete process.env.CLAUDE_PROJECT_DIR;
 delete process.env.CLAUDE_CODE_SESSION_ID;
-process.env.FRIDAY_PROJECT_DIR ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-process.env.FRIDAY_HOST_PID ??= String(process.ppid);
+process.env.FRIDAY_PROJECT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+process.env.FRIDAY_HOST_PID = process.env.FRIDAY_HOST_PID?.trim() || String(process.ppid);
 await import(pathToFileURL(entry).href);
 `;
 

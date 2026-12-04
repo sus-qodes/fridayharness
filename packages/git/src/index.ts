@@ -21,13 +21,17 @@ export {
 } from './bundle.js';
 export {
   agentIdentity,
+  attemptChangedPaths,
   type CommitIdentity,
+  type ContentBaseline,
+  captureBaseline,
   changedBetween,
   checkoutForVerification,
   commitContent,
   commitMessage,
   commitSubject,
   commitTree,
+  diffTrees,
   FRIDAY_IDENTITY,
   goalBranch,
   isAncestor,
@@ -36,6 +40,7 @@ export {
   mergeJoining,
   moveRef,
   resolveCommit,
+  type TreeChange,
   treeOf,
   verifiedRef,
 } from './integrate.js';

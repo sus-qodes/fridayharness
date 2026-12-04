@@ -8,6 +8,7 @@ import {
   commitMessage,
   commitSubject,
   commitTree,
+  diffTrees,
   GitRoot,
   moveRef,
   sameRepository,
@@ -181,25 +182,77 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
 
   try {
     // 1. The diff against scope, protected files and the claim; and the tests related to it. In the
-    // shared main checkout only the task's own changes count (seen by Friday's hooks, or claimed).
+    // shared main checkout, managed runs compare against the content baseline captured before the
+    // model acted (falling back to observed/claimed when an older run has no baseline, or failing
+    // with actionable findings when a baseline could not be captured or diffed).
     const claimed = claimedPaths(run, root);
     const observed = run?.observed_paths ?? [];
-    // An untracked file that was already there before the task's first attempt began is not the
-    // task's work: a project's own files written before any agent started (`.friday/` of a project
-    // initialized after its last commit) must not fail the claim as changes to protected files. A
-    // path the claim names or the hooks saw written counts whatever its age.
     const firstAccepted = firstAttemptAt(state.q.runs(taskId));
-    // Build and cache output that running the code left behind (`__pycache__/`, `*.tsbuildinfo`,
-    // `node_modules/`…) is not the task's work either: it is set aside and named, never judged
-    // against the scope.
-    const artifacts = since ? since.changes.filter((c) => isBuildArtifact(c.path)).map((c) => c.path) : [];
-    const sinceChanges = since
-      ? since.changes.filter((c) => !isBuildArtifact(c.path) && !preexisting(c, root, firstAccepted, observed, claimed))
-      : [];
-    const changes = since
-      ? ownChanges({ changed: sinceChanges, shared, observed, claimed, caseInsensitive: WINDOWS }).own
-      : [];
+    const harness = run ? state.q.findHarness(run.harness_id) : undefined;
+    const managedShared = Boolean(shared && run && harness?.attach_mode === 'spawn');
+    const baseline = run ? state.q.runBaseline(run.run_id) : null;
     const pathCtx = { projectRoot: root, mainRoot: project.root, stateDir: path.dirname(path.dirname(ctx.privateDir)) };
+    const fold = (p: string) => (WINDOWS ? p.toLowerCase() : p);
+
+    let baselineError: string | null = baseline?.status === 'unavailable' ? baseline.reason : null;
+    let baselineChanges:
+      | { path: string; change: 'added' | 'modified' | 'deleted' | 'renamed'; committed: boolean; origPath?: string }[]
+      | null = null;
+    let artifacts: string[] = [];
+    if (managedShared && baseline?.status === 'ready' && git && content) {
+      try {
+        const treeChanges = await diffTrees(git.root, baseline.tree, content.tree);
+        artifacts = treeChanges.filter((c) => isBuildArtifact(c.path)).map((c) => c.path);
+        const sinceByPath = new Map((since?.changes ?? []).map((c) => [fold(c.path), c]));
+        baselineChanges = treeChanges
+          .filter((c) => !isBuildArtifact(c.path))
+          .map((c) => {
+            const match = sinceByPath.get(fold(c.path));
+            return {
+              path: c.path,
+              change: c.change,
+              committed: match?.committed ?? false,
+            };
+          });
+        // Protected or sensitive files written while ignored by git (e.g. .env in .gitignore) still count
+        // when observed on the attempt.
+        for (const p of observed) {
+          if (isBuildArtifact(p)) continue;
+          if (baselineChanges.some((c) => fold(c.path) === fold(p))) continue;
+          if (sensitiveClassOf(p, pathCtx, 'write') !== null) {
+            baselineChanges.push({
+              path: p,
+              change: existsSync(path.join(root, p)) ? 'modified' : 'deleted',
+              committed: false,
+            });
+          }
+        }
+      } catch (e) {
+        baselineError = (e as Error).message || 'the pre-run baseline snapshot could not be compared';
+      }
+    }
+
+    const usedBaseline = baselineChanges !== null && baselineError === null;
+    if (!usedBaseline) {
+      artifacts = since ? since.changes.filter((c) => isBuildArtifact(c.path)).map((c) => c.path) : [];
+    }
+    const sinceChanges = usedBaseline
+      ? (baselineChanges ?? [])
+      : since
+        ? since.changes.filter(
+            (c) => !isBuildArtifact(c.path) && !preexisting(c, root, firstAccepted, observed, claimed),
+          )
+        : [];
+    const ownership = since
+      ? ownChanges({
+          changed: sinceChanges,
+          shared: usedBaseline ? false : shared,
+          observed,
+          claimed,
+          caseInsensitive: WINDOWS,
+        })
+      : { own: [], others: [] };
+    const changes = ownership.own;
     const write = task.scope?.write ?? null;
     // The project's deny rules and the team scopes of the agent's role, as the hooks apply them; a
     // human's approval of an exact path for this attempt lets that write stand (review F03).
@@ -208,7 +261,6 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
     // The ceiling of the task (plan M12.2): the team scope of the task's own role, as the hooks
     // judge it; a change beyond it fails whatever a human approved.
     const ceiling = (task.role && policy.teams[task.role]) || [];
-    const fold = (p: string) => (WINDOWS ? p.toLowerCase() : p);
     const grants = new Map(writeGrants(policy.version).map((g) => [fold(g.target), g.approval_id]));
     const findings: Finding[] = since
       ? analyzeDiff({
@@ -216,7 +268,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
           write,
           claimed,
           observed,
-          shared,
+          shared: usedBaseline ? false : shared,
           inScope: (p) => matchesAny(p, write ?? []),
           protectedClass: (p) => sensitiveClassOf(p, pathCtx, 'write')?.class ?? null,
           expectsChanges: task.kind === 'implementation',
@@ -247,6 +299,25 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
             paths: [],
           },
         ];
+    if (managedShared && !usedBaseline && since) {
+      if (baselineError !== null) {
+        const listed = ownership.others.slice(0, 20);
+        findings.push({
+          rule: 'diff.baseline_unavailable',
+          severity: 'fail',
+          message: `could not compare against a pre-run baseline in the shared checkout (${baselineError})${listed.length ? `; ${ownership.others.length} unattributed file(s): ${listed.slice(0, 10).join(', ')}` : ''}. Review git status, retry the task, or decide with "friday verify ${taskId} --result passed|failed".`,
+          paths: listed,
+        });
+      } else if (baseline === null && ownership.others.length > 0) {
+        const listed = ownership.others.slice(0, 20);
+        findings.push({
+          rule: 'diff.baseline_missing',
+          severity: 'warn',
+          message: `no pre-run baseline was recorded for this run in the shared checkout, so Friday cannot verify whether ${ownership.others.length} unattributed file(s) changed during this attempt (${listed.slice(0, 10).join(', ')}). Review git status, retry the task, or confirm with "friday verify ${taskId} --result passed|failed".`,
+          paths: listed,
+        });
+      }
+    }
     // A task that only reads (a question, a review without files of its own) changed something.
     if ((task.kind === 'research' || task.kind === 'review') && (task.scope?.write ?? []).length === 0 && since) {
       const touched = changes.map((c) => c.path);
@@ -267,7 +338,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         paths: artifacts.slice(0, 20),
       });
     }
-    if (before?.dirty) {
+    if (before?.dirty && (!shared || changes.length > 0)) {
       findings.push({
         rule: 'diff.uncommitted',
         severity: 'info',

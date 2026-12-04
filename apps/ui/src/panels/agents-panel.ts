@@ -63,12 +63,16 @@ export function isLive(p: AgentProcess | null): boolean {
 
 /** A session Friday can talk to now. */
 export function isConnected(x: HarnessEntry | null | undefined): boolean {
+  const code = x?.antigravity_readiness?.code;
   return (
     !!x &&
     x.status !== 'DISCONNECTED' &&
     x.status !== 'TERMINATED' &&
-    x.antigravity_readiness?.code !== 'tools_missing' &&
-    x.antigravity_readiness?.code !== 'disconnected'
+    code !== 'tools_missing' &&
+    code !== 'disconnected' &&
+    code !== 'stale_session' &&
+    code !== 'missing_receipt' &&
+    code !== 'pending_registration'
   );
 }
 
@@ -164,7 +168,13 @@ function attachedStatus(harnesses: readonly HarnessEntry[], vendor: string): Att
   );
   const harness =
     attached.find((x) => isConnected(x) && !x.shadow) ??
-    attached.find((x) => x.antigravity_readiness?.code === 'tools_missing' && !x.shadow) ??
+    attached.find(
+      (x) =>
+        x.antigravity_readiness &&
+        x.antigravity_readiness.code !== 'ready' &&
+        x.antigravity_readiness.code !== 'disconnected' &&
+        !x.shadow,
+    ) ??
     attached.find(isConnected) ??
     attached[0] ??
     null;
@@ -196,11 +206,18 @@ function antigravityTaskStatus(harness: HarnessEntry | null, paused: boolean) {
   }
   const label = {
     disconnected: 'Not connected',
+    stale_session: 'Stale session',
+    pending_registration: 'Pending registration',
+    missing_receipt: 'Missing receipt',
     shadow: 'Agent name in use',
     tools_missing: 'Waiting for Friday tools',
     policy_blocked: 'Project rules block work',
   }[readiness.code];
-  return { label, tone: 'warn' as const, reason: readiness.reason };
+  const tone =
+    readiness.code === 'disconnected' || readiness.code === 'pending_registration'
+      ? ('muted' as const)
+      : ('warn' as const);
+  return { label, tone, reason: readiness.reason };
 }
 
 /** Where a session the person started themselves runs, for the row's "attached in …". */
@@ -595,7 +612,29 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
   function renderAntigravity() {
     const board = ctx.store.select('board');
     const st = antigravityStatus(board?.harnesses ?? []);
-    const taskStatus = antigravityTaskStatus(st.harness, board?.control.paused ?? false);
+    const setup = board?.antigravity_setup;
+    const taskStatus =
+      antigravityTaskStatus(st.harness, board?.control.paused ?? false) ??
+      (!setup
+        ? null
+        : setup.receipt === 'missing'
+          ? {
+              label: 'Missing receipt',
+              tone: 'warn' as const,
+              reason:
+                setup.reason ??
+                'Friday setup receipt (install.json) is missing or broken. Click Connect or restart Friday to repair it.',
+            }
+          : setup.configured
+            ? {
+                label: 'Pending registration',
+                tone: 'muted' as const,
+                reason:
+                  setup.receipt === 'other_copy' && setup.reason
+                    ? setup.reason
+                    : 'Antigravity is configured in this project. Open it in Antigravity to register a live session.',
+              }
+            : null);
     const b = st.harness
       ? enforcementWords(st.harness.enforcement_level, st.harness.enforcement_status, st.harness.enforcement_basis)
       : null;
@@ -612,7 +651,9 @@ export function agentsDrawer(ctx: AppContext, request: DrawerRequest): Component
             ? st.connected
               ? 'yes: it connected'
               : 'Friday saw this session'
-            : 'not seen yet (Connect previews it)',
+            : setup?.configured
+              ? 'yes: project files written'
+              : 'not seen yet (Connect previews it)',
         ),
         h('dt', { title: 'Its MCP server reached Friday' }, 'Connected to Friday'),
         h('dd', null, st.connected ? 'yes' : 'no'),

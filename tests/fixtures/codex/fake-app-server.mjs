@@ -17,7 +17,7 @@
 //   FAKE_CODEX_WORK    a folder: <task>.work files grow while a long command runs; threads.json
 //                      (thread-<id>.json) remembers each thread, so a new app-server can resume it
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -118,7 +118,11 @@ async function play(steps, thread, turnId) {
           // Real work that outlives the turn's bookkeeping: only Friday's group can end it.
           spawn(process.execPath, ['-e', WRITER, path.join(workDir, `${thread.task}.work`)], { stdio: 'ignore' });
         } else {
-          if (s.write) writeFileSync(at(s.write.path), s.write.text);
+          if (s.write) {
+            writeFileSync(at(s.write.path), s.write.text);
+            if (s.write.mtimeMs) utimesSync(at(s.write.path), new Date(s.write.mtimeMs), new Date(s.write.mtimeMs));
+          }
+          if (s.remove) rmSync(at(s.remove), { force: true });
           notify('item/completed', { threadId: thread.id, turnId, item: { type: 'commandExecution', id, command, status: 'completed', exitCode: 0 } });
         }
       } else {
