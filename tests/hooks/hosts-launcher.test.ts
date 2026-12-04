@@ -555,8 +555,8 @@ describe('every host, with the daemon', () => {
     ).toEqual({ decision: 'deny', reason: expect.stringMatching(/The person was asked in Friday \(approval apr_/) });
 
     // Each session is the host's own, linked by the host's session id, at the level its hooks give:
-    // Cursor without Friday's .cursor/hooks.json is unverified, what Antigravity does with a failing
-    // hook is not documented, and Gemini CLI and Codex fail open.
+    // Cursor without Friday's .cursor/hooks.json is unverified, Antigravity's App was not seen with a
+    // failing hook (its CLI refuses the call), and Gemini CLI and Codex fail open.
     const levels: Record<OtherVendor, string> = {
       cursor: 'unverified',
       antigravity: 'unverified',

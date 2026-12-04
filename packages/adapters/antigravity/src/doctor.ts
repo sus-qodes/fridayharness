@@ -515,7 +515,7 @@ export async function antigravityDoctor(
     message: `L1 ${hookLevel} once Friday's hooks reach the daemon: ${levelReason(evidence, cliVersion)}`,
     ...(hookLevel === 'enforcing'
       ? {}
-      : { fix: 'see "The live check still to do" in docs/integration/antigravity.md' }),
+      : { fix: 'nothing to change in this project; the Antigravity App is still to be checked the way the CLI was' }),
   });
 
   const attached = hookOk && hooksOk && mcpOk;

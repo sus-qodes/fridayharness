@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { applyAntigravityPlan, planAntigravity } from './config.js';
 import { type AntigravityFound, findAntigravity, parseVersion } from './detect.js';
 import { type AntigravityDoctorReport, antigravityDoctor } from './doctor.js';
-import { FAILURE_EVIDENCE, type FailureEvidence, levelFromEvidence } from './evidence.js';
+import { CLI_FAILURE_EVIDENCE, FAILURE_EVIDENCE, type FailureEvidence, levelFromEvidence } from './evidence.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const ENTRY = path.join(REPO, 'packages', 'mcp-server', 'bin', 'friday-mcp.mjs');
@@ -112,9 +112,9 @@ describe('friday harness doctor antigravity', () => {
     attach();
     const r = await doctor();
     expect(check(r, 'ag.level')?.message).toBe(
-      "L1 unverified once Friday's hooks reach the daemon: what Antigravity does with a call when its hook crashes or times out is not documented, and no run has recorded it yet",
+      "L1 unverified once Friday's hooks reach the daemon: the Antigravity CLI you open refused a call whose hook crashed or timed out (1.5.23, 2026-12-03), but the Antigravity App was not checked, and Friday cannot yet tell which of the two a session is",
     );
-    expect(check(r, 'ag.level')?.fix).toContain('docs/integration/antigravity.md');
+    expect(check(r, 'ag.level')?.fix).toContain('the Antigravity App is still to be checked');
     expect(check(r, 'ag.spawn')).toMatchObject({
       status: 'info',
       message: expect.stringMatching(/^Friday starts Antigravity CLI 1.5.15 or newer itself; this is 1.4.2./),
@@ -140,6 +140,10 @@ describe('friday harness doctor antigravity', () => {
     expect(levelFromEvidence({ ...recorded('blocks', 'blocks'), timeout: null })).toBe('unverified');
     expect(levelFromEvidence(recorded('runs', 'blocks'), null)).toBe('degraded');
     expect(levelFromEvidence(recorded('blocks', 'blocks'), '1.4.9')).toBe('enforcing');
+    // The CLI its person opens refused both (2026-12-03); the App was not checked, so every
+    // Antigravity session its person opens stays unverified until it is.
+    expect(levelFromEvidence(CLI_FAILURE_EVIDENCE, '1.5.23')).toBe('enforcing');
+    expect(levelFromEvidence(FAILURE_EVIDENCE, '1.5.23')).toBe('unverified');
   });
 
   it('finds hooks that no longer match every tool, time out too soon, or are switched off', async () => {

@@ -3,8 +3,10 @@
  * M8b.3, A.5). Its input is camelCase (`conversationId`, `workspacePaths`, `toolCall {name, args}`,
  * `modelName`) and its PreToolUse reply carries a `decision`. In a session its person opened,
  * Friday answers `deny`, `force_ask`, `allow` for what its rules pass, or `ask` for a call it does
- * not judge, never `auto_approve`; what the host does there with a crashed or timed-out hook is not
- * documented, so that level stays `unverified`. In a session Friday's spawn adapter started, every
+ * not judge, never `auto_approve`; there the CLI refused a call whose hook crashed or timed out
+ * (interactive `agy` 1.5.23, 2026-12-03), but the App was not checked and Friday does not yet read
+ * which one sent the input (`artifactDirectoryPath` lies under `antigravity-cli` or
+ * `antigravity-ide`), so that level stays `unverified`. In a session Friday's spawn adapter started, every
  * call is answered `auto_approve` or `deny` (see `headless`); there, on CLI 1.5.15, a crashed or
  * timed-out hook blocks the call (measured 2026-12-02).
  */

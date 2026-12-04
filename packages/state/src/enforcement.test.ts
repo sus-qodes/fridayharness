@@ -21,8 +21,10 @@ describe('the level of an attached session', () => {
     expect(attach('gemini', true)).toMatchObject({ level: 'L1', status: 'degraded' });
   });
 
-  it('Antigravity: L1 unverified, since what it does with a failing hook is not documented', () => {
+  it('Antigravity: L1 unverified, since only the CLI was seen refusing a call whose hook failed, not the App', () => {
     expect(attach('antigravity', true)).toMatchObject({ level: 'L1', status: 'unverified' });
+    expect(attach('antigravity', true).basis).toContain('1.5.23');
+    expect(attach('antigravity', true).basis).toContain('Antigravity App was not checked');
   });
 
   it('a Codex its person opens: L1 degraded, since Codex 0.173 ran a call whose hook crashed or timed out (2026-12-03)', () => {

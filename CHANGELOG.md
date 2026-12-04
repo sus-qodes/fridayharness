@@ -2,6 +2,14 @@
 
 All notable changes, one section per milestone tag. Format: what changed for someone using or building Friday.
 
+## Unreleased — What a failed hook does in an Antigravity you open
+
+Friday said that what Antigravity does with a call whose hook crashes or times out "is not documented". Google's pages now say a little: the hooks page gives a 30-second default timeout and `"*"` as "match all tools", and the plugin page says a plugin's hook that exits with an error is "ignored (failing open)". Neither says what a project's own hook does, so it was checked.
+
+- **Checked live on the Antigravity CLI 1.5.23** (interactive `agy`, Windows, 2026-12-03), with a project hook that denied one command, exited with an error on another, and outlasted its 3-second timeout on a third: all three calls were refused ("tool call denied by pre-tool hook", "command failed: exit status 3", "command timed out after 3s"), and none reached PostToolUse. The `"*"` matcher ran the hook for every call.
+- **The Antigravity App was not checked** (it was not installed where the check ran), and Friday cannot yet tell an App session from a CLI one. So an Antigravity session you open still counts as L1 unverified, and the doctor, the agent card and `friday harness` now say why in these words instead of "not documented".
+- The check, to repeat on the App: in a folder whose `.agents/hooks.json` runs a PreToolUse hook that exits with an error for one command and outlasts its timeout for another, ask Antigravity to run both, and see whether either reached PostToolUse.
+
 ## Unreleased — Commands that hid a run or a write
 
 Friday's command check let some commands run without asking that run another program or write a file while looking like reads. They were found by running the command tests of GRAVITAS (github.com/udaysharmadev/Gravitas, MIT), another guard for coding agents, through Friday's check, and then checking their neighbours. Each now asks a person (or is judged by the files it writes):

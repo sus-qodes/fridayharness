@@ -326,7 +326,7 @@ const ENFORCING_FIX: Record<string, string> = {
   'claude-code': 'Update Claude Code to 2.1.295 or later.',
   cursor: `Use Cursor ${CURSOR_FAIL_CLOSED.join('.')} or later with the hooks "friday harness config cursor" writes (each permission hook fails closed).`,
   antigravity:
-    'What Antigravity does when a hook fails is not documented, so no Antigravity session counts as enforcing yet.',
+    'The Antigravity CLI you open refuses a call whose hook fails (checked on 1.5.23), but the Antigravity App was not checked and Friday cannot yet tell which one a session is, so no Antigravity session you open counts as enforcing yet.',
   gemini: 'Gemini CLI lets a call through when a hook fails, so no Gemini CLI session counts as enforcing.',
   codex:
     CODEX_HOOK_FAILURE?.behaviour === 'blocks'
@@ -461,7 +461,8 @@ export function achievedEnforcement(h: {
       return {
         level: 'L1',
         status: 'unverified',
-        basis: 'Friday hooks from this session; what Antigravity does when a hook fails is not documented',
+        basis:
+          'Friday hooks from this session; the Antigravity CLI refuses a call whose hook fails (1.5.23, 2026-12-03), the Antigravity App was not checked, and Friday cannot yet tell which one this session is',
       };
     }
     if (h.vendor === 'codex') {

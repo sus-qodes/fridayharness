@@ -54,7 +54,7 @@ describe('friday harness config antigravity', () => {
     );
     expect(text).toContain('+ .agents/hooks.json');
     expect(text).toContain(
-      "Antigravity was not found on this machine: experimental. L1 unverified once a session's hooks reach Friday: what Antigravity does with a call when its hook crashes or times out is not documented",
+      "Antigravity was not found on this machine: experimental. L1 unverified once a session's hooks reach Friday: the Antigravity CLI you open refused a call whose hook crashed or timed out (1.5.23, 2026-12-03), but the Antigravity App was not checked, and Friday cannot yet tell which of the two a session is",
     );
     expect(text).toContain('Open the project in Antigravity to connect an IDE session to Friday.');
     expect(text).toContain('Friday can also start Antigravity itself for its tasks');
