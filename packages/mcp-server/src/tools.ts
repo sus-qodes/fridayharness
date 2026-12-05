@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { type ContextPacket, FridayError, type InboxItem, type ResultOf, type TaskView } from '@friday/protocol';
+import {
+  type ContextPacket,
+  FridayError,
+  type InboxItem,
+  type ResultOf,
+  splitConversationRecord,
+  type TaskView,
+} from '@friday/protocol';
 import { renderContextMarkdown } from '@friday/sdk';
 import { z } from 'zod';
 import type { FridaySession, MeView } from './session.js';
@@ -373,8 +380,12 @@ export function createFridayTools(session: FridaySession, host: HostUi = {}): Fr
         const model = res.routing?.model
           ? `\nModel: Friday suggests ${res.routing.model} for this task (${res.routing.reason}).`
           : '';
+        // What came before in the task's conversation is not part of the packet's contract (it
+        // would not fit beside it): it follows the context, whole.
+        const { record } = splitConversationRecord(res.task.description);
+        const earlier = record ? `\n\n${record}` : '';
         return {
-          text: `${res.resumed ? 'Resumed' : 'Claimed'} ${taskLine(res.task)} (run ${res.run_id}, attempt ${res.attempt}).\nScope: ${scopeText(res.task)}${model}\n\n${ctx}`,
+          text: `${res.resumed ? 'Resumed' : 'Claimed'} ${taskLine(res.task)} (run ${res.run_id}, attempt ${res.attempt}).\nScope: ${scopeText(res.task)}${model}\n\n${ctx}${earlier}`,
           structured: {
             task: res.task,
             run_id: res.run_id,

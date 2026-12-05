@@ -6,6 +6,14 @@ export const PACKAGE_NAME = '@friday/state';
 
 export { approvalKey, sameApprovalTarget } from './approval-target.js';
 export { CommandBus, type CommandContext, type CommandMeta, type CommandOutcome, stableStringify } from './bus.js';
+export {
+  type ConversationCreateInput,
+  type ConversationLink,
+  ConversationService,
+  type GoalConversationLink,
+  type ReplyInput,
+  type TaskReport,
+} from './conversations.js';
 export { INTENT_LISTS, IntentService, projectIntentHash } from './intent.js';
 export { LearningService } from './learnings.js';
 export {
@@ -28,6 +36,7 @@ export {
 export {
   ALL_MIGRATIONS,
   CONSUMER_MIGRATIONS,
+  CONVERSATION_MIGRATIONS,
   DOMAIN_TABLES,
   INTENT_MIGRATIONS,
   MASTER_BRAIN_MIGRATIONS,
@@ -39,6 +48,7 @@ export {
 } from './migrations.js';
 export { StateProjector } from './projector.js';
 export { type HarnessRecord, Queries } from './queries.js';
+export { type QuotaDecision, type QuotaFailure, type QuotaRoute, QuotaService } from './quota.js';
 export {
   AUTHENTICATED_TTL_MS,
   DOCTOR_TTL_MS,

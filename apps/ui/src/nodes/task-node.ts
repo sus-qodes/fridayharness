@@ -15,16 +15,24 @@ import type {
   SnapshotTask,
   VerificationView,
 } from '@friday/protocol';
-import { assignableAgents, CRITERIA_SHOWN, checksSummary, conflictOf, TERMINAL_STATUSES } from '../model/board.js';
 import {
+  assignableAgents,
+  CRITERIA_SHOWN,
+  checksSummary,
+  conflictOf,
+  TERMINAL_STATUSES,
+  taskCardNote,
+} from '../model/board.js';
+import {
+  hasStarted,
   MERGE_WORDS,
-  notStartedText,
   PRIORITY,
   RISK,
   statusLook,
   statusWords,
   TASK_KIND,
   WAITING_REASON,
+  waitNoteText,
   wordsFor,
 } from '../model/status.js';
 import { visible } from '../model/text.js';
@@ -472,16 +480,27 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
         )
       : null;
 
+    // Which note, by the rule the card's height is kept with (`taskCardNote`).
     let note: HTMLElement | null = null;
-    if (t.status === 'WAITING' && t.waiting_note) {
+    const noteKind = taskCardNote(t);
+    if (noteKind === 'delegation') {
+      // The board's note. On a started task (held for its tool's quota, or on its way to the
+      // worker that continues it) it says more than the error the task stopped with, and it is
+      // not "Not started yet": that is said of a task that never ran (`waitNoteText`).
+      // Shortened to keep the card's height; the whole note, with what to do at its end, on hover.
+      const said = waitNoteText(t, cleanText(t.delegation_note ?? ''), hasStarted(t, m.run));
+      note = h(
+        'div',
+        { class: 'nd-note nd-note-quiet', role: 'note', title: truncate(said, 1000) },
+        truncate(said, 160),
+      );
+    } else if (noteKind === 'blocked') {
       note = h(
         'div',
         { class: 'nd-note', role: 'note' },
         h('span', { class: 'nd-note-label' }, t.waiting_reason === 'blocked' ? 'The agent needs you' : 'Waiting'),
-        h('span', { class: 'nd-note-text' }, truncate(cleanText(t.waiting_note), 400)),
+        h('span', { class: 'nd-note-text' }, truncate(cleanText(t.waiting_note ?? ''), 400)),
       );
-    } else if ((t.status === 'READY' || t.status === 'PROPOSED') && t.delegation_note) {
-      note = h('div', { class: 'nd-note nd-note-quiet' }, truncate(notStartedText(cleanText(t.delegation_note)), 160));
     }
 
     const badgeRow: HTMLElement[] = [];

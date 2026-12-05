@@ -11,13 +11,23 @@
  * stopped, older committed hooks refused, the time limit, the usage row).
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AntigravitySpawnAdapter, antigravityEnvironment, SPAWN_PLUGIN_DIR } from '@friday/adapter-antigravity';
 import { bundledHookPath, claudeCodeHooks } from '@friday/adapter-claude';
 import { writeHostModels } from '@friday/daemon';
-import type { OutboundMessage, TaskStartParams, TaskView, UsageReport } from '@friday/protocol';
+import {
+  type ConversationDetail,
+  type ConversationSummary,
+  type ConversationTurn,
+  type OutboundMessage,
+  RECORD_CLOSES,
+  RECORD_OPENS,
+  type TaskStartParams,
+  type TaskView,
+  type UsageReport,
+} from '@friday/protocol';
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
 import { initTestProject, startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
@@ -195,6 +205,27 @@ async function assigned(
   await s.td.operator.post(s.td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: agentKey });
   const start = (await h.waitFor('task.start', 30_000)).params as TaskStartParams;
   return { task, start };
+}
+
+/** A message sent in a conversation (a new one without `cid`), its task given to the agent; resolves once it is answered. */
+async function asked(td: TestDaemon, agent: string, text: string, cid?: string) {
+  const sent = await td.operator.post<{ conversation?: ConversationSummary; turn: ConversationTurn }>(
+    td.operator.projectPath(cid ? `/conversations/${cid}/turns` : '/conversations'),
+    { text },
+  );
+  const conversation = cid ?? (sent.conversation?.id as string);
+  const taskId = sent.turn.task_id as string;
+  await td.operator.post(td.operator.projectPath(`/tasks/${taskId}/assign`), { agent_key: agent });
+  const reply = await eventually(
+    async () =>
+      (await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${conversation}`))).turns.find(
+        (t) => t.kind === 'reply' && t.reply_to === sent.turn.id,
+      ),
+    Boolean,
+    `the reply to "${text}"`,
+  );
+  const run = td.daemon.state.q.runs(taskId).at(-1);
+  return { cid: conversation, taskId, reply: reply as ConversationTurn, run };
 }
 
 /** An agent's error as Friday records it: an agent event of type error. */
@@ -523,5 +554,149 @@ describe('harness conformance: Antigravity in spawn mode, what is particular to 
     const error = events.find(isError)?.payload as { message?: string; failure?: { kind?: string } };
     expect(error.message).toMatch(/authentication required/);
     expect(error.failure?.kind).toBe('auth');
+  });
+
+  it("keeps the conversation's id out of what it says when the host names it as it stops (review of 2026-12-05)", async () => {
+    const s = await subject({
+      turns: [[{ exit: 1, stderr: 'conversation {conversation} is in use by another process' }]],
+    });
+    const h = await s.attach({ agentKey: 'ag-6' });
+    const pid = s.td.project.project_id;
+    const { task } = await assigned(s, h, 'ag-6', 'named by its host');
+    const settingsOf = (e: { type: string; payload: unknown }) =>
+      e.type === 'agent.event' && (e.payload as { event_type?: string }).event_type === 'host.settings';
+    const events = await eventually(
+      () => s.td.daemon.state.store.readByRef(pid, 'task', task.task_id),
+      (es) => es.some(isError) && es.some(settingsOf),
+      'the error',
+    );
+    const settings = events.find(settingsOf)?.payload as { data?: { session_id?: string } } | undefined;
+    const conversation = settings?.data?.session_id;
+    expect(conversation).toMatch(/^[0-9a-f-]{36}$/);
+    // The host's words are kept, without the handle that reopens the agent's conversation: the
+    // message is stored, shown beside the tool and handed to the next agent.
+    const error = events.find(isError)?.payload as { message?: string };
+    expect(error.message).toContain('conversation (its session) is in use by another process');
+    expect(error.message).not.toContain(conversation);
+  });
+  it('continues its conversation for a follow-up with the new task, and starts a new one from the record when it is gone (2026-12-05)', async () => {
+    const answerOf = (summary: string) => ({ final: { status: 'completed', summary, answer: summary, checks: [] } });
+    const s = await subject(
+      {
+        // A new conversation's turns, in order: the first question, then the one whose conversation is gone.
+        turns: [
+          [{ tool: 'read_file', args: { Path: 'README.md' } }, answerOf('They are added in the test.')],
+          [answerOf('It passes at 3.')],
+        ],
+        // The turns of a conversation that is continued.
+        resume: [[answerOf('The test fails then.')]],
+      },
+      { git: true },
+    );
+    const h = await s.attach({ agentKey: 'ag-7' });
+    const starts = () =>
+      h.adapter.received.filter((m) => m.method === 'task.start').map((m) => m.params as TaskStartParams);
+    const launches = () => h.entries().filter((e) => Array.isArray(e.args)) as unknown as { args: string[] }[];
+    const said = () => h.entries().filter((e) => typeof e.text === 'string') as unknown as { text: string }[];
+    const conversationOf = (args: string[]) =>
+      args.includes('--conversation') ? args[args.indexOf('--conversation') + 1] : null;
+    const Q1 = 'How do a and b add up?';
+    const Q2 = 'And what happens when the sum is 4?';
+
+    const first = await asked(s.td, 'ag-7', Q1);
+    expect(first.reply.text).toBe('They are added in the test.');
+    // The conversation Antigravity named is the run's session, noted by the first hook that carried it.
+    const conversation = first.run?.session_ref;
+    expect(conversation).toMatch(/^[0-9a-f-]{36}$/);
+
+    const second = await asked(s.td, 'ag-7', Q2, first.cid);
+    expect(second.reply.text).toBe('The test fails then.');
+    const start = starts().at(-1) as TaskStartParams;
+    expect(start).toMatchObject({ task_id: second.taskId, attempt: 1, continue_session: conversation });
+    // The host continued that conversation, in the same folder.
+    expect(launches().map((l) => conversationOf(l.args))).toEqual([null, conversation]);
+    expect(second.run?.session_ref).toBe(conversation);
+    // Its message opens with the person's new message under its brief: no rules and packet again,
+    // not the words of a rework or of a restart, and not the record the conversation already holds.
+    const opening = said().at(-1)?.text ?? '';
+    expect(opening.startsWith(start.note as string)).toBe(true);
+    expect(start.note).toContain(Q2);
+    expect(start.note).toContain('A person asked the question below');
+    expect(opening).toContain('This is a new request in the same conversation');
+    expect(opening).not.toContain(RECORD_OPENS);
+    expect(opening).not.toContain('<friday-context');
+    expect(opening).not.toMatch(/refused your completion claim|ended unexpectedly|final answer again/);
+
+    // The conversation is gone: the next message gets a new one, with Friday's rules, the new
+    // task's packet, the task itself and what was said before, quoted between the record's lines.
+    rmSync(path.join(ws().root, 'agy', 'work', `conv-${conversation}.json`));
+    const third = await asked(s.td, 'ag-7', 'And at 3?', first.cid);
+    expect(third.reply.text).toBe('It passes at 3.');
+    const last = starts().at(-1) as TaskStartParams;
+    expect(last).toMatchObject({ task_id: third.taskId, continue_session: conversation });
+    expect(launches().map((l) => conversationOf(l.args))).toEqual([null, conversation, conversation, null]);
+    const fresh = said().at(-1)?.text ?? '';
+    expect(fresh.startsWith('You are working on a task that Friday assigned.')).toBe(true);
+    expect(fresh).toContain(`<friday-context`);
+    expect(fresh).toContain(`task="${third.taskId}"`);
+    expect(fresh).toContain(`Task ${third.taskId}: `);
+    expect(fresh).toContain(RECORD_OPENS);
+    expect(fresh).toContain(`> ${Q1}`);
+    expect(fresh).toContain(`> ${Q2}`);
+    expect(fresh).toContain('> The test fails then.');
+    expect(fresh).toContain(RECORD_CLOSES);
+    // No view of the conversation names the host's conversation.
+    const view = await s.td.operator.get<ConversationDetail>(s.td.operator.projectPath(`/conversations/${first.cid}`));
+    expect(JSON.stringify(view)).not.toContain(conversation as string);
+  });
+
+  it('opens a rework in the conversation that did the work with why the claim was refused, as before (plan M13.2)', async () => {
+    const s = await subject(
+      {
+        turns: [
+          [
+            { tool: 'write_file', write: { path: 'src/a.txt', text: 'a' } },
+            { final: { status: 'completed', summary: 'added a' } },
+          ],
+        ],
+        resume: [[{ final: { status: 'completed', summary: 'added the test' } }]],
+      },
+      { git: true },
+    );
+    const h = await s.attach({ agentKey: 'ag-8' });
+    const pid = s.td.project.project_id;
+    const { task } = await assigned(s, h, 'ag-8', 'add a');
+    const claimed = (what: string) =>
+      eventually(
+        () => s.td.daemon.state.q.task(pid, task.task_id).status,
+        (x) => x === 'READY_FOR_VERIFICATION',
+        what,
+      );
+    await claimed('the first claim');
+    const first = s.td.daemon.state.q.runs(task.task_id).at(-1);
+    expect(first?.session_ref).toBeTruthy();
+    await s.td.operator.post(s.td.operator.projectPath(`/tasks/${task.task_id}/verify`), {
+      result: 'failed',
+      note: 'a has no test',
+    });
+    await s.td.operator.post(s.td.operator.projectPath(`/tasks/${task.task_id}/rework`), {
+      reason: 'add a test for a',
+    });
+    await s.td.operator.post(s.td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'ag-8' });
+    await eventually(
+      () => s.td.daemon.state.q.runs(task.task_id).at(-1),
+      (r) => r?.attempt === 2 && Boolean(r.claim),
+      'the second claim',
+    );
+    const start = h.adapter.received.filter((m) => m.method === 'task.start').at(-1)?.params as TaskStartParams;
+    expect(start).toMatchObject({ attempt: 2, continue_session: first?.session_ref });
+    const launches = h.entries().filter((e) => Array.isArray(e.args)) as unknown as { args: string[] }[];
+    expect(launches.at(-1)?.args).toContain('--conversation');
+    const opening = (h.entries().filter((e) => typeof e.text === 'string') as unknown as { text: string }[]).at(
+      -1,
+    )?.text;
+    expect(opening).toMatch(/^Friday's verification refused your completion claim\.[\s\S]*Why: add a test for a/);
+    expect(opening).toMatch(/give your final answer again in the structured format you were given\.$/);
+    expect(opening).not.toContain('This is a new request in the same conversation');
   });
 });

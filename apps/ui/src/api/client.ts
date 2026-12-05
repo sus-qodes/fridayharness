@@ -23,6 +23,9 @@ import type {
   ContextPacket,
   ContinueResult,
   ControlResult,
+  ConversationDetail,
+  ConversationSummary,
+  ConversationTurn,
   DomainEvent,
   EscalationView,
   FilesListing,
@@ -191,6 +194,18 @@ export interface CopyFilesView {
   in_force: CopiedFile[];
   /** Settings files in the project folder that version control ignores, by path. */
   found: string[];
+}
+
+/**
+ * A message as the Chat sends it (`TurnCreateRequest`). `pick` is the person's own choice of who
+ * answers and is left out when Friday picks; `from_turn` names the earlier turn it acts on
+ * ("Make this change", "Make a plan").
+ */
+export interface TurnSend {
+  text: string;
+  mode: 'ask' | 'do' | 'plan';
+  pick?: { agent: string | null; model: string | null; effort: string | null } | null;
+  from_turn?: string;
 }
 
 export interface PolicyView {
@@ -401,6 +416,50 @@ export class FridayApi {
   /** The person opened the answer: it no longer waits for them. */
   markAnswerRead(goalId: string): Promise<{ ok: boolean }> {
     return this.post(`/goals/${encodeURIComponent(goalId)}/answer/read`, {});
+  }
+
+  // ---- conversations (not part of the snapshot: the Chat reads them here)
+  /** The project's conversations, the one changed last first. */
+  conversations(): Promise<{ conversations: ConversationSummary[] }> {
+    return this.get('/conversations');
+  }
+
+  /** A new conversation, made with its first message. */
+  createConversation(body: TurnSend): Promise<{ conversation: ConversationSummary; turn: ConversationTurn }> {
+    return this.post('/conversations', body, { idempotencyKey: newKey() });
+  }
+
+  /** One conversation with its turns in order, and where the work of each message stands. */
+  conversation(conversationId: string): Promise<ConversationDetail> {
+    return this.get(`/conversations/${encodeURIComponent(conversationId)}`);
+  }
+
+  /** A message in a conversation: it starts at once, or waits in its line behind the one that runs. */
+  sendTurn(conversationId: string, body: TurnSend): Promise<{ turn: ConversationTurn }> {
+    return this.post(`/conversations/${encodeURIComponent(conversationId)}/turns`, body, {
+      idempotencyKey: newKey(),
+    });
+  }
+
+  /**
+   * Takes a queued message out of its line, or stops a running one (which cancels its task). The
+   * desktop app asks in its own dialog before it stops running work (`confirm_and_send`).
+   */
+  cancelTurn(conversationId: string, turnId: string): Promise<{ turn: ConversationTurn }> {
+    return this.post(
+      `/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/cancel`,
+      {},
+    );
+  }
+
+  /** Everything up to `position` was seen. */
+  markConversationRead(conversationId: string, position: number): Promise<{ conversation: ConversationSummary }> {
+    return this.post(`/conversations/${encodeURIComponent(conversationId)}/read`, { position });
+  }
+
+  /** The conversation of a goal; one made on the board or from a terminal gets its own on first use. */
+  goalConversation(goalId: string): Promise<{ conversation_id: string }> {
+    return this.post(`/goals/${encodeURIComponent(goalId)}/conversation`, {});
   }
 
   cancelGoal(goalId: string, reason?: string): Promise<GoalView> {
@@ -704,7 +763,11 @@ export class FridayApi {
     return this.get(`/brain/models?provider=${encodeURIComponent(provider)}`, { timeoutMs: 30_000 });
   }
 
-  brainCatalog(): Promise<{ models: import('@friday/protocol').BrainCatalogEntry[] }> {
+  /** `recommended_brain`: the pair Friday recommends, or none; absent from a Friday older than 2026-12-05. */
+  brainCatalog(): Promise<{
+    models: import('@friday/protocol').BrainCatalogEntry[];
+    recommended_brain?: import('@friday/protocol').BrainChoice | null;
+  }> {
     return this.get('/brain/catalog');
   }
 
@@ -724,7 +787,7 @@ export class FridayApi {
    * Lifts what keeps a host (or one of its models) out of work: a failed sign-in, a bench. The next
    * task tries it again; a host still signed out is kept out again.
    */
-  clearReadiness(host: string, model: string | null = null): Promise<{ ended: unknown[] }> {
+  clearReadiness(host: string, model: string | null = null): Promise<{ ended: unknown[]; pc_quota_lifted?: boolean }> {
     return this.post('/readiness/clear', { host, model });
   }
 

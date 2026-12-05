@@ -7,6 +7,7 @@ export const PACKAGE_NAME = '@friday/protocol';
 
 export * from './api.js';
 export * from './context.js';
+export * from './conversation.js';
 export * from './enums.js';
 export * from './envelope.js';
 export * from './errors.js';

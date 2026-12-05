@@ -17,6 +17,7 @@ import './styles/notch.css';
 import './styles/mascot.css';
 import './styles/tour.css';
 import './styles/hub.css';
+import './styles/chat.css';
 import { studioAreas } from './areas.js';
 import { initAudio } from './audio/index.js';
 import { bootBrowser } from './shell/app.js';

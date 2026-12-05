@@ -41,6 +41,7 @@
           "enum": [
             "start",
             "auth",
+            "quota",
             "rate_limit",
             "transport",
             "timeout",
@@ -50,7 +51,7 @@
         "retry_after_s": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "maximum": 86400
+          "maximum": 604800
         }
       },
       "required": [

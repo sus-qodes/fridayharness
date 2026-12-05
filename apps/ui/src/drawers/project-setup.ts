@@ -1,10 +1,16 @@
 import type { ProjectIntentView, ProjectSetupView } from '@friday/protocol';
+import { boardWorkerWords, WORKER_BY_ITSELF } from '../model/status.js';
 import { field, plain, textarea } from '../panels/common.js';
 import { errorDetail } from '../shell/act.js';
 import { type AppContext, type Component, closeDrawer, openDrawer } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
 
 const POLL_MS = 1_200;
+
+/** An agent in one of these has work in hand. */
+const AGENT_AT_WORK: ReadonlySet<string> = new Set(['ASSIGNED', 'BUSY', 'WAITING']);
+/** A session in one of these is not there now: its agent is not at work, whatever its row says. */
+const HARNESS_AWAY: ReadonlySet<string> = new Set(['DISCONNECTED', 'RECONNECTING', 'TERMINATED']);
 
 function indexStatus(view: ProjectSetupView): string {
   switch (view.state) {
@@ -330,13 +336,36 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
         worker.status === 'READY' &&
         (!worker.antigravity_readiness || worker.antigravity_readiness.code === 'ready'),
     );
-    if (!changed(agents, [ready, info.intent.planner_available])) return;
+    // Nobody is sent to fetch a worker (2026-12-05): Friday starts the one a task needs, and this
+    // line says what it is doing, or why it could not, in the board's own words.
+    const worker = ready ? null : boardWorkerWords(board?.tasks);
+    // A worker that is at work is running too: with one busy on a task and nothing else waiting,
+    // this said "No worker is running" while it worked (2026-12-05).
+    const live = new Set(
+      board?.harnesses.filter((worker) => !HARNESS_AWAY.has(worker.status)).map((worker) => worker.harness_id),
+    );
+    const busy =
+      board?.agents.filter(
+        (agent) => !agent.shadow && AGENT_AT_WORK.has(agent.status) && !!agent.harness_id && live.has(agent.harness_id),
+      ).length ?? 0;
+    const workers = ready
+      ? 'Ask and Do have a ready worker.'
+      : worker
+        ? `${worker.state === 'starting' ? 'A task is waiting for a worker.' : 'A task has no worker yet.'} ${worker.text}`
+        : busy > 1
+          ? 'The workers for Ask and Do are busy with their tasks.'
+          : busy
+            ? 'The worker for Ask and Do is busy with a task.'
+            : `No worker is running for Ask and Do now. ${WORKER_BY_ITSELF}`;
+    const state = ready ? 'ready' : (worker?.state ?? (busy ? 'busy' : 'idle'));
+    if (!changed(agents, [workers, info.intent.planner_available])) return;
     replace(
       agents,
       h('h3', null, 'Connections'),
-      h('p', null, ready ? 'Ask and Do have a ready worker.' : 'Ask and Do need a ready worker.'),
+      h('p', { dataset: { role: 'workers', state } }, workers),
       h('p', null, info.intent.planner_available ? 'Plan has a ready brain.' : 'Plan is available manually.'),
-      button('Agents', () => openDrawer(ctx, { kind: 'agents' })),
+      // A detail, not a step: what is connected, and connecting an editor yourself.
+      button('See connected agents', () => openDrawer(ctx, { kind: 'agents' }), { class: 'btn btn-ghost' }),
     );
   }
 

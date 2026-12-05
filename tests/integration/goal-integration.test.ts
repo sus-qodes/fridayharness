@@ -8,6 +8,7 @@ import { GenericHarnessClient } from '@friday/adapter-generic';
 import { landedGoals, landGoal, landingWatch } from '@friday/daemon';
 import { closeDatabase, openDatabase } from '@friday/db';
 import { commitContent, FRIDAY_IDENTITY, GitRoot, runGit } from '@friday/git';
+import { FakePlannerModel, type PlannerModel } from '@friday/planner';
 import type {
   GoalSummary,
   IntegrationView,
@@ -64,12 +65,14 @@ async function project(
   checks = CHECKS,
   extra: Record<string, string> = {},
   tail = '',
-  opts: { legacyWorkspace?: boolean } = {},
+  opts: { legacyWorkspace?: boolean; planner?: PlannerModel } = {},
 ): Promise<TestDaemon> {
+  const { planner, ...rest } = opts;
   const td = await startTestDaemon(ws(), {
     git: true,
-    ...opts,
-    brain: { autoStart: false },
+    ...rest,
+    // With `planner`, a planning model is ready, for the cases that prove it is not asked.
+    brain: { autoStart: false, ...(planner ? { model: planner } : {}) },
     editConfig: (y) => `${y.replace('  checks: []\n', checks)}${tail}`,
   });
   const dir = ws().projectDir;
@@ -2553,5 +2556,142 @@ describe('a question, and one task to do now (2026-11-18)', () => {
     expect(readFileSync(path.join(ws().projectDir, 'src/a.mjs'), 'utf8').replace(/\r\n/g, '\n')).toBe(
       'export const a = 2;\n',
     );
+  }, 120_000);
+
+  // With a planner ready (ONBOARDING "First useful result"): only an explicit Plan asks it. What
+  // happens to an Ask or a Do after it started (a failed check, a stop) is coordinated from the
+  // state alone. The proof is the goal's own record of model calls, which stays empty.
+  /** The plan a planning model would write for the one Plan goal of these cases. */
+  const PLAN_OF_ONE = {
+    purpose: 'plan' as const,
+    output: {
+      objective: 'Lower b to 0',
+      summary: 'One small change to b',
+      tasks: [
+        {
+          key: 'lower-b',
+          summary: 'Lower b to 0',
+          acceptance_criteria: ['tests pass'],
+          scope: { write: ['src/b.mjs'] },
+        },
+      ],
+    },
+  };
+  type Pass = { steps: { action: string; result: string }[] };
+  const plannerCalls = (td: TestDaemon, goalId: string) =>
+    td.daemon.state.q.modelCalls(td.project.project_id, { goalId });
+  /** Every job of the goal that would call a model, whatever became of it. */
+  const planningJobs = (td: TestDaemon, goalId: string) =>
+    td.daemon.state
+      .brainJobs(td.project.project_id, ['pending', 'waiting', 'calling', 'done', 'failed'])
+      .filter((j) => j.goal_id === goalId && ['plan', 'replan', 'role'].includes(j.kind));
+  /** A Plan goal in the same project is planned by the model, as before. */
+  const planStillPlans = async (td: TestDaemon, model: FakePlannerModel) => {
+    const before = model.requests.length;
+    const planned = await td.operator.post<{ goal_id: string; mode: string }>(td.operator.projectPath('/goals'), {
+      request: 'Lower b to 0 in src/b.mjs',
+      mode: 'plan',
+    });
+    expect(planned.mode).toBe('plan');
+    const pass = (await runOnce(td)) as Pass;
+    expect(pass.steps).toContainEqual(
+      expect.objectContaining({ action: 'plan', result: expect.stringMatching(/^proposed plan_\w+ v1 with 1 task/) }),
+    );
+    expect(plannerCalls(td, planned.goal_id)).toMatchObject([{ purpose: 'plan', status: 'ok', provider: 'fake' }]);
+    expect(model.requests.slice(before).map((r) => r.purpose)).toEqual(['plan']);
+    return planned.goal_id;
+  };
+
+  it('sends a Do whose check failed back to its agent without asking a ready planner, which still plans a Plan goal', async () => {
+    const model = new FakePlannerModel([PLAN_OF_ONE]);
+    const td = await project(CHECKS, {}, '', { planner: model });
+    const pid = td.project.project_id;
+    expect(await td.operator.get(td.operator.projectPath('/brain'))).toMatchObject({ planner_available: true });
+
+    const goal = await make(td, 'Raise a to 3 in src/a.mjs', 'do');
+    const taskId = await onlyTask(td, goal.goal_id);
+    const w = await begin(td, 'be-1', taskId);
+    // a + b becomes 4: the project's own test refuses the work.
+    writeFileSync(path.join(w.start.working_directory, 'src/a.mjs'), 'export const a = 3;\n');
+    await w.fake.client.reportResult({
+      task_id: taskId,
+      run_id: w.start.run_id,
+      status: 'completed_claim',
+      summary: 'raised a to 3',
+      changed_paths: ['src/a.mjs'],
+      checks: [],
+    });
+    await w.fake.close();
+    const verified = await td.operator.post<{ task: TaskView; verification: VerificationView }>(
+      td.operator.projectPath(`/tasks/${taskId}/verify`),
+      {},
+      { timeoutMs: 120_000 },
+    );
+    expect(verified.task.status, JSON.stringify(verified.verification.checks)).toBe('FAILED');
+
+    // The task goes back to the agent that did it, with what the check said: no revision is asked for.
+    const pass = (await runOnce(td)) as Pass;
+    expect(pass.steps.map((s) => s.action)).toContain('rework');
+    expect(pass.steps.map((s) => s.action)).not.toContain('replan');
+    expect(await taskOf(td, taskId)).toMatchObject({
+      status: 'READY',
+      reserved_for_agent_key: 'be-1',
+      reserved_by: 'rework',
+    });
+    const back = td.daemon.state.store.readByRef(pid, 'task', taskId, { types: ['task.rework'] }).at(-1);
+    expect(back?.actor.kind).toBe('master_brain');
+    expect(JSON.stringify(back?.payload)).not.toMatch(/planner/);
+    expect(plannerCalls(td, goal.goal_id)).toEqual([]);
+    expect(planningJobs(td, goal.goal_id)).toEqual([]);
+    expect(td.daemon.state.store.readSince(pid, 0, { types: ['model.called'], limit: 10 })).toHaveLength(0);
+    expect(model.requests).toEqual([]);
+    const detail = await td.operator.get<{ versions: { version: number }[]; model_calls: { count: number } }>(
+      td.operator.projectPath(`/goals/${goal.goal_id}`),
+    );
+    expect(detail.versions.map((v) => v.version)).toEqual([1]);
+    expect(detail.model_calls.count).toBe(0);
+
+    await planStillPlans(td, model);
+    expect(plannerCalls(td, goal.goal_id)).toEqual([]);
+    expect(
+      (await td.operator.get<{ calls: unknown[] }>(td.operator.projectPath(`/model-calls?goal=${goal.goal_id}`))).calls,
+    ).toEqual([]);
+  }, 120_000);
+
+  it('plans nothing when a Do or an Ask is stopped, with a ready planner that still plans a Plan goal', async () => {
+    const model = new FakePlannerModel([PLAN_OF_ONE]);
+    const td = await project(CHECKS, {}, '', { planner: model });
+    const pid = td.project.project_id;
+    expect(await td.operator.get(td.operator.projectPath('/brain'))).toMatchObject({ planner_available: true });
+
+    // A Do stopped while its agent works, and an Ask stopped before any agent took it.
+    const done = await make(td, 'Raise a to 2 in src/a.mjs', 'do');
+    const doTask = await onlyTask(td, done.goal_id);
+    const w = await begin(td, 'be-1', doTask);
+    const asked = await make(td, 'What does b hold?', 'ask');
+    const askTask = await onlyTask(td, asked.goal_id);
+    for (const id of [doTask, askTask]) {
+      const stopped = await td.operator.post<{ task: TaskView }>(td.operator.projectPath(`/tasks/${id}/cancel`), {
+        reason: 'stopped by the person',
+      });
+      expect(stopped.task.status).toBe('CANCELLED');
+    }
+    await w.fake.close();
+
+    const pass = (await runOnce(td)) as Pass;
+    expect(pass.steps.map((s) => s.action)).not.toContain('replan');
+    expect(pass.steps.map((s) => s.action)).not.toContain('plan');
+    for (const g of [done, asked]) {
+      expect(plannerCalls(td, g.goal_id)).toEqual([]);
+      expect(planningJobs(td, g.goal_id)).toEqual([]);
+    }
+    expect(td.daemon.state.store.readSince(pid, 0, { types: ['model.called'], limit: 10 })).toHaveLength(0);
+    expect(model.requests).toEqual([]);
+    // Nothing is asked of the person about a stop they made themselves.
+    expect(td.daemon.state.q.escalations(pid, 'pending')).toEqual([]);
+    expect((await answer(td, asked.goal_id)).state).toBe('cancelled');
+
+    await planStillPlans(td, model);
+    for (const g of [done, asked]) expect(plannerCalls(td, g.goal_id)).toEqual([]);
   }, 120_000);
 });

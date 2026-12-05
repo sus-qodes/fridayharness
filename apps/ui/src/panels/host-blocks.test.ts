@@ -4,7 +4,7 @@
  */
 import type { HostBlockView } from '@friday/protocol';
 import { describe, expect, it } from 'vitest';
-import { blockSentence, hostBlocks, hostName, liftLabel } from '../model/host-blocks.js';
+import { blockSentence, hostBlocks, hostName, liftLabel, quotaBlock } from '../model/host-blocks.js';
 import { makeContext } from '../test/context.js';
 import { makeSnapshot } from '../test/fixtures.js';
 import { Teardown } from './common.js';
@@ -23,10 +23,12 @@ const bench: HostBlockView = {
   host: 'codex',
   model: 'openai/gpt-6.1-sol',
   kind: 'benched',
-  detail: 'rate_limit: usage limit reached',
+  detail: 'quota: usage limit reached',
   since: '2026-11-17T09:00:00.000Z',
   until: '2026-11-17T12:30:00.000Z',
 };
+/** A brief limit benches the same way, and is said without the word quota. */
+const brief: HostBlockView = { ...bench, detail: 'rate_limit: HTTP 429 Too Many Requests' };
 
 describe('what keeps a host out, in words', () => {
   it('names the host as a person knows it, a failed sign-in first', () => {
@@ -45,13 +47,40 @@ describe('what keeps a host out, in words', () => {
     expect(blockSentence(signIn)).toContain('Claude Code is not signed in, so Friday gives it no work');
     expect(blockSentence(signIn)).toContain('then say so here');
     expect(liftLabel(signIn)).toBe('I signed in: try again');
-    const text = blockSentence(bench);
+    const text = blockSentence(brief);
     expect(text).toContain('Codex (openai/gpt-6.1-sol) is left out for now until ');
     expect(text).toContain('Friday tries it again by itself');
-    expect(liftLabel(bench)).toBe('Try again now');
+    expect(liftLabel(brief)).toBe('Try again now');
     // A bench without an end, or with one that is no date, says no time.
-    expect(blockSentence({ ...bench, until: null })).toContain('is left out for now: it hit a limit');
-    expect(blockSentence({ ...bench, until: 'soon' })).toContain('is left out for now: it hit a limit');
+    expect(blockSentence({ ...brief, until: null })).toContain('is left out for now: it hit a limit');
+    expect(blockSentence({ ...brief, until: 'soon' })).toContain('is left out for now: it hit a limit');
+  });
+
+  it('says a used-up quota as that, with the day it comes back when that is not today', () => {
+    // Local times: the sentence shows them as this machine's clock does.
+    const now = new Date(2026, 10, 17, 10, 0, 0);
+    const today = new Date(2026, 10, 17, 15, 30, 0);
+    const nextWeek = new Date(2026, 10, 23, 15, 30, 0);
+    const time = today.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const day = nextWeek.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+    expect([bench, brief, signIn].map(quotaBlock)).toEqual([true, false, false]);
+    expect(blockSentence({ ...bench, until: today.toISOString() }, now)).toBe(
+      `Codex (openai/gpt-6.1-sol) reached its quota and is left out for now until ${time}. Friday tries it again by itself.`,
+    );
+    expect(blockSentence({ ...bench, until: nextWeek.toISOString() }, now)).toBe(
+      `Codex (openai/gpt-6.1-sol) reached its quota and is left out for now until ${day}, ${time}. Friday tries it again by itself.`,
+    );
+    expect(blockSentence({ ...bench, until: null }, now)).toBe(
+      'Codex (openai/gpt-6.1-sol) reached its quota and is left out for now. Friday tries it again by itself.',
+    );
+    expect(liftLabel(bench)).toBe('Try again now');
+    // A brief limit is not called a quota, and a simulated quota is one (its detail still starts with the kind).
+    expect(blockSentence({ ...brief, until: today.toISOString() }, now)).toBe(
+      `Codex (openai/gpt-6.1-sol) is left out for now until ${time}: it hit a limit or failed, and Friday tries it again by itself.`,
+    );
+    expect(blockSentence({ ...bench, detail: 'quota: Simulated: usage limit reached' }, now)).toContain(
+      'reached its quota',
+    );
   });
 });
 
@@ -92,6 +121,20 @@ describe('the notice', () => {
       model: 'openai/gpt-6.1-sol',
     });
     td.run();
+
+    // A quota this computer kept for every project (it ran out in another one) is said to be lifted.
+    const pc = makeContext({
+      snapshot: makeSnapshot({ host_blocks: [{ ...bench, model: null }] }),
+      answers: { 'POST /readiness/clear': { ended: [], pc_quota_lifted: true } },
+    });
+    const td3 = new Teardown();
+    buttonBy(hostBlocksNotice(pc, td3), 'Try again now').click();
+    await flush();
+    expect(pc.toasts.at(-1)).toEqual({
+      kind: 'success',
+      text: 'Codex is tried again with the next task; the quota stop this computer kept for it is lifted',
+    });
+    td3.run();
 
     const failing = makeContext({
       snapshot: makeSnapshot({ host_blocks: [signIn] }),

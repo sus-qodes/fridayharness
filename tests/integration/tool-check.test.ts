@@ -227,6 +227,39 @@ describe('tool.check', () => {
     await two.h.close();
   });
 
+  it('lets only the session that holds the attempt change the task’s files, and anyone read', async () => {
+    const td = await startTestDaemon(ws(), { git: true, brain: false });
+    const pid = td.project.project_id;
+    const { h, task, start } = await running(td, 'cx-1', ['src/**']);
+    // A second live session of the same agent resolves to the same agent and task, and is not the
+    // attempt: what a host registered beside the one Friday started would be.
+    const other = await FakeHarness.connect(td, { agentKey: 'cx-1', role: 'backend', key: 'cx-1-second-session' });
+    expect(other.harnessId).not.toBe(h.harnessId);
+    expect(td.daemon.state.q.run(start.run_id).harness_id).toBe(h.harnessId);
+    const check = (who: FakeHarness, tool: string, action: Record<string, unknown>) =>
+      who.client.call('tool.check', { tool, action: action as never });
+    const write = { kind: 'write', paths: ['src/a.ts'] };
+    const command = { kind: 'command', command: 'node --test' };
+    const refused = {
+      decision: 'deny',
+      rule: 'workspace.worktree_required',
+      reason: 'This session does not hold the task’s current attempt.',
+      approval_id: null,
+    };
+    expect(await check(other, 'fileChange', write)).toEqual(refused);
+    expect(await check(other, 'commandExecution', command)).toEqual(refused);
+    // A command that only reads changes nothing, so it is judged as it always was.
+    expect((await check(other, 'commandExecution', { kind: 'command', command: 'git status' })).decision).toBe('allow');
+    // The refused write took no reservation and asked nobody.
+    expect(td.daemon.state.q.fileReservations(pid, ['active']).filter((r) => r.task_id === task.task_id)).toEqual([]);
+    expect(td.daemon.state.q.approvals(pid, 'pending')).toEqual([]);
+    // The session the attempt runs in is let through, for the same calls.
+    expect((await check(h, 'fileChange', write)).decision).toBe('allow');
+    expect((await check(h, 'commandExecution', command)).decision).toBe('allow');
+    await other.close();
+    await h.close();
+  });
+
   it('sends the session a run worked in back with task.resume', async () => {
     const clock = new FakeClock(new Date().toISOString());
     const td = await startTestDaemon(ws(), { git: true, brain: false, clock });

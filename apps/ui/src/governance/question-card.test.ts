@@ -1,8 +1,8 @@
-import type { EscalationView } from '@friday/protocol';
+import type { EscalationView, UiSnapshot } from '@friday/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LET_AGENT_DECIDE } from '../model/escalations.js';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeAgent, makeEscalation, makeRun, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeEscalation, makeGoal, makeRun, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { questionCard, repairRequest } from './question-card.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -58,6 +58,7 @@ describe('question cards by kind (plan FD-21)', () => {
     opts: Parameters<typeof questionCard>[2] = {},
     extra: Record<string, unknown> = {},
     plannerAvailable = true,
+    board: Partial<UiSnapshot> = {},
   ) {
     ctx = makeContext({
       snapshot: makeSnapshot({
@@ -66,6 +67,7 @@ describe('question cards by kind (plan FD-21)', () => {
         runs: { [TASK]: makeRun({ execution_root: 'C:/wt/abc', branch_ref: 'friday/task-abc' }) },
         escalations: [e],
         brain: { planner_available: plannerAvailable, reason: plannerAvailable ? null : 'no key is stored' } as never,
+        ...board,
       }),
       answers: { [`POST /escalations/${ESC}/answer`]: { ok: true }, ...extra },
     });
@@ -185,6 +187,18 @@ describe('question cards by kind (plan FD-21)', () => {
       await flush();
       expect(answers(ctx)).toEqual([LET_AGENT_DECIDE]);
       card.destroy();
+    });
+
+    it('has no Later where nothing folds or closes the card: a button that did nothing', () => {
+      const plain = mount(makeEscalation());
+      expect([...plain.el.querySelectorAll('button')].map((b) => b.textContent?.trim())).not.toContain('Later');
+      expect(plain.el.querySelector('.gv-later')).toBeNull();
+      // No empty row is left where the button was.
+      expect(plain.el.querySelector('.gv-actions-end')).toBeNull();
+      plain.destroy();
+      const folding = mount(makeEscalation(), { onLater: () => undefined });
+      expect(folding.el.querySelectorAll('.gv-actions-end .gv-later')).toHaveLength(1);
+      folding.destroy();
     });
 
     it('a failed answer keeps the card usable', async () => {
@@ -392,17 +406,46 @@ describe('question cards by kind (plan FD-21)', () => {
         own.destroy();
       });
 
-      it('offers to start an agent when none can take it, and stays usable when the answer does not come', async () => {
+      it('says what Friday does about a worker when none can take it, and stays usable when the answer does not come', async () => {
         const none = mount(
           blocked(['delegation.all_blocked']),
           {},
           { [`GET /routing/explain/${TASK}`]: { offers: [] } },
         );
         await flush();
-        expect(none.el.textContent).toContain('No agent is connected that can take work.');
-        buttonNamed(none.el, 'Start an agent').click();
-        expect(ctx.store.select('ui').modal).toEqual({ kind: 'start-agent' });
+        // Nobody is sent to start a worker (2026-12-05): Friday starts the one a task needs.
+        expect(none.el.textContent).toContain('No worker is connected for it yet.');
+        expect(none.el.querySelector('.gv-worker')?.textContent).toBe(
+          'Friday starts a worker by itself when a task needs one.',
+        );
+        expect([...none.el.querySelectorAll('button')].some((b) => b.textContent === 'Start an agent')).toBe(false);
+        // Agents stays one click away, as a detail and not as the way out.
+        const agents = buttonNamed(none.el, 'See connected agents');
+        expect(agents.classList.contains('btn-primary')).toBe(false);
+        agents.click();
+        expect(ctx.store.select('ui').drawer).toEqual({ kind: 'agents' });
+        expect(ctx.store.select('ui').modal).toBeNull();
         none.destroy();
+        // The board's own words when it knows more: Friday is starting one, or why it cannot.
+        const why =
+          "Codex is turned off in Friday's setup on this computer. Turn it on again there, or choose another tool for this kind of task under Settings, Worker routing";
+        for (const [waits_for, note, state, said] of [
+          ['worker_starting', 'Friday is starting Codex for it', 'starting', 'Friday is starting Codex for it.'],
+          ['worker_blocked', why, 'blocked', `${why}.`],
+        ] as const) {
+          const told = mount(
+            blocked(['delegation.all_blocked']),
+            {},
+            { [`GET /routing/explain/${TASK}`]: { offers: [] } },
+            true,
+            { tasks: [makeTask({ goal_id: GOAL, status: 'READY', waits_for, delegation_note: note })] },
+          );
+          await flush();
+          const line = told.el.querySelector<HTMLElement>('.gv-worker');
+          expect(line?.textContent, waits_for).toBe(said);
+          expect(line?.dataset.state, waits_for).toBe(state);
+          told.destroy();
+        }
         const refused = mount(
           blocked(['constraint.sensitive']),
           {},
@@ -791,7 +834,7 @@ describe('question cards by kind (plan FD-21)', () => {
       expect(card.el.textContent).toContain('npm said: Missing: @emnapi/core@1.11.2 from lock file');
       expect(card.el.textContent).toContain('costs minutes on every task');
       const names = [...card.el.querySelectorAll('.gv-actions button')].map((b) => b.textContent?.trim());
-      expect(names).toEqual(['Have an agent repair it', 'Not now', 'Later']);
+      expect(names).toEqual(['Have an agent repair it', 'Not now']);
       expect(buttonNamed(card.el, 'Have an agent repair it').classList.contains('btn-primary')).toBe(true);
       // Nothing to type, and no instruction for a terminal.
       expect(card.el.querySelector('textarea')).toBeNull();
@@ -875,7 +918,6 @@ describe('question cards by kind (plan FD-21)', () => {
         'Send it back to the agent',
         'Open the folder in VS Code',
         'Cancel task',
-        'Later',
       ]);
       expect(buttonNamed(card.el, 'Install again').classList.contains('btn-primary')).toBe(true);
       expect(card.el.querySelector('textarea')).toBeNull();
@@ -1089,6 +1131,75 @@ describe('question cards by kind (plan FD-21)', () => {
       });
     });
 
+    describe('for a request started directly: Ask and Do (2026-12-05)', () => {
+      const failing = () =>
+        makeEscalation({
+          kind: 'repeated_verification_failures',
+          goal_id: GOAL,
+          requested_by_kind: 'master_brain',
+          question: 'The task failed its checks twice. How should it continue?',
+          options: ['rework it ("friday task rework")', 'revise the plan ("friday goal replan --note …")'],
+        });
+      const rowButtons = (el: Element) =>
+        [...el.querySelectorAll('.gv-actions:not(.gv-actions-end) button')].map((b) => b.textContent);
+
+      it.each(['do', 'ask'] as const)('a %s offers Rework and Cancel, and no revision of a plan', async (mode) => {
+        for (const planner of [true, false]) {
+          const card = mount(failing(), {}, { [`POST /tasks/${TASK}/rework`]: { task: {} } }, planner, {
+            goals: [makeGoal({ goal_id: GOAL, mode })],
+          });
+          expect(rowButtons(card.el), `planner ${planner}`).toEqual(['Rework the task', 'Cancel task']);
+          expect(card.el.querySelector('textarea')).toBeNull();
+          expect(card.el.textContent).not.toContain('Revise with a note');
+          expect(card.el.textContent).not.toContain('Write a revision');
+          expect(card.el.textContent).not.toContain('No planner is ready');
+          card.destroy();
+        }
+        const card = mount(failing(), {}, { [`POST /tasks/${TASK}/rework`]: { task: {} } }, true, {
+          goals: [makeGoal({ goal_id: GOAL, mode })],
+        });
+        arm(card.el);
+        buttonNamed(card.el, 'Rework the task').click();
+        await flush();
+        expect(ctx.transport.to('POST', `/tasks/${TASK}/rework`)).toHaveLength(1);
+        // Nothing was answered, so nothing asked for a plan; and no word of a new plan version.
+        expect(answers(ctx)).toEqual([]);
+        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Sent back for rework');
+        expect(card.el.textContent).not.toMatch(/new version of the plan/i);
+        card.destroy();
+      });
+
+      it('keeps Revise with a note for the same question of a planned goal', () => {
+        const card = mount(failing(), {}, {}, true, { goals: [makeGoal({ goal_id: GOAL, mode: 'plan' })] });
+        expect(rowButtons(card.el)).toEqual(['Revise with a note', 'Rework the task', 'Cancel task']);
+        card.destroy();
+        // A board that does not list the goal (an older Friday): planned, as before.
+        const unknown = mount(failing());
+        expect(rowButtons(unknown.el)[0]).toBe('Revise with a note');
+        unknown.destroy();
+      });
+
+      it('never shows the planning card for a direct goal, whatever the question’s kind', () => {
+        const card = mount(
+          makeEscalation({
+            kind: 'planner_unavailable',
+            goal_id: GOAL,
+            task_id: null,
+            requested_by_kind: 'master_brain',
+            question: 'Friday cannot plan this.',
+          }),
+          {},
+          {},
+          true,
+          { goals: [makeGoal({ goal_id: GOAL, mode: 'do' })] },
+        );
+        expect(card.el.textContent).not.toContain('Try again');
+        expect(card.el.textContent).not.toContain('Write the plan myself');
+        expect(rowButtons(card.el)).toEqual(['Planner settings', 'Send answer']);
+        card.destroy();
+      });
+    });
+
     it('Rework sends the task back; Planner settings opens the settings', async () => {
       const card = mount(
         makeEscalation({ kind: 'repeated_verification_failures', goal_id: GOAL }),
@@ -1104,6 +1215,238 @@ describe('question cards by kind (plan FD-21)', () => {
       buttonNamed(p.el, 'Planner settings').click();
       expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'planner', drawer: null });
       p.destroy();
+    });
+  });
+
+  describe('a worker reached its quota (2026-12-05)', () => {
+    // 3:00 pm on the day the test context's clock stands at, as this machine's clock shows it.
+    const NOW = Date.parse('2026-10-17T10:00:00.000Z');
+    const reset = () => {
+      const at = new Date(NOW);
+      at.setHours(15, 0, 0, 0);
+      return at.toISOString();
+    };
+    const codex = {
+      connection: 'codex',
+      connection_label: 'Codex',
+      model: 'openai/gpt-6.1-sol',
+      model_label: 'GPT-6.1 Sol',
+      effort: 'medium',
+    };
+    const paid = {
+      connection: 'api-anthropic',
+      connection_label: 'Anthropic API',
+      model: 'claude-opus-5-5',
+      model_label: 'Claude Opus 5.5',
+      effort: null,
+      metered: true,
+    };
+    /** The question as the daemon raises it (apps/daemon/src/recovery.ts). */
+    const quota = (details: Record<string, unknown> = {}, over: Partial<EscalationView> = {}) =>
+      makeEscalation({
+        kind: 'recovery_needed',
+        goal_id: GOAL,
+        requested_by_kind: 'system',
+        requested_by_id: 'system',
+        question:
+          'Claude Code reached its quota while it worked on this task, and is back at 3:00 pm. The work so far is kept. Choose another worker to continue it now, or wait for Claude Code.',
+        options: ['Choose another worker', 'Wait'],
+        details: {
+          reason: 'quota_exhausted',
+          run_id: 'run_1',
+          host: 'claude-code',
+          host_label: 'Claude Code',
+          reset_at: reset(),
+          simulated: false,
+          why: 'No fallback is available for this kind of task.',
+          fallback: { kind: 'none', reason: 'No fallback is available for this kind of task.' },
+          options: [
+            { id: 'choose_worker', label: 'Choose another worker' },
+            { id: 'wait', label: 'Wait' },
+          ],
+          workers: [codex, paid],
+          ...details,
+        },
+        ...over,
+      });
+    const row = (el: Element) =>
+      [...el.querySelectorAll('.gv-actions:not(.gv-actions-end) button')].map((b) => b.textContent);
+
+    it('shows its two options as two buttons, with the reset time in the text, and no recovery dialog', () => {
+      const card = mount(quota());
+      const el = card.el;
+      expect(el.classList.contains('gv-question-quota')).toBe(true);
+      expect(el.querySelector('.gv-card-title')?.textContent).toBe('A worker reached its quota');
+      expect(row(el)).toEqual(['Choose another worker', 'Wait']);
+      expect(el.querySelector('.gv-question-text')?.textContent).toContain('is back at 3:00 pm');
+      // A reason the sentence does not carry is said under it; one it carries is not said twice.
+      expect(el.querySelector('.gv-why')?.textContent).toBe('Why: No fallback is available for this kind of task.');
+      const once = mount(quota({ why: 'The work so far is kept.' }));
+      expect(once.el.querySelector('.gv-why')).toBeNull();
+      once.destroy();
+      const hint = el.querySelector<HTMLElement>('.gv-quota-reset');
+      expect(hint?.textContent).toBe(
+        'Wait: the task continues by itself when Claude Code is back at 3:00 pm. The work so far is kept either way.',
+      );
+      expect(hint?.dataset.known).toBe('true');
+      // The options are buttons: not chips to pick and send, not terminal hints, not "Recover…".
+      expect(el.querySelectorAll('.gv-chip')).toHaveLength(0);
+      expect(el.querySelector('.gv-cli')).toBeNull();
+      expect(el.querySelector('textarea')).toBeNull();
+      expect(el.textContent).not.toContain('Recover');
+      card.destroy();
+    });
+
+    it('Wait answers with the option’s id and says when the task continues', async () => {
+      const card = mount(quota());
+      arm(card.el);
+      buttonNamed(card.el, 'Wait').click();
+      await flush();
+      expect(answers(ctx)).toEqual(['wait']);
+      expect(card.el.querySelector('.gv-status')?.textContent).toBe(
+        'Friday waits: the task continues by itself when Claude Code is back at 3:00 pm.',
+      );
+      card.destroy();
+    });
+
+    it('Wait does nothing before the card is armed', async () => {
+      const card = mount(quota());
+      buttonNamed(card.el, 'Wait').click();
+      await flush();
+      expect(answers(ctx)).toEqual([]);
+      card.destroy();
+    });
+
+    it('Choose another worker lists who can take it, and the one pressed is named in the answer', async () => {
+      const card = mount(quota());
+      const el = card.el;
+      expect(el.querySelector<HTMLElement>('.gv-run-on')?.hidden).toBe(true);
+      buttonNamed(el, 'Choose another worker').click();
+      // Opening the list answers nothing yet.
+      expect(answers(ctx)).toEqual([]);
+      const pick = el.querySelector('.gv-run-on') as HTMLElement;
+      expect(pick.hidden).toBe(false);
+      expect([...pick.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+        'Codex · GPT-6.1 Sol · medium effort',
+        'Anthropic API · Claude Opus 5.5 · Charged per use',
+      ]);
+      // A worker that costs money says so on its button and under the list.
+      expect(pick.querySelector<HTMLElement>('[data-connection="api-anthropic"]')?.dataset.metered).toBe('true');
+      expect(pick.textContent).toContain('costs money');
+      // Pressed twice, the list stays one list.
+      buttonNamed(el, 'Choose another worker').click();
+      expect(pick.querySelectorAll('button')).toHaveLength(2);
+      arm(el);
+      buttonNamed(pick, 'Codex').click();
+      await flush();
+      expect(answers(ctx)).toEqual(['choose_worker:codex']);
+      expect(el.querySelector('.gv-status')?.textContent).toBe(
+        'Friday moves the task to Codex, with the work done so far. It asks again if Codex cannot take it.',
+      );
+      // One answer: every decision of the card is off after it.
+      buttonNamed(el, 'Wait').click();
+      buttonNamed(pick, 'Anthropic API').click();
+      await flush();
+      expect(answers(ctx)).toEqual(['choose_worker:codex']);
+      card.destroy();
+    });
+
+    it('a charged worker is chosen only by pressing its own button', async () => {
+      const card = mount(quota({ workers: [paid] }));
+      buttonNamed(card.el, 'Choose another worker').click();
+      expect(answers(ctx)).toEqual([]);
+      arm(card.el);
+      buttonNamed(card.el, 'Anthropic API · Claude Opus 5.5 · Charged per use').click();
+      await flush();
+      expect(answers(ctx)).toEqual(['choose_worker:api-anthropic']);
+      card.destroy();
+    });
+
+    it('says so when no other worker could take it, and can look again', async () => {
+      const card = mount(quota({ workers: [] }));
+      buttonNamed(card.el, 'Choose another worker').click();
+      const pick = card.el.querySelector('.gv-run-on') as HTMLElement;
+      expect(pick.textContent).toContain('No other worker could take this task when Friday asked.');
+      expect(pick.textContent).not.toContain('Agents');
+      arm(card.el);
+      buttonNamed(pick, 'Look again').click();
+      await flush();
+      // No connection is named: Friday takes the first that is not charged per use, or asks again.
+      expect(answers(ctx)).toEqual(['choose_worker']);
+      card.destroy();
+    });
+
+    it('stays correct for a question that lists no workers, no ids and no reset time', async () => {
+      const card = mount(
+        makeEscalation({
+          kind: 'recovery_needed',
+          requested_by_kind: 'system',
+          question: 'A worker reached its quota.',
+          options: ['Choose another worker', 'Wait'],
+          details: null,
+        }),
+      );
+      expect(row(card.el)).toEqual(['Choose another worker', 'Wait']);
+      const hint = card.el.querySelector<HTMLElement>('.gv-quota-reset');
+      expect(hint?.textContent).toBe(
+        'Wait: the task continues by itself when the worker that ran it is back. The work so far is kept either way.',
+      );
+      expect(hint?.dataset.known).toBe('false');
+      arm(card.el);
+      buttonNamed(card.el, 'Choose another worker').click();
+      await flush();
+      expect(answers(ctx)).toEqual(['Choose another worker']);
+      card.destroy();
+      const waiting = mount(
+        makeEscalation({
+          kind: 'recovery_needed',
+          requested_by_kind: 'system',
+          options: ['Choose another worker', 'Wait'],
+          details: null,
+        }),
+      );
+      arm(waiting.el);
+      buttonNamed(waiting.el, 'Wait').click();
+      await flush();
+      expect(answers(ctx)).toEqual(['Wait']);
+      waiting.destroy();
+    });
+
+    it('shows what the daemon wrote as text, with a day on a reset that is not today', () => {
+      const later = new Date(NOW);
+      later.setDate(later.getDate() + 2);
+      later.setHours(9, 30, 0, 0);
+      const card = mount(
+        quota({
+          host_label: `Claude ${HOSTILE}`,
+          reset_at: later.toISOString(),
+          workers: [{ ...codex, connection_label: `Codex ${HOSTILE}` }],
+        }),
+      );
+      const day = later.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      expect(card.el.querySelector('.gv-quota-reset')?.textContent).toContain(
+        `when Claude ${HOSTILE} is back at ${day}, 9:30 am.`,
+      );
+      buttonNamed(card.el, 'Choose another worker').click();
+      expect(card.el.querySelector('img')).toBeNull();
+      expect(card.el.querySelector('.gv-run-on button')?.textContent).toBe(
+        `Codex ${HOSTILE} · GPT-6.1 Sol · medium effort`,
+      );
+      card.destroy();
+    });
+
+    it('another recovery question keeps the recovery card', () => {
+      const card = mount(
+        makeEscalation({
+          kind: 'recovery_needed',
+          requested_by_kind: 'system',
+          options: ['reassign ("friday task recover")'],
+          details: { reason: 'harness_lost' },
+        }),
+      );
+      expect(card.el.classList.contains('gv-question-recovery')).toBe(true);
+      expect(card.el.textContent).toContain('Recover');
+      card.destroy();
     });
   });
 

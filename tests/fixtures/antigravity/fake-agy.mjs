@@ -317,7 +317,8 @@ async function runTurn(text) {
   for (const s of nextTurn()) {
     if (s.sleep) await sleep(s.sleep);
     if (s.exit !== undefined) {
-      if (s.stderr) process.stderr.write(`${s.stderr}\n`);
+      // `{conversation}` in a scripted stderr is this session's own id, as a host names it.
+      if (s.stderr) process.stderr.write(`${s.stderr.replaceAll('{conversation}', conversation)}\n`);
       log({ exit: s.exit });
       process.exit(s.exit);
     }

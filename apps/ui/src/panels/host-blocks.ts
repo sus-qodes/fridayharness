@@ -9,7 +9,7 @@
  * still signed out fails its next attempt and is kept out again.
  */
 import type { HostBlockView } from '@friday/protocol';
-import { blockKey, blockSentence, hostBlocks, hostName, liftLabel } from '../model/host-blocks.js';
+import { blockKey, blockSentence, hostBlocks, liftedWords, liftLabel } from '../model/host-blocks.js';
 import type { AppContext } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { note, plain, type Teardown } from './common.js';
@@ -19,7 +19,7 @@ export async function liftBlock(ctx: AppContext, b: HostBlockView): Promise<bool
   const done = await ctx.act(
     b.kind === 'sign_in' ? 'Try the sign-in again' : 'Try the host again',
     () => ctx.api.clearReadiness(b.host, b.model),
-    `${hostName(b.host)} is tried again with the next task`,
+    (answer) => liftedWords(b, answer),
   );
   if (done) ctx.refresh();
   return Boolean(done);

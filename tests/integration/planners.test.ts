@@ -5,7 +5,7 @@
  * with where it stands, a goal is planned through a scripted Codex from the same steps a person
  * takes in Settings, and a planner Friday knows no price for is held to requests a day.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import type { BrainCatalogEntry, BrainStatusView, GoalView, PlannerOptionView } from '@friday/protocol';
@@ -116,10 +116,13 @@ describe('planning through Codex, from the steps a person takes in Settings', ()
     setPcBrainChoice({ provider: 'codex', model: 'gpt-5.6-luna' }, env);
     const first = await startTestDaemon(ws(), { git: true, brain: { codex, autoStart: false } });
     const P = (p: string) => first.operator.projectPath(p);
-    const models = await first.operator.get<{ models: BrainCatalogEntry[] }>(P('/brain/catalog'));
+    type Catalog = { models: BrainCatalogEntry[]; recommended_brain: { model: string; provider: string } | null };
+    const models = await first.operator.get<Catalog>(P('/brain/catalog'));
     expect(
       models.models.find((entry) => entry.model === 'openai/gpt-6.1-sol')?.connections.map((c) => c.provider),
     ).toEqual(['codex', 'openai']);
+    // Nothing is ready to plan yet, so Friday recommends nothing.
+    expect(models.recommended_brain).toBeNull();
     await expect(
       first.operator.post(P('/brain/choice'), {
         choice: { provider: 'gemini', model: 'openai/gpt-6.1-sol' },
@@ -142,6 +145,41 @@ describe('planning through Codex, from the steps a person takes in Settings', ()
       brain_choice: { saved: selected, restart_required: false },
     });
     expect(ready.planners.find((entry) => entry.id === 'claude-code')?.found).toBe(false);
+    // The catalog carries the brain Friday recommends for Settings: a signed-in tool that is ready,
+    // by the rule the PC's own scan uses.
+    const catalog = await op.get<Catalog>(Q('/brain/catalog'));
+    expect(catalog.recommended_brain).toMatchObject({ provider: 'codex' });
+    expect(
+      catalog.models
+        .find((entry) => entry.model === catalog.recommended_brain?.model)
+        ?.connections.find((c) => c.provider === 'codex'),
+    ).toMatchObject({ ready: true, metered: false });
+    // Codex is turned off in PC setup while Friday runs (the desktop app writes the file): the next
+    // catalog no longer offers it as ready, in PC setup's own words, and recommends nothing. A key
+    // turned off there (`api-openai`) is the key's connection, not the tool's.
+    const grants = path.join(ws().stateDir, 'pc-setup.json');
+    const turnOff = (ids: string[]) =>
+      writeFileSync(grants, JSON.stringify({ version: 1, complete: true, disabled_connections: ids }));
+    const viaCodex = async () => {
+      const now = await op.get<Catalog>(Q('/brain/catalog'));
+      const entry = now.models.find((m) => m.model === catalog.recommended_brain?.model);
+      return { recommended: now.recommended_brain, codex: entry?.connections.find((c) => c.provider === 'codex') };
+    };
+    turnOff(['codex']);
+    expect(await viaCodex()).toMatchObject({
+      recommended: null,
+      codex: { ready: false, reason: 'Enable this connection in PC setup' },
+    });
+    turnOff(['api-openai', 'claude-code']);
+    expect(await viaCodex()).toMatchObject({ recommended: catalog.recommended_brain, codex: { ready: true } });
+    const openai = (await op.get<Catalog>(Q('/brain/catalog'))).models
+      .flatMap((m) => m.connections)
+      .filter((c) => c.provider === 'openai');
+    expect(openai.length).toBeGreaterThan(0);
+    expect(openai.every((c) => c.reason === 'Enable this connection in PC setup')).toBe(true);
+    // Without the file (a PC that never ran the desktop's setup) the catalog is as it was.
+    rmSync(grants);
+    expect(await op.get<Catalog>(Q('/brain/catalog'))).toEqual(catalog);
     const goal = await op.post<GoalView>(Q('/goals'), { request: PLAN.objective });
     await op.post(Q('/brain/run-once'), {});
     const history = await op.get<{ calls: unknown[] }>(Q(`/model-calls?goal=${goal.goal_id}`));

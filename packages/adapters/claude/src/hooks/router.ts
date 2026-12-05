@@ -111,6 +111,19 @@ export function claudeCodeHooks(): (app: Hono, ctx: DaemonContext) => void {
         return spawnedBy;
       }
       const bySession = sid ? state.q.harnessBySession(pid, vendor, sid) : undefined;
+      // A session Claude Code's spawn adapter started names no run: the adapter binds the session's
+      // id to its own harness before it starts the session (ADR-0032 §11), and the session's hooks
+      // find that harness by the id. When this lookup was kept to attached sessions (2026-12-05)
+      // such a session was nobody's: its SessionStart registered a second, attached harness for it,
+      // and every command and edit of its own attempt was refused as another session's.
+      if (
+        bySession &&
+        vendor === 'claude-code' &&
+        bySession.attach_mode === 'spawn' &&
+        bySession.status !== 'TERMINATED'
+      ) {
+        return bySession;
+      }
       if (bySession && bySession.attach_mode === 'attach' && bySession.status !== 'TERMINATED') {
         // The conversation outlived the session its hooks were first linked to (2026-11-17): its
         // MCP server started again (Friday restarted, the host reloaded its servers, or MCP finished

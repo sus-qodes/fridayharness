@@ -6,12 +6,12 @@ import { budgetedCost, type PlannerCall, runPlanner } from './model.js';
 import { canRunSideBySide, sharedWith } from './parallel.js';
 import { parsePlanDraft, parseReplanDraft } from './parse.js';
 import { costOf, worstCaseCost } from './pricing.js';
-import { agentsLine, PLANNER_SYSTEM, PROMPT_VERSIONS, planPrompt } from './prompts.js';
+import { agentsLine, notesBlock, PLANNER_SYSTEM, PROMPT_VERSIONS, planPrompt, replanPrompt } from './prompts.js';
 import { AnthropicPlannerModel, structuredOutputSchema, wrapProjectContext } from './providers/anthropic.js';
 import { FakePlannerModel } from './providers/fake.js';
 import { ModelError, type ModelRequest, type ModelResponse } from './providers/types.js';
 import { draftJsonSchema, PlanDraft, type PlanDraftInput, type ReplanDraftInput } from './schemas.js';
-import { type TriggerEvent, type TriggerFacts, triggersFor } from './triggers.js';
+import { failureAction, type TriggerEvent, type TriggerFacts, triggersFor } from './triggers.js';
 import { type ExistingTask, validatePlanDraft } from './validate.js';
 
 const task = (key: string, write: string[], depends_on: string[] = [], extra: Record<string, unknown> = {}) => ({
@@ -439,6 +439,20 @@ describe('tasks that may run side by side (2026-11-18)', () => {
     const goal = { goal_id: 'goal_1', request: 'build it', constraints: [], outcomes: [], priority: 'normal' };
     expect(planPrompt(goal, { sideBySide: 2 })).toContain('Agents that can work at the same time now: 2');
     expect(planPrompt(goal)).not.toContain('agent');
+    // The record of the conversation a goal came from follows the goal, as background (2026-12-05).
+    const noted = planPrompt(goal, { notes: '> How do a and b add up?', feedback: 'smaller steps' });
+    expect(noted).toContain('Goal goal_1 (priority normal):\nbuild it\n\nWhat was said before this goal');
+    expect(noted).toContain('It is background: it adds no requirement');
+    expect(noted.indexOf('> How do a and b add up?')).toBeLessThan(noted.indexOf('Feedback on earlier proposals'));
+    expect(notesBlock('  ')).toBe('');
+    expect(notesBlock(null)).toBe('');
+    expect(planPrompt(goal, { notes: null })).toBe(planPrompt(goal));
+    const revised = replanPrompt({ goal, planText: 'v1', trigger: 'a check failed', evidence: [], notes: '> earlier' });
+    expect(revised).toContain('What was said before this goal');
+    expect(revised.indexOf('> earlier')).toBeLessThan(revised.indexOf('Active plan and the state of each task'));
+    expect(replanPrompt({ goal, planText: 'v1', trigger: 'a check failed', evidence: [] })).not.toContain(
+      'What was said before this goal',
+    );
     // The rules every planning call gets say that a shared file is no reason to chain.
     expect(PLANNER_SYSTEM).toContain('never chain tasks only because of such files');
     expect(PLANNER_SYSTEM).toContain('Split such a goal without being asked');
@@ -469,6 +483,8 @@ describe('Master Brain trigger table', () => {
     payload: Record<string, unknown>,
     actor = { kind: 'human', id: 'local-operator' },
   ): TriggerEvent => ({ type, actor, payload });
+  /** Why a failed task of a direct request goes back to its agent (the `rework` action's reason). */
+  const DIRECT_REWORK = 'this request was started directly, so there is no plan to revise';
 
   it.each([
     [
@@ -734,9 +750,142 @@ describe('Master Brain trigger table', () => {
       facts(),
       [],
     ],
+    // A request started directly (Ask, Do) has no plan of the planner's: nothing below reaches the
+    // model, with a planner ready (the default of `facts`) as without one.
+    [
+      'a failed task of a direct request goes back to its agent, never to the planner',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: (id) => id === 'goal_1' }),
+      [{ kind: 'rework', goal_id: 'goal_1', task_id: 'task_g1', reason: DIRECT_REWORK }],
+    ],
+    [
+      'a direct request has no revisions to count: the revision limit does not stop its rework',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, replansOf: () => 9 }),
+      [{ kind: 'rework', goal_id: 'goal_1', task_id: 'task_g1', reason: DIRECT_REWORK }],
+    ],
+    [
+      'a failed task of a direct request goes back to its agent without a planner too',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, planner: { available: false, reason: 'no key' } }),
+      [{ kind: 'rework', goal_id: 'goal_1', task_id: 'task_g1', reason: DIRECT_REWORK }],
+    ],
+    [
+      'a direct task that failed again is for a person to decide, as any task',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, failuresOf: () => 2 }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'repeated_verification_failures',
+          detail: 'task_g1 failed verification 2 times',
+        },
+      ],
+    ],
+    [
+      'a direct task whose install failed asks a person, as any task',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, setupTrouble: () => 'npm exited with 1' }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'setup_failed',
+          detail: 'npm exited with 1',
+        },
+      ],
+    ],
+    [
+      'a failed task of a planned goal beside a direct one is still revised',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: (id) => id === 'goal_other' }),
+      [{ kind: 'replan', goal_id: 'goal_1', task_id: 'task_g1', reason: 'verification failed' }],
+    ],
+    [
+      'human cancels the task of a direct request: the goal is looked at, nothing is planned',
+      ev('task.cancelled', { task_id: 'task_g2' }),
+      facts({ direct: () => true }),
+      [{ kind: 'check_goal', goal_id: 'goal_1' }],
+    ],
+    [
+      'human answers the brain about a direct request: the answer is on record, nothing is planned',
+      ev('escalation.answered', { escalation_id: 'esc_brain' }),
+      facts({ direct: () => true }),
+      [],
+    ],
+    [
+      'human answers a forced question about a direct request: nothing is planned either',
+      ev('escalation.answered', { escalation_id: 'esc_question' }),
+      facts({ direct: () => true }),
+      [],
+    ],
+    [
+      'a blocked role of a direct task waits for a person: no classifier call',
+      ev('task.role_resolved', { task_id: 'task_g1', decision: { status: 'blocked', decision_id: 'rdec_1' } }),
+      facts({ direct: () => true }),
+      [],
+    ],
+    [
+      'a direct task completed',
+      ev('task.completed', { task_id: 'task_g1' }),
+      facts({ direct: () => true }),
+      [
+        { kind: 'ready_dependents', task_id: 'task_g1' },
+        { kind: 'check_goal', goal_id: 'goal_1' },
+        { kind: 'delegate' },
+      ],
+    ],
     ['unrelated event', ev('policy.evaluated', {}), facts(), []],
   ])('%s', (_name, event, f, expected) => {
     expect(triggersFor(event, f)).toEqual(expected);
+  });
+
+  it('never answers a direct request with an action that calls the model, whatever the event', () => {
+    // The whole table, for a goal started directly with a planner ready: no plan, no revision, no
+    // role classification (the three actions that become model jobs).
+    const direct = facts({ direct: () => true });
+    const events = [
+      ev('goal.created', { goal: { goal_id: 'goal_1' }, plan_requested: false }),
+      ev('task.role_resolved', { task_id: 'task_g1', decision: { status: 'blocked', decision_id: 'rdec_1' } }),
+      ev('task.role_resolved', {
+        task_id: 'task_g1',
+        decision: { status: 'blocked', decision_id: 'rdec_1' },
+        reclassify: true,
+      }),
+      ev('plan.proposed', { plan: { plan_id: 'plan_1', version: 1 } }),
+      ev('plan.approved', {}),
+      ev('plan.rejected', { plan_id: 'plan_1', version: 2, note: 'no' }),
+      ev('task.completed', { task_id: 'task_g1' }),
+      ev('task.failed', { task_id: 'task_g1' }),
+      ev('task.cancelled', { task_id: 'task_g1' }),
+      ev('escalation.answered', { escalation_id: 'esc_brain' }),
+      ev('escalation.answered', { escalation_id: 'esc_question' }),
+      ev('integration.completed', { integration: { task_id: 'task_g1', goal_id: 'goal_1' } }),
+    ];
+    const kinds = events.flatMap((e) => triggersFor(e, direct)).map((a) => a.kind);
+    expect(kinds).not.toContain('plan');
+    expect(kinds).not.toContain('replan');
+    expect(kinds).not.toContain('classify_role');
+    // And the same events of a planned goal do reach the planner: the rule is the goal's, not the table's.
+    const planned = events.flatMap((e) => triggersFor(e, facts())).map((a) => a.kind);
+    expect(planned).toEqual(expect.arrayContaining(['replan', 'classify_role']));
+  });
+
+  it('decides a direct failure the same way when the job runs as when the event arrived', () => {
+    const direct = facts({ direct: () => true });
+    expect(failureAction('task_g1', 'goal_1', direct)).toEqual({
+      kind: 'rework',
+      goal_id: 'goal_1',
+      task_id: 'task_g1',
+      reason: DIRECT_REWORK,
+    });
+    expect(failureAction('task_g1', 'goal_1', { ...direct, failuresOf: () => 2 }).kind).toBe('escalate');
+    // A goal the fact does not know (an older caller without it) is a planned one.
+    const { direct: _unset, ...without } = direct;
+    expect(failureAction('task_g1', 'goal_1', without).kind).toBe('replan');
   });
 });
 

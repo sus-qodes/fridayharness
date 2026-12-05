@@ -1433,3 +1433,75 @@
   overflow: auto;
   white-space: pre;
 }
+
+/* Worker routing (2026-12-05): the pair of a kind of task, primary above its fallback on quota. */
+.pn-worker-preference {
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pn-worker-preference h4 {
+  margin: 0 0 6px;
+  font-size: var(--text-base);
+}
+
+.pn-worker-pair {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 6px;
+}
+
+.pn-worker-pair > div {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: baseline;
+}
+
+.pn-worker-pair dt {
+  color: var(--color-slate-400);
+  font-size: var(--text-sm);
+}
+
+.pn-worker-pair dd {
+  grid-column: 2;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pn-worker-fallback[data-kind="none"] dd:first-of-type {
+  color: var(--dt-warn, var(--color-amber));
+}
+
+.pn-worker-why {
+  color: var(--color-slate-400);
+  font-size: var(--text-sm);
+}
+
+/* "Charged per use": a chip that reads on the dark Studio and on the light setup page alike. */
+.pn-charged {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--dt-warn, var(--color-amber));
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.pn-worker-error {
+  margin: 6px 0 0;
+}
+
+@media (max-width: 720px) {
+  .pn-worker-pair > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pn-worker-pair dd {
+    grid-column: 1;
+  }
+}

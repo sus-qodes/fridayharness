@@ -2,16 +2,28 @@ import type { BrainCatalogEntry, BrainChoice } from '@friday/protocol';
 import { modelName } from '../model/models.js';
 import { button, h, replace } from '../ui/dom.js';
 import { field, select } from './common.js';
+import { CHARGED_PER_USE } from './worker-preferences.js';
 
 /**
  * Use the same model-first control on the PC and in project Settings. `saveLabel` names the save
  * button where saving also moves on (PC setup's "Save and continue").
+ *
+ * `recommended` is the pair "Use recommended brain" saves, as Friday worked it out (the tool scan's
+ * `recommended_brain`, the daemon's brain catalog): one rule, kept in one place (`recommendedBrain`
+ * in the routing package). Nothing is worked out here, so a key that is charged per call is never
+ * offered as the recommendation; with none, the button is not shown and the person chooses.
+ *
+ * A connection that is charged per use is never chosen for the person: it is marked in the list,
+ * it is not preselected even when it is the only ready one, and no button saves it in one press.
  */
 export function brainPicker(
   models: readonly BrainCatalogEntry[],
   current: BrainChoice | null,
   save: (choice: BrainChoice) => Promise<void>,
-  { saveLabel = 'Save brain choice' }: { saveLabel?: string } = {},
+  {
+    saveLabel = 'Save brain choice',
+    recommended = null,
+  }: { saveLabel?: string; recommended?: BrainChoice | null } = {},
 ): HTMLElement {
   const el = h('div', { class: 'pn-brain-picker' });
   if (!models.length) {
@@ -21,7 +33,10 @@ export function brainPicker(
   let model = current?.model ?? '';
   let provider = current?.provider ?? '';
   let saving = false;
-  const recommended = models.find((entry) => entry.connections.some((connection) => connection.ready));
+  const metered = (choice: BrainChoice) =>
+    !!models.find((e) => e.model === choice.model)?.connections.find((c) => c.provider === choice.provider)?.metered;
+  // Whoever passes the pair, a charged connection is not offered as the one-press choice.
+  const suggested = recommended && !metered(recommended) ? recommended : null;
   const savedMissing = current && !models.some((entry) => entry.model === current.model);
   const modelSelect = select(
     [
@@ -47,14 +62,15 @@ export function brainPicker(
     const options = models.find((entry) => entry.model === model)?.connections ?? [];
     const ready = options.filter((option) => option.ready);
     if (!options.some((option) => option.provider === provider)) {
-      provider = ready.length === 1 ? (ready[0]?.provider ?? '') : '';
+      const only = ready.length === 1 ? ready[0] : undefined;
+      provider = only && !only.metered ? only.provider : '';
     }
     const pick = select(
       [
         { value: '', label: 'Choose a connection' },
         ...options.map((option) => ({
           value: option.provider,
-          label: option.label,
+          label: option.metered ? `${option.label} · ${CHARGED_PER_USE}` : option.label,
         })),
       ],
       provider,
@@ -64,19 +80,24 @@ export function brainPicker(
       },
     );
     pick.disabled = saving || !options.length;
+    const picked = options.find((item) => item.provider === provider);
     message.textContent = model
-      ? (options.find((item) => item.provider === provider)?.reason ??
-        (options.length ? '' : 'This model has no supported planning connection here.'))
+      ? (picked?.reason ??
+        (picked?.metered
+          ? 'Calls through this connection cost money. Friday asks inside the project before any paid call.'
+          : options.length
+            ? ''
+            : 'This model has no supported planning connection here.'))
       : '';
     controls.replaceChildren(
       button(saveLabel, () => void submit({ model, provider }), { disabled: saving || !model || !provider }),
-      ...(recommended
+      ...(suggested
         ? [
             button(
               'Use recommended brain',
               () => {
-                model = recommended.model;
-                provider = recommended.connections.find((item) => item.ready)?.provider ?? '';
+                model = suggested.model;
+                provider = suggested.provider;
                 modelSelect.value = model;
                 void submit({ model, provider });
               },

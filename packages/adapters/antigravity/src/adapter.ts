@@ -41,7 +41,9 @@ import {
   AttemptStops,
   answerOf,
   classifyHostFailure,
+  continuesAsFollowUp,
   FINAL_SCHEMA,
+  followUpMessage,
   type GenericHarnessClient,
   type HarnessDescriptor,
   type HostFailureSite,
@@ -49,6 +51,7 @@ import {
   type Registration,
   relayedMessage,
   SpawnLink,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
 import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
@@ -151,6 +154,12 @@ interface Attempt {
   conversation: string | null;
   /** A conversation this attempt continues (rework or resume): started fresh once if it cannot be. */
   continuing: string | null;
+  /**
+   * Every conversation id the attempt has had: the one it was asked to continue and each one `init`
+   * named. Each reopens an agent's whole conversation, so each is taken out of the host's words
+   * before they leave here.
+   */
+  handles: Set<string>;
   /** The effort this task asks for, else the agent's own (null: Antigravity's default). */
   effort: string | null;
   /** The model to run: the one routed here if Antigravity offers it, else the agent's, else none. */
@@ -436,6 +445,14 @@ export class AntigravitySpawnAdapter {
     this.opts.log?.(msg);
   }
 
+  /**
+   * The host's own words, fit to leave this adapter (a log line, a report Friday stores): the ids
+   * of the attempt's conversation are taken out, with any other handle the words could name.
+   */
+  #said(a: Attempt | undefined, text: string, ...handles: (string | null | undefined)[]): string {
+    return withoutSession(text, ...(a?.handles ?? []), ...handles);
+  }
+
   /** Registers, keeps the lease, and serves Friday's instructions until stopped. */
   start(): Promise<Registration> {
     return this.#link.start();
@@ -479,9 +496,12 @@ export class AntigravitySpawnAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // Whatever refused the start may name the conversation it was asked for: the run's decline
+        // reason is shown on the board, so the handle is taken out of it and of the log line.
+        const said = this.#said(this.#attempts.get(p.run_id), (e as Error).message, p.session_ref, p.continue_session);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Antigravity could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Antigravity could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -515,6 +535,7 @@ export class AntigravitySpawnAdapter {
       baseline: null,
       conversation: continuing,
       continuing,
+      handles: new Set(continuing ? [continuing] : []),
       effort: p.effort ?? this.opts.effort ?? null,
       runModel: modelToRun(p.model, this.opts.models, this.opts.model),
       freshPrompt: () => this.#prompt(p, true),
@@ -574,10 +595,16 @@ export class AntigravitySpawnAdapter {
       FRIDAY_AGENT: this.opts.agentKey,
       [HOOK_MARK_ENV]: markFile,
     };
-    const prompt = continuing
-      ? // Why it continues: the human's decision, or why verification refused the claim.
-        `${p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.'}\n\nWhen you are done, give your final answer again in the structured format you were given.`
-      : await this.#prompt(p, true);
+    const prompt = !continuing
+      ? await this.#prompt(p, true)
+      : !resume && continuesAsFollowUp(p)
+        ? // A follow-up in the conversation that answered before (2026-12-05): another task, so the
+          // new task's own instruction and never the words of a rework. Friday's rules are in the
+          // conversation already; a conversation that cannot be continued gets the whole task
+          // (`freshPrompt`), with the record of what was said before.
+          `${followUpMessage(p)}\n\nThis is a new request in the same conversation: Friday's rules for you are unchanged. When you are done, give your final answer in the structured format you were given.`
+        : // Why it continues: the human's decision, or why verification refused the claim.
+          `${p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.'}\n\nWhen you are done, give your final answer again in the structured format you were given.`;
     if (a.shared) a.baseline = await captureBaseline(p.working_directory).catch(() => null);
     const go = () => {
       if (a.done || a.stopping) return;
@@ -654,7 +681,9 @@ export class AntigravitySpawnAdapter {
   /** A conversation that cannot be continued: the attempt starts a new one, once, with the whole task. */
   async #fresh(a: Attempt, why: string): Promise<void> {
     if (a.done || a.stopping) return;
-    this.#log(`antigravity: could not continue conversation ${a.continuing} (${why}); starting a new one`);
+    // The conversation's id is a session handle: it stays out of the log, the host's own words included.
+    const said = this.#said(a, why);
+    this.#log(`antigravity: ${a.taskId}: the conversation could not be continued (${said}); starting a new one`);
     a.continuing = null;
     a.conversation = null;
     // What the failed try cost still counts.
@@ -696,7 +725,7 @@ export class AntigravitySpawnAdapter {
     try {
       m = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      this.#log(`antigravity: ${line.slice(0, 300)}`);
+      this.#log(`antigravity: ${this.#said(a, line).slice(0, 300)}`);
       return;
     }
     if (m.event === 'init') {
@@ -723,6 +752,7 @@ export class AntigravitySpawnAdapter {
     const init = obj(m.init);
     const cwd = str(init.cwd);
     a.conversation = conversation;
+    if (conversation) a.handles.add(conversation);
     a.model = str(init.model) ?? this.opts.model ?? null;
     a.verdict = !conversation
       ? { valid: false, why: 'Antigravity started a session without naming its conversation' }
@@ -737,7 +767,7 @@ export class AntigravitySpawnAdapter {
           host_session_id: conversation,
           harness_id: this.harnessId,
         })
-        .catch((e: Error) => this.#log(`could not bind conversation ${conversation}: ${e.message}`));
+        .catch((e: Error) => this.#log(`could not bind the conversation of ${a.taskId}: ${this.#said(a, e.message)}`));
     }
     void this.#event(a, 'host.settings', {
       session_id: conversation,
@@ -912,7 +942,7 @@ export class AntigravitySpawnAdapter {
       const failure = classifyHostFailure(message, 'turn');
       void reports.report(
         'error',
-        { ...ids, message: message.slice(0, 2000), fatal: true, ...(failure ? { failure } : {}) },
+        { ...ids, message: this.#said(a, message).slice(0, 2000), fatal: true, ...(failure ? { failure } : {}) },
         spent,
       );
     }
@@ -936,7 +966,9 @@ export class AntigravitySpawnAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Antigravity stopped: ${why}`.slice(0, 2000),
+        // The host names the conversation it could not reopen: the message is stored, shown beside
+        // the tool and handed to the next agent, so the handle is taken out of it first.
+        message: `Antigravity stopped: ${this.#said(a, why)}`.slice(0, 2000),
         fatal: true,
         ...(failure ? { failure } : {}),
       },

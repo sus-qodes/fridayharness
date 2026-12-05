@@ -6,7 +6,7 @@ import { deterministicGit, useTestWorkspace } from '@friday/test-support';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli, REPO_ROOT } from '../helpers/cli.js';
 import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
-import { closeBrowser, E2E, ensureBundle, launchBrowser, pointAt, SHOTS } from './harness.js';
+import { closeBrowser, E2E, ensureBundle, launchBrowser, pointAt, SHOTS, showCanvas, tourFinished } from './harness.js';
 
 /**
  * A day in the life (plan §10.3): a repository Friday has never seen, used from the browser only.
@@ -85,6 +85,8 @@ describe.skipIf(!E2E)('a day in the life', () => {
     let td = await start();
     const browser = await launchBrowser();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // The board's tour covers the board until it is finished or skipped; `smoke` takes that path.
+    await tourFinished(context);
     const page = await context.newPage();
     const problems: string[] = [];
     page.on('pageerror', (e) => problems.push(e.message));
@@ -100,6 +102,8 @@ describe.skipIf(!E2E)('a day in the life', () => {
       const link = await op().post<UiLoginCode>(op().projectPath('/ui/login-codes'), {});
       await page.goto(link.url);
       await page.getByText('shop', { exact: true }).first().waitFor({ timeout: 15_000 });
+      // A project opens into Chat; this day is spent on the board.
+      await showCanvas(page);
       await shot('signed-in');
 
       // Start an agent from the Agents drawer.
@@ -157,21 +161,23 @@ describe.skipIf(!E2E)('a day in the life', () => {
       await expect.poll(() => allow.getAttribute('aria-disabled')).toBe('false');
       await allow.click();
 
-      // The same run continues and claims the task done; a human verifies it.
+      // The same run continues and claims the task done; a human checks it. The card's button is
+      // "Check" and the dialog "Check the task": the interface says it in a person's words.
       await expect.poll(taskStatus, { timeout: 30_000 }).toBe('READY_FOR_VERIFICATION');
       const card = page.locator('.nd-task', { hasText: 'Write the checkout page' }).first();
       await card.hover();
-      await card.getByRole('button', { name: 'Verify' }).click();
+      await card.getByRole('button', { name: 'Check', exact: true }).click();
       await page.getByRole('button', { name: "Run Friday's checks" }).click();
       await expect.poll(taskStatus, { timeout: 30_000 }).toBe('COMPLETED');
-      // The dialog follows the task and offers Close once the result is in.
-      const verifyDialog = page.locator('.sh-modal', { hasText: 'Verify the task' });
-      await verifyDialog.getByText('Completed', { exact: true }).waitFor({ timeout: 10_000 });
+      // The dialog follows the task (its state reads "Done") and offers Close once the result is in.
+      const verifyDialog = page.locator('.sh-modal', { hasText: 'Check the task' });
+      await expect.poll(() => verifyDialog.locator('.pn-status').textContent(), { timeout: 10_000 }).toBe('Done');
       await shot('verified');
       await verifyDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
 
       // Integrated into the goal's branch; the goal completes and shows how to land it.
-      const land = page.getByRole('button', { name: 'Ready to land' });
+      // The goal's own button on its card: "Waiting for you" lists the goal that is ready to land too.
+      const land = page.locator('.nd-goal').getByRole('button', { name: 'Ready to land', exact: true });
       await land.waitFor({ timeout: 30_000 });
       await shot('goal-completed');
       await land.click();

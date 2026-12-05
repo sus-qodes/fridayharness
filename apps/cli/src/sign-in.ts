@@ -20,6 +20,22 @@ import path from 'node:path';
  */
 export type SignIn = 'subscription' | 'api_key' | 'signed_in' | 'none' | 'unknown';
 
+/**
+ * How a tool that is installed and can be started stands, from how it is signed in: the one rule
+ * for "ready to be started" (2026-12-05), read by this computer's setup scan and by whoever starts
+ * workers, so the two never disagree. `ready`: signed in with a plan; `metered`: signed in, and
+ * charged per use (a key); `not_signed_in`: no sign-in was found; `unverified`: nothing says
+ * whether it is signed in (a keychain Friday does not read, a tool that listed nothing when asked).
+ * Only `ready` and `metered` are signed in, and Friday starts by itself only what is `ready`.
+ */
+export type SignInStanding = 'ready' | 'metered' | 'not_signed_in' | 'unverified';
+
+export function signInStanding(signIn: string | null | undefined): SignInStanding {
+  if (!signIn || signIn === 'unknown') return 'unverified';
+  if (signIn === 'none') return 'not_signed_in';
+  return signIn === 'api_key' ? 'metered' : 'ready';
+}
+
 export interface SignInEnv {
   env?: NodeJS.ProcessEnv;
   home?: string;

@@ -10,7 +10,15 @@ import { fileURLToPath } from 'node:url';
 import { CODEX_RULES, CodexAdapter } from '@friday/adapter-codex';
 import { createDaemon } from '@friday/daemon';
 import { SPAWNED_AGENT_TOOLS } from '@friday/mcp-server';
-import type { TaskStartParams, TaskView } from '@friday/protocol';
+import {
+  type ConversationDetail,
+  type ConversationSummary,
+  type ConversationTurn,
+  RECORD_CLOSES,
+  RECORD_OPENS,
+  type TaskStartParams,
+  type TaskView,
+} from '@friday/protocol';
 import { DaemonClient, firstTaskMessage, loadProject } from '@friday/sdk';
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -59,6 +67,8 @@ function codex(
     stateDir?: string;
     effort?: string;
     timeLimitMinutes?: number;
+    /** What the adapter logs, line by line. */
+    log?: (line: string) => void;
   } = {},
 ) {
   const sent: string[] = [];
@@ -85,7 +95,11 @@ function codex(
     ...(opts.timeLimitMinutes !== undefined ? { timeLimitMinutes: opts.timeLimitMinutes, tickMs: 50 } : {}),
     ...(opts.harnessKey ? { harnessKey: opts.harnessKey } : {}),
     // FRIDAY_TEST_DEBUG=1 shows what the adapter saw.
-    ...(process.env.FRIDAY_TEST_DEBUG ? { log: (m: string) => console.error(`[${agent}] ${m}`) } : {}),
+    ...(opts.log
+      ? { log: opts.log }
+      : process.env.FRIDAY_TEST_DEBUG
+        ? { log: (m: string) => console.error(`[${agent}] ${m}`) }
+        : {}),
   });
   ws().track({ close: () => adapter.close() });
   const entries = (): Record<string, unknown>[] =>
@@ -124,6 +138,27 @@ async function assigned(td: TestDaemon, agent: string, write: string[], summary 
 }
 
 const status = (td: TestDaemon, id: string) => td.daemon.state.q.task(td.project.project_id, id);
+
+/** A message sent in a conversation (a new one without `cid`), its task given to the agent; resolves once it is answered. */
+async function asked(td: TestDaemon, agent: string, text: string, cid?: string) {
+  const sent = await td.operator.post<{ conversation?: ConversationSummary; turn: ConversationTurn }>(
+    td.operator.projectPath(cid ? `/conversations/${cid}/turns` : '/conversations'),
+    { text },
+  );
+  const conversation = cid ?? (sent.conversation?.id as string);
+  const taskId = sent.turn.task_id as string;
+  await td.operator.post(td.operator.projectPath(`/tasks/${taskId}/assign`), { agent_key: agent });
+  const reply = await eventually(
+    async () =>
+      (await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${conversation}`))).turns.find(
+        (t) => t.kind === 'reply' && t.reply_to === sent.turn.id,
+      ),
+    Boolean,
+    `the reply to "${text}"`,
+  );
+  const run = td.daemon.state.q.runs(taskId).at(-1);
+  return { cid: conversation, taskId, reply: reply as ConversationTurn, run };
+}
 
 /** The `host.usage` records of a task's attempts, as Friday kept them (plan M11.4). */
 const usageEvents = (td: TestDaemon, id: string) =>
@@ -502,6 +537,76 @@ describe('the Codex adapter', () => {
     ).toBe(firstTaskMessage({ task_id: id, instruction: '', acceptance_criteria: [] }, true));
   });
 
+  it('continues its thread for a follow-up in a conversation with the new task, and starts a new one from the record when it is gone (2026-12-05)', async () => {
+    const td = await startTestDaemon(ws(), { git: true, brain: false });
+    const done = (summary: string) => ({ op: 'final', status: 'completed', summary, blocked_reason: '' });
+    const c = codex(td, 'cx-1', {
+      turns: [[done('They are added in the test.')], [done('The test fails then.')], [done('never played')]],
+    });
+    await c.adapter.start();
+    const requests = (m: string) => c.entries().filter((e) => e.request === m) as { params: Record<string, unknown> }[];
+    const turns = () => requests('turn/start').map((r) => (r.params.input as { text: string }[])[0]?.text ?? '');
+    const starts = () =>
+      c.adapter.received.filter((m) => m.method === 'task.start').map((m) => m.params as TaskStartParams);
+    const Q1 = 'How do a and b add up?';
+    const Q2 = 'And what happens when the sum is 4?';
+    const first = await asked(td, 'cx-1', Q1);
+    const thread = first.run?.session_ref;
+    expect(thread).toBeTruthy();
+    const second = await asked(td, 'cx-1', Q2, first.cid);
+    expect(second.reply.text).toBe('The test fails then.');
+
+    // Friday named the thread that answered before; the host resumed it, in the same folder.
+    const start = starts().at(-1) as TaskStartParams;
+    expect(start).toMatchObject({ task_id: second.taskId, attempt: 1, continue_session: thread });
+    expect(requests('thread/start')).toHaveLength(1);
+    expect(requests('thread/resume')).toHaveLength(1);
+    expect(requests('thread/resume')[0]?.params).toMatchObject({ threadId: thread });
+    expect(second.run?.session_ref).toBe(thread);
+    // Its turn is the person's new message under its brief: not the words of a rework, not the
+    // pointer of a new attempt, and not the record the thread already holds.
+    expect(turns()[1]).toBe(start.note);
+    expect(turns()[1]).toContain(Q2);
+    expect(turns()[1]).toContain('A person asked the question below');
+    expect(turns()[1]).not.toContain(RECORD_OPENS);
+    expect(turns()[1]).not.toMatch(/refused your completion claim|start now|ended unexpectedly/);
+    // Its instructions are the new task's, not those the thread kept from the task before.
+    const told = String(requests('thread/resume')[0]?.params.developerInstructions);
+    expect(told).not.toBe(requests('thread/start')[0]?.params.developerInstructions);
+    expect(told).toContain(`task="${second.taskId}"`);
+    expect(told).not.toContain(first.taskId);
+    expect(told.startsWith(CODEX_RULES.split('\n')[0] as string)).toBe(true);
+
+    // The thread is gone: the next message starts a new one, given the task as a new attempt is
+    // and what was said before, quoted between the record's two lines.
+    rmSync(path.join(c.dir, 'work', `thread-${thread}.json`));
+    const third = await asked(td, 'cx-1', 'And at 3?', first.cid);
+    const last = starts().at(-1) as TaskStartParams;
+    expect(last).toMatchObject({ task_id: third.taskId, continue_session: thread });
+    expect(requests('thread/start')).toHaveLength(2);
+    const opening = turns().at(-1) ?? '';
+    expect(opening).toBe(
+      firstTaskMessage(
+        { task_id: third.taskId, instruction: last.instruction, acceptance_criteria: last.acceptance_criteria },
+        true,
+      ),
+    );
+    expect(opening).toContain(RECORD_OPENS);
+    expect(opening).toContain(`> ${Q1}`);
+    expect(opening).toContain(`> ${Q2}`);
+    expect(opening).toContain('> The test fails then.');
+    expect(opening.endsWith(RECORD_CLOSES)).toBe(true);
+    expect(String(requests('thread/start')[1]?.params.developerInstructions)).toContain(`task="${third.taskId}"`);
+    // The new thread is the run's session from here on, and no view of the conversation names either.
+    expect(third.run?.session_ref).toBeTruthy();
+    expect(third.run?.session_ref).not.toBe(thread);
+    const view = JSON.stringify(
+      await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${first.cid}`)),
+    );
+    expect(view).not.toContain(thread as string);
+    expect(view).not.toContain(third.run?.session_ref as string);
+  });
+
   it('steers a message for its agent into the running turn, and acknowledges it', async () => {
     const td = await startTestDaemon(ws(), { git: true, brain: false });
     const c = codex(td, 'cx-1', {
@@ -577,6 +682,51 @@ describe('the Codex adapter', () => {
     );
     const resumed = second.entries().find((e) => e.request === 'thread/resume')?.params as { threadId: string };
     expect(resumed.threadId).toBe(sessionRef);
+  });
+
+  it("keeps the thread's id out of what it says when the thread of a resumed run is gone (review of 2026-12-05)", async () => {
+    const clock = new FakeClock(new Date().toISOString());
+    const td = await startTestDaemon(ws(), { git: true, brain: false, clock });
+    const script: Script = {
+      turns: [[{ op: 'command', command: 'node --test', long: true }]],
+      resume: [{ op: 'final', status: 'completed', summary: 'finished after the restart', changed_paths: [] }],
+    };
+    const dir = path.join(ws().root, 'codex-cx-1');
+    const first = codex(td, 'cx-1', script, { harnessKey: 'codex:restarting', dir });
+    await first.adapter.start();
+    const id = await assigned(td, 'cx-1', ['src/**']);
+    await eventually(
+      () => first.workDone(id),
+      (n) => n > 5,
+      'the long command to work',
+    );
+    const run = td.daemon.state.q.findRun(status(td, id).current_run_id as string);
+    const ref = run?.session_ref as string;
+    expect(ref).toMatch(/^thr-/);
+    await first.adapter.crash();
+    clock.advance(31_000);
+    td.daemon.tick();
+    expect(status(td, id).status).toBe('HARNESS_LOST');
+    // The host lost the thread meanwhile: `thread/resume` finds nothing, and says which thread.
+    rmSync(path.join(dir, 'work', `thread-${ref}.json`));
+    const logged: string[] = [];
+    const second = codex(td, 'cx-1', script, { harnessKey: 'codex:restarting', dir, log: (m) => logged.push(m) });
+    await second.adapter.start();
+    // What the adapter answered Friday's resume with, as Friday keeps it.
+    const answered = () =>
+      (
+        td.daemon.state.db
+          .prepare("SELECT ack_result_json FROM outbox_messages WHERE method = 'task.resume' AND run_id = ?")
+          .all(run?.run_id as string) as { ack_result_json: string | null }[]
+      )
+        .map((r) => r.ack_result_json)
+        .find((r) => r?.includes('could not start'));
+    const answer = await eventually(answered, Boolean, 'the refusal of the resume');
+    // The host's words are kept, without the handle that reopens the agent's conversation.
+    expect(answer).toMatch(/Codex could not start: .*no thread \(its session\)/);
+    expect(answer).not.toContain(ref);
+    expect(logged.some((l) => /could not start .*no thread \(its session\)/.test(l))).toBe(true);
+    expect(logged.join(' ')).not.toContain(ref);
   });
 
   it('starts no turn for a start Friday no longer wants (review M8-R03)', async () => {

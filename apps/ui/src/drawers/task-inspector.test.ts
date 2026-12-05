@@ -1,4 +1,4 @@
-import type { ContextExplanation, ContextPacket, TaskDiff, TaskDiffFile } from '@friday/protocol';
+import type { ContextExplanation, ContextPacket, TaskDiff, TaskDiffFile, UiSnapshot } from '@friday/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import type { RecordedCall } from '../test/context.js';
 import { makeContext } from '../test/context.js';
@@ -12,7 +12,14 @@ import {
   PID,
   T0,
 } from '../test/fixtures.js';
-import { createTaskInspector, INSPECTOR_TABS, inspectorActions, inspectorTabOf, whyLine } from './task-inspector.js';
+import {
+  createTaskInspector,
+  INSPECTOR_TABS,
+  inspectorActions,
+  inspectorTabOf,
+  routingPair,
+  whyLine,
+} from './task-inspector.js';
 
 const IMG = '<img src=x onerror=alert(1)>';
 const BIDI = '\u202E';
@@ -157,7 +164,7 @@ describe('the task inspector: Overview', () => {
     });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
     expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(0);
-    buttonNamed(drawer.el, 'Prepare worktree')?.click();
+    buttonNamed(drawer.el, 'Prepare its own copy')?.click();
     await vi.waitFor(() => expect(drawer.el.textContent).toContain(folder));
     expect(drawer.el.textContent).toContain(branch);
     expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(1);
@@ -785,5 +792,281 @@ describe('the task inspector: Changes', () => {
     expect(panels.filter((p) => !p.hidden)).toHaveLength(1);
     expect(panels.find((p) => !p.hidden)?.getAttribute('aria-labelledby')).toBe(context?.id);
     drawer.destroy();
+  });
+});
+
+describe('the task inspector: the frozen pair and the conversation (2026-12-05)', () => {
+  const RUN = makeRun().run_id;
+  const decision = (over: Record<string, unknown> = {}) => ({
+    run_id: RUN,
+    model: 'openai/gpt-6.1-sol',
+    selected_harness: 'codex',
+    effort: 'medium',
+    quota_fallback: { kind: 'route', model: 'claude-sonnet-5-5', connection: 'claude-code', effort: 'high' },
+    ...over,
+  });
+  const pairBox = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-role="routing-pair"]');
+  const pairFacts = (el: HTMLElement) => {
+    const box = pairBox(el);
+    const terms = [...(box?.querySelectorAll('dt') ?? [])].map((x) => x.textContent);
+    const values = [...(box?.querySelectorAll('dd') ?? [])].map((x) => x.textContent);
+    return terms.map((t, i) => [t, values[i]]);
+  };
+
+  it('reads the pair of the current attempt, else of the newest decision, else what routing would freeze now', () => {
+    const older = decision({ run_id: 'run_older', quota_fallback: { kind: 'wait' } });
+    expect(routingPair({ decisions: [decision(), older] }, 'run_older')).toMatchObject({
+      fallback: 'Wait for primary',
+      preview: false,
+    });
+    expect(routingPair({ decisions: [decision(), older] }, 'run_unknown')).toMatchObject({
+      primary: 'GPT-6.1 Sol · Codex · medium effort',
+      fallback: 'Claude Sonnet 5.5 · Claude Code · high effort',
+      reason: '',
+      charged: false,
+      preview: false,
+    });
+    expect(routingPair({ decisions: [], dry_run: decision({ run_id: null }) }, null)).toMatchObject({ preview: true });
+    expect(
+      routingPair(
+        { decisions: [decision({ quota_fallback: { kind: 'none', reason: 'Only Codex can run it now.' } })] },
+        RUN,
+      ),
+    ).toMatchObject({ fallback: 'No fallback available', reason: 'Only Codex can run it now.' });
+    expect(
+      routingPair(
+        {
+          decisions: [
+            decision({
+              quota_fallback: {
+                kind: 'route',
+                model: 'claude-opus-5-5',
+                connection: 'claude-code',
+                effort: null,
+                metered: true,
+              },
+            }),
+          ],
+        },
+        RUN,
+      ),
+    ).toMatchObject({ fallback: 'Claude Opus 5.5 · Claude Code', charged: true });
+  });
+
+  it('shows nothing where no decision carries a pair: an older Friday, a blocked decision, no answer', () => {
+    expect(routingPair({ decisions: [decision({ quota_fallback: null })] }, RUN)).toBeNull();
+    expect(routingPair({ decisions: [decision({ quota_fallback: undefined })], dry_run: decision() }, RUN)).toBeNull();
+    expect(routingPair({ decisions: [decision({ quota_fallback: { kind: 'later' } })] }, RUN)).toBeNull();
+    expect(routingPair({}, RUN)).toBeNull();
+    expect(routingPair(null, RUN)).toBeNull();
+  });
+
+  it('shows the frozen pair of the task in the Overview, read once per attempt', async () => {
+    const ctx = makeContext({
+      snapshot: boardWith('RUNNING'),
+      answers: {
+        [`GET /routing/explain/${TID}`]: {
+          decisions: [decision()],
+          dry_run: decision({ quota_fallback: { kind: 'wait' } }),
+        },
+      },
+    });
+    const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
+    expect(pairBox(drawer.el)?.hidden).toBe(true);
+    await settle();
+    const box = pairBox(drawer.el);
+    expect(box?.hidden).toBe(false);
+    expect(box?.querySelector('.section-title')?.textContent).toBe('Worker routing');
+    expect(pairFacts(drawer.el)).toEqual([
+      ['Primary', 'GPT-6.1 Sol · Codex · medium effort'],
+      ['Fallback on quota', 'Claude Sonnet 5.5 · Claude Code · high effort'],
+    ]);
+    expect(box?.textContent).toContain('Fixed when this attempt started');
+    // The board coming again with the same attempt asks nothing again.
+    ctx.board(boardWith('READY_FOR_VERIFICATION'));
+    await settle();
+    expect(ctx.transport.to('GET', `/routing/explain/${TID}`)).toHaveLength(1);
+    expect(pairBox(drawer.el)?.hidden).toBe(false);
+    expect(pairFacts(drawer.el)).toHaveLength(2);
+    drawer.destroy();
+  });
+
+  it('says No fallback available with its reason, as text, and marks a charged fallback', async () => {
+    const none = makeContext({
+      snapshot: boardWith('RUNNING'),
+      answers: {
+        [`GET /routing/explain/${TID}`]: {
+          decisions: [decision({ quota_fallback: { kind: 'none', reason: `Only Codex can run it now ${IMG}` } })],
+        },
+      },
+    });
+    const drawer = createTaskInspector(none, { kind: 'inspector', id: TID });
+    await settle();
+    expect(pairFacts(drawer.el)[1]).toEqual([
+      'Fallback on quota',
+      `No fallback available · Only Codex can run it now ${IMG}`,
+    ]);
+    expect(drawer.el.querySelector('img')).toBeNull();
+    drawer.destroy();
+    const charged = makeContext({
+      snapshot: boardWith('RUNNING'),
+      answers: {
+        [`GET /routing/explain/${TID}`]: {
+          decisions: [
+            decision({
+              quota_fallback: {
+                kind: 'route',
+                model: 'claude-opus-5-5',
+                connection: 'claude-code',
+                effort: 'low',
+                metered: true,
+              },
+            }),
+          ],
+        },
+      },
+    });
+    const paid = createTaskInspector(charged, { kind: 'inspector', id: TID });
+    await settle();
+    expect(pairBox(paid.el)?.querySelector('.badge')?.textContent).toBe('Charged per use');
+    paid.destroy();
+  });
+
+  it('keeps the heading away when the decision names no pair, or routing does not answer', async () => {
+    for (const answer of [
+      { decisions: [decision({ quota_fallback: null })] },
+      {},
+      () => Promise.reject(new Error('down')),
+    ]) {
+      const ctx = makeContext({ snapshot: boardWith('RUNNING'), answers: { [`GET /routing/explain/${TID}`]: answer } });
+      const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
+      await settle();
+      expect(pairBox(drawer.el)?.hidden).toBe(true);
+      expect(drawer.el.textContent).not.toContain('Fallback on quota');
+      expect(ctx.toasts).toEqual([]);
+      drawer.destroy();
+    }
+  });
+
+  it('says a task held for its tool’s quota in the daemon’s words, not as one that never started', () => {
+    const held = createTaskInspector(
+      makeContext({
+        snapshot: boardWith('READY', {
+          waits_for: 'quota_wait',
+          delegation_note: 'Waiting for Claude Code: back at 3:00 pm',
+        }),
+      }),
+      { kind: 'inspector', id: TID },
+    );
+    const banner = held.el.querySelector<HTMLElement>('.dr-banner[data-waits="quota_wait"]');
+    expect(banner?.textContent).toBe('Waiting for Claude Code: back at 3:00 pm');
+    held.destroy();
+    // The task is held as it stopped, so it is WAITING, not READY, while it waits for its tool.
+    const stopped = createTaskInspector(
+      makeContext({
+        snapshot: boardWith('WAITING', {
+          waiting_reason: 'agent_error',
+          waits_for: 'quota_wait',
+          delegation_note: 'Waiting for Claude Code: back at 3:00 pm',
+        }),
+      }),
+      { kind: 'inspector', id: TID },
+    );
+    expect(stopped.el.querySelector<HTMLElement>('.dr-banner[data-waits="quota_wait"]')?.textContent).toBe(
+      'Waiting for Claude Code: back at 3:00 pm',
+    );
+    stopped.destroy();
+    // On its way to the worker that continues it: said as it is, since the task did start.
+    const moving = createTaskInspector(
+      makeContext({
+        snapshot: boardWith('WAITING', {
+          waiting_reason: 'agent_error',
+          waits_for: 'worker_starting',
+          delegation_note: 'Claude Code reached its quota. Codex is taking it over',
+        }),
+      }),
+      { kind: 'inspector', id: TID },
+    );
+    expect(moving.el.querySelector<HTMLElement>('.dr-banner[data-waits="worker_starting"]')?.textContent).toBe(
+      'Claude Code reached its quota. Codex is taking it over',
+    );
+    moving.destroy();
+    // A task that never started keeps "Not started yet", a daemon without the code included.
+    const never = (extra: Parameters<typeof boardWith>[1], runs: UiSnapshot['runs'] = {}) => {
+      const drawer = createTaskInspector(makeContext({ snapshot: { ...boardWith('READY', extra), runs } }), {
+        kind: 'inspector',
+        id: TID,
+      });
+      const text = drawer.el.querySelector('.dr-banner')?.textContent;
+      drawer.destroy();
+      return text;
+    };
+    expect(never({ waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' })).toBe(
+      'Not started yet: Friday is starting Codex for it',
+    );
+    expect(never({ delegation_note: 'next for claude-1' })).toBe('Not started yet: next for claude-1');
+    // An attempt nobody took up is not a start.
+    expect(
+      never(
+        { waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' },
+        { [TID]: makeRun({ status: 'DECLINED', outcome: 'declined', accepted_at: null }) },
+      ),
+    ).toBe('Not started yet: Friday is starting Codex for it');
+  });
+
+  it('never says "Not started yet" of a task that ran and is free again for the worker that continues it', () => {
+    // Kept READY while the fallback's worker is busy or starting: its first attempt did work.
+    const ran = { [TID]: makeRun({ status: 'ENDED', outcome: 'failed', ended_at: '2026-10-17T10:04:00.000Z' }) };
+    const moving = createTaskInspector(
+      makeContext({
+        snapshot: {
+          ...boardWith('READY', {
+            waits_for: 'worker_starting',
+            delegation_note: 'Claude Code reached its quota. Codex is taking it over',
+          }),
+          runs: ran,
+        },
+      }),
+      { kind: 'inspector', id: TID },
+    );
+    const banner = moving.el.querySelector<HTMLElement>('.dr-banner[data-waits="worker_starting"]');
+    expect(banner?.textContent).toBe('Claude Code reached its quota. Codex is taking it over');
+    expect(moving.el.textContent).not.toContain('Not started yet');
+    moving.destroy();
+    // No attempt on the board any more, and its tool calls on record: it started all the same.
+    const counted = createTaskInspector(
+      makeContext({
+        snapshot: {
+          ...boardWith('READY', { waits_for: 'agent_busy', delegation_note: 'next for codex-1', tool_calls: 7 }),
+          runs: {},
+        },
+      }),
+      { kind: 'inspector', id: TID },
+    );
+    expect(counted.el.querySelector('.dr-banner')?.textContent).toBe('Next for codex-1');
+    counted.destroy();
+  });
+
+  it('links to the conversation of the task’s goal, and offers none for a task without a goal', async () => {
+    const GOAL = 'goal_0000000000000000000000gg01';
+    const ctx = makeContext({
+      snapshot: boardWith('RUNNING', { goal_id: GOAL }),
+      answers: { [`POST /goals/${GOAL}/conversation`]: { conversation_id: 'conv_1' } },
+    });
+    // The inspector is open, as it is whenever its link is pressed.
+    ctx.store.patch('ui', { drawer: { kind: 'inspector', id: TID } });
+    const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
+    const link = buttonNamed(drawer.el, 'Open conversation');
+    expect(link?.dataset.action).toBe('open-conversation');
+    link?.click();
+    await settle();
+    expect(ctx.transport.to('POST', `/goals/${GOAL}/conversation`)).toHaveLength(1);
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'chat', conversation: { id: 'conv_1' } });
+    // It closes with the link: it would cover the right of the conversation it just opened.
+    expect(ctx.store.select('ui').drawer).toBeNull();
+    drawer.destroy();
+    const loose = createTaskInspector(makeContext({ snapshot: boardWith('RUNNING') }), { kind: 'inspector', id: TID });
+    expect(buttonNamed(loose.el, 'Open conversation')).toBeUndefined();
+    loose.destroy();
   });
 });

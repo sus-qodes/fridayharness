@@ -127,6 +127,14 @@ export const HarnessAckResult = z.object({
 
 // ---- daemon → harness (delivered through the outbox) ---------------------------------------
 
+/**
+ * The most a `note` holds, in characters. It was 2000 while a note only said why a run goes on;
+ * since 2026-12-05 the note of a follow-up that continues its agent's session is the new task's
+ * whole instruction: a title (200), the brief of a question (about 1000) and a message of 4000.
+ * What is left is room for what Friday has to say about the task's folder.
+ */
+export const TASK_NOTE_MAX = 8000;
+
 export const TaskStartParams = z.object({
   task_id: z.string(),
   run_id: z.string(),
@@ -152,19 +160,25 @@ export const TaskStartParams = z.object({
    */
   session_ref: z.string().nullable().default(null),
   /**
-   * On `task.start` of a rework (plan M13.2): the host session of the attempt whose claim
-   * verification refused, when the same agent on the same harness takes the rework and the harness
+   * On `task.start`, a host session of this agent on this harness to go on in, when the harness
    * declared `capabilities.resume_session`. The adapter continues that session for the new attempt,
-   * with `note` as its next message, and starts a new one when the host cannot resume it.
+   * with `note` as its next message, and starts a new one when the host cannot resume it. Two cases:
+   *  - a rework (`attempt` above 1, plan M13.2): the session of the attempt whose claim
+   *    verification refused;
+   *  - a follow-up in a conversation (`attempt` 1, 2026-12-05): the session that answered the
+   *    conversation's previous message of the same line. The task is a new one: the session gets
+   *    this task's instructions, never those it kept from the task before.
    */
   continue_session: z.string().max(200).nullable().default(null),
   /**
    * On `task.resume` of a run whose session ended to wait for a human (plan M9 §5.6): why it
    * continues ("A human granted your request …", "Friday runs again …", the human's answer). The
    * adapter sends it as the resumed session's next message; without it, its restart text. On a
-   * `task.start` with `continue_session`: why the claim was refused and what to fix.
+   * `task.start` with `continue_session`: for a rework, why the claim was refused and what to fix;
+   * for a follow-up, the new task's own instruction (the person's message under its brief), without
+   * the conversation's record, which the session already holds.
    */
-  note: z.string().max(2000).nullable().default(null),
+  note: z.string().max(TASK_NOTE_MAX).nullable().default(null),
   /**
    * The task's spending cap in dollars (`routing.task_budget_usd`, plan M11.5): null when none is
    * set. An adapter whose host can enforce a cap passes it on (Claude Code's `--max-budget-usd`, the

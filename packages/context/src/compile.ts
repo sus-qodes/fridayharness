@@ -20,6 +20,7 @@ import {
   type GoalView,
   isFridayError,
   type SourceRef,
+  splitConversationRecord,
   type TaskView,
 } from '@friday/protocol';
 import { type FridayState, type MemoryActor, type SearchHit, stableStringify } from '@friday/state';
@@ -572,7 +573,12 @@ async function compileOnce(deps: ContextDeps, input: CompileInput, actor: Actor)
         selection_reason: reason,
         content,
       });
-    const contract = `${task.task_id} · ${task.status}${task.waiting_reason ? ` (${task.waiting_reason})` : ''} · priority ${task.priority}\n${task.summary}${task.description ? `\n\n${task.description}` : ''}`;
+    // The contract is the brief. A conversation's record that follows it in the description
+    // (2026-12-05) is background of up to 12,000 characters, which the host hands over beside the
+    // packet: inside this protected section it made the packet too large for the size a host asks
+    // in, and the agent lost the whole packet, or the contract with it.
+    const { brief } = splitConversationRecord(task.description);
+    const contract = `${task.task_id} · ${task.status}${task.waiting_reason ? ` (${task.waiting_reason})` : ''} · priority ${task.priority}\n${task.summary}${brief ? `\n\n${brief}` : ''}`;
     add({
       section: 'task.contract',
       line: contract,

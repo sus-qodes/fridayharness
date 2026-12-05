@@ -5,6 +5,7 @@
  */
 import type { BrainStatusView } from '@friday/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../platform/transport.js';
 import type { DesktopCommands, DesktopShortcut } from '../shell/context.js';
 import { makeContext } from '../test/context.js';
 import { makeRun, makeSnapshot } from '../test/fixtures.js';
@@ -462,5 +463,272 @@ describe('the Settings Hub, what was added on 2026-11-17', () => {
     const hub2 = hubAt(allowed.ctx, 'planner');
     expect(buttonBy(hub2.el, 'Allow it for this project').hidden).toBe(true);
     hub2.destroy();
+  });
+});
+
+describe("the Settings Hub, Friday's brain and the workers (2026-12-05)", () => {
+  const catalog = [
+    {
+      model: 'openai/gpt-6.1-sol',
+      connections: [{ provider: 'codex', label: 'Codex', ready: true, reason: null, metered: false }],
+    },
+  ];
+  const withBrain = (recommended: unknown) =>
+    makeContext({
+      snapshot: makeSnapshot({
+        brain: brain({
+          planners: [],
+          brain_choice: { saved: null, source: 'project', restart_required: false },
+        }),
+      }),
+      answers: {
+        'GET /brain/catalog': { models: catalog, recommended_brain: recommended },
+        'POST /brain/choice': brain(),
+      },
+    });
+
+  it('hands the picker the pair Friday recommends, and one press saves it', async () => {
+    const ctx = withBrain({ model: 'openai/gpt-6.1-sol', provider: 'codex' });
+    const hub = hubAt(ctx, 'planner');
+    await flush();
+    buttonBy(hub.el, 'Use recommended brain').click();
+    await flush();
+    expect(ctx.transport.to('POST', '/brain/choice').map((c) => c.body)).toEqual([
+      { choice: { model: 'openai/gpt-6.1-sol', provider: 'codex' } },
+    ]);
+    hub.destroy();
+  });
+
+  it('offers no one-press choice when Friday recommends none', async () => {
+    for (const none of [null, undefined]) {
+      const ctx = withBrain(none);
+      const hub = hubAt(ctx, 'planner');
+      await flush();
+      const labels = [...hub.el.querySelectorAll('button')].map((b) => b.textContent);
+      expect(labels).toContain('Save brain choice');
+      expect(labels).not.toContain('Use recommended brain');
+      hub.destroy();
+    }
+  });
+
+  it('names the card of what runs each kind of task "Worker routing"', () => {
+    const hub = hubAt(makeContext(), 'routing');
+    const titles = [...hub.el.querySelectorAll('.hub-card-title')].map((t) => t.textContent);
+    expect(titles).toContain('Worker routing');
+    hub.destroy();
+  });
+});
+
+describe('the Settings Hub, the way back to a dialog (2026-12-05)', () => {
+  const back = { modal: { kind: 'start-agent' as const }, label: 'Back to Start an agent' };
+
+  it('goes back over the view Settings was opened from: the Chat stays the Chat', () => {
+    const ctx = makeContext();
+    ctx.store.patch('ui', { activeView: 'settings', workView: 'chat', settingsBack: back });
+    const hub = hubAt(ctx, 'look');
+    buttonBy(hub.el, 'Back to Start an agent').click();
+    expect(ctx.store.select('ui')).toMatchObject({
+      activeView: 'chat',
+      settingsBack: null,
+      modal: { kind: 'start-agent' },
+    });
+    hub.destroy();
+  });
+
+  it('goes back to the Canvas when Settings was opened from it, or from a Friday that remembers no view', () => {
+    for (const workView of ['canvas', undefined] as const) {
+      const ctx = makeContext();
+      ctx.store.patch('ui', { activeView: 'settings', settingsBack: back, ...(workView ? { workView } : {}) });
+      const hub = hubAt(ctx, 'look');
+      buttonBy(hub.el, 'Back to Start an agent').click();
+      expect(ctx.store.select('ui').activeView).toBe('canvas');
+      hub.destroy();
+    }
+  });
+});
+
+describe('the Settings Hub, Worker routing (2026-12-05)', () => {
+  const claude = {
+    model: 'claude-sonnet-5-5',
+    model_label: 'Claude Sonnet 5.5',
+    connection: 'claude-code',
+    connection_label: 'Claude Code',
+  };
+  const key = {
+    model: 'claude-opus-5-5',
+    model_label: 'Claude Opus 5.5',
+    connection: 'api-anthropic',
+    connection_label: 'Anthropic API',
+    metered: true,
+  };
+  const workers = [
+    {
+      role: 'frontend',
+      label: 'Frontend',
+      model: 'openai/gpt-6.1-sol',
+      connection: 'codex',
+      effort: 'medium',
+      effort_host_controlled: false,
+      reason: 'Highest frontend ranking among ready connections.',
+      fallback: { kind: 'route', ...claude, effort: 'high', effort_host_controlled: false, reason: 'next' },
+      fallback_options: [claude, key],
+      personal: null,
+    },
+    {
+      role: 'review',
+      label: 'Review',
+      model: 'openai/gpt-6.1-sol',
+      connection: 'cursor',
+      effort: null,
+      effort_host_controlled: true,
+      reason: 'The only ready connection for reviews.',
+      fallback: { kind: 'route', ...key, effort: 'medium', effort_host_controlled: false, reason: 'You chose it.' },
+      fallback_options: [key],
+      personal: {
+        model: null,
+        effort: null,
+        fallback: { mode: 'route', model: key.model, connection: key.connection },
+      },
+    },
+    {
+      role: 'docs',
+      label: 'Docs',
+      model: 'openai/gpt-6.1-sol',
+      connection: 'codex',
+      effort: 'low',
+      effort_host_controlled: false,
+      reason: 'Highest docs ranking among ready connections.',
+      fallback: { kind: 'none', reason: 'Only Codex can run this kind of task now.' },
+      fallback_options: [],
+      personal: null,
+    },
+  ];
+  const catalog = {
+    models: [
+      { id: 'openai/gpt-6.1-sol', vendors: ['codex'] },
+      { id: 'claude-sonnet-5-5', vendors: ['claude-code'] },
+    ],
+    evidence: [],
+    settings: {},
+  };
+  const routingCard = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>('.hub-card')].find(
+      (card) => card.querySelector('.hub-card-title')?.textContent === 'Worker routing',
+    ) as HTMLElement;
+  const rows = (section: Element | undefined) =>
+    [...(section?.querySelectorAll('.pn-worker-pair > div') ?? [])].map((row) =>
+      [...row.children].map((x) => x.textContent ?? ''),
+    );
+  const select = (section: Element, label: string) => {
+    const l = [...section.querySelectorAll('label')].find((x) => x.textContent === label);
+    return section.querySelector(`#${l?.getAttribute('for')}`) as HTMLSelectElement;
+  };
+
+  it('shows the pair of each kind of task: primary, and Fallback on quota with model, connection and effort', async () => {
+    const ctx = makeContext({ answers: { 'GET /routing/preferences': { workers }, 'GET /models': catalog } });
+    const hub = hubAt(ctx, 'routing');
+    await flush();
+    const card = routingCard(hub.el);
+    const [frontend, review, docs] = [...card.querySelectorAll('.pn-worker-preference')];
+    expect(card.querySelectorAll('.pn-worker-preference')).toHaveLength(3);
+    expect(frontend?.querySelector('h4')?.textContent).toBe('Frontend');
+    expect(rows(frontend)).toEqual([
+      ['Primary', 'GPT-6.1 Sol · Codex · medium effort'],
+      ['Fallback on quota', 'Claude Sonnet 5.5 · Claude Code · high effort'],
+    ]);
+    // "Set in editor" where the tool controls the effort, and "Charged per use" as a chip.
+    expect(rows(review)[0]).toEqual(['Primary', 'GPT-6.1 Sol · Cursor CLI · effort: Set in editor']);
+    expect(review?.querySelector('.pn-worker-fallback .pn-charged')?.textContent).toBe('Charged per use');
+    expect(frontend?.querySelector('.pn-charged')).toBeNull();
+    // "No fallback available" comes with its reason.
+    expect(rows(docs)[1]).toEqual([
+      'Fallback on quota',
+      'No fallback available',
+      'Only Codex can run this kind of task now.',
+    ]);
+    hub.destroy();
+  });
+
+  it('saves a changed fallback, or Wait for primary, and shows the pair Friday answers with', async () => {
+    const saved = workers.map((w) => (w.role === 'frontend' ? { ...w, fallback: { kind: 'wait' } } : w));
+    const ctx = makeContext({
+      answers: {
+        'GET /routing/preferences': { workers },
+        'GET /models': catalog,
+        'POST /routing/preferences': { workers: saved },
+      },
+    });
+    const hub = hubAt(ctx, 'routing');
+    await flush();
+    const frontend = routingCard(hub.el).querySelector('.pn-worker-preference') as HTMLElement;
+    const fallback = select(frontend, 'Fallback on quota');
+    expect([...fallback.options].map((o) => o.textContent)).toEqual([
+      'Automatic',
+      'Wait for primary',
+      'Claude Sonnet 5.5 · Claude Code',
+      'Claude Opus 5.5 · Anthropic API · Charged per use',
+    ]);
+    fallback.value = 'wait';
+    fallback.dispatchEvent(new Event('change', { bubbles: true }));
+    buttonBy(frontend, 'Save preference').click();
+    await flush();
+    expect(ctx.transport.to('POST', '/routing/preferences').map((c) => c.body)).toEqual([
+      { role: 'frontend', preference: { model: null, effort: null, fallback: { mode: 'wait' } } },
+    ]);
+    expect(rows(routingCard(hub.el).querySelector('.pn-worker-preference') ?? undefined)[1]).toEqual([
+      'Fallback on quota',
+      'Wait for primary',
+    ]);
+    expect(ctx.toasts.map((t) => [t.kind, t.text])).toEqual([['success', 'Worker preference saved']]);
+    hub.destroy();
+  });
+
+  it('shows a refused save beside the control, in the daemon’s words, and keeps the choice', async () => {
+    const ctx = makeContext({
+      answers: {
+        'GET /routing/preferences': { workers },
+        'GET /models': catalog,
+        'POST /routing/preferences': () => {
+          throw new ApiError(
+            400,
+            'COS-1001',
+            'invalid_request',
+            'Claude Sonnet 5.5 through Claude Code cannot be the fallback: it uses the same quota as the primary.',
+          );
+        },
+      },
+    });
+    const hub = hubAt(ctx, 'routing');
+    await flush();
+    const frontend = routingCard(hub.el).querySelector('.pn-worker-preference') as HTMLElement;
+    const fallback = select(frontend, 'Fallback on quota');
+    fallback.value = 'route:claude-sonnet-5-5@claude-code';
+    fallback.dispatchEvent(new Event('change', { bubbles: true }));
+    buttonBy(frontend, 'Save preference').click();
+    await flush();
+    const alert = frontend.querySelector<HTMLElement>('[role="alert"].pn-worker-error');
+    expect(alert?.hidden).toBe(false);
+    expect(alert?.textContent).toBe(
+      'Claude Sonnet 5.5 through Claude Code cannot be the fallback: it uses the same quota as the primary. (COS-1001)',
+    );
+    // Said where the choice was made, not in a toast that leaves; the card is as the person left it.
+    expect(ctx.toasts).toEqual([]);
+    expect(frontend.isConnected).toBe(true);
+    expect(fallback.value).toBe('route:claude-sonnet-5-5@claude-code');
+    hub.destroy();
+  });
+
+  it('says so when the recommendations cannot be read', async () => {
+    const ctx = makeContext({
+      answers: {
+        'GET /routing/preferences': () => {
+          throw new Error('offline');
+        },
+      },
+    });
+    const hub = hubAt(ctx, 'routing');
+    await flush();
+    expect(routingCard(hub.el).textContent).toContain('Worker recommendations could not be loaded.');
+    hub.destroy();
   });
 });

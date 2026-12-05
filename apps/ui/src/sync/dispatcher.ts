@@ -52,6 +52,18 @@ export function isDomainEvent(type: string): boolean {
   return !TRANSIENT.has(type);
 }
 
+/** What a conversation is drawn from: its own events, and those of the work behind its turns. */
+const CHAT_EVENT =
+  /^(?:conversation|goal|task|run|approval|escalation|plan|verification|integration|assignment|worktree)\./;
+
+/**
+ * Whether the Chat should read its conversations again after this event (2026-12-05): they are not
+ * part of the snapshot, so the Chat is told through `activity.chatEvents`.
+ */
+export function isChatEvent(type: string): boolean {
+  return CHAT_EVENT.test(type) && isDomainEvent(type);
+}
+
 function toolKind(value: unknown): ToolKind {
   switch (value) {
     case 'read':
@@ -202,10 +214,29 @@ export class Dispatcher {
           text: `the agent stopped on its own (exit code ${p.exit_code})`,
         });
         this.#react('lost', now);
+        // It held work and Friday starts it again by itself (2026-12-05): nobody is sent to Agents
+        // for a worker, so this is said once and leaves by itself.
+        if (p.restarting === true) {
+          this.notice?.({
+            kind: 'info',
+            text: `${truncate(clean(key), 64)} stopped on its own`,
+            detail: 'Friday is starting it again.',
+            key: `agent-exit:${key}`,
+          });
+          break;
+        }
+        // It ended too often with the same work, or Friday may not start it: Friday's own words
+        // say why it no longer starts it. A worker Friday started for a task is never one to fetch
+        // from Agents: Friday starts one again when a task needs it.
+        const gaveUp = str(p.gave_up);
         this.notice?.({
           kind: 'warn',
           text: `${truncate(clean(key), 64)} stopped on its own`,
-          detail: 'Nobody asked it to stop. Open Agents to see what it printed and to start it again.',
+          detail: gaveUp
+            ? truncate(cleanText(gaveUp), 500)
+            : p.by_friday === true
+              ? 'Nobody asked it to stop. Friday starts a worker again by itself when a task needs one.'
+              : 'Nobody asked it to stop. Open Agents to see what it printed and to start it again.',
           timeoutMs: 0,
           key: `agent-exit:${key}`,
         });
@@ -215,10 +246,13 @@ export class Dispatcher {
         const key = str(p.agent_key);
         if (!key) break;
         const why = str(p.message);
+        // A tool turned off in this computer's setup is turned on there: started from Agents it
+        // would run though its person turned it off.
+        const next = p.code === 'setup_disabled' ? '' : 'Open Agents to start it.';
         this.notice?.({
           kind: 'warn',
           text: `${truncate(clean(key), 64)} did not start with Friday`,
-          detail: `${why ? `${truncate(cleanText(why), 300)} ` : ''}Open Agents to start it.`,
+          detail: `${why ? `${truncate(cleanText(why), 300)} ` : ''}${next}`.trim(),
           timeoutMs: 0,
           key: `agent-start:${key}`,
         });
@@ -238,6 +272,10 @@ export class Dispatcher {
       default:
         // `brain.call_started` and every other domain event: the snapshot is read again.
         break;
+    }
+    if (isChatEvent(event.type)) {
+      const a = this.store.select('activity');
+      this.#setActivity({ ...a, chatEvents: (a.chatEvents ?? 0) + 1 });
     }
     return isDomainEvent(event.type);
   }

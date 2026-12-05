@@ -107,8 +107,26 @@ describe('Master Brain over the operator API', () => {
       },
       body: '{}',
     });
-    expect(again.status).toBe(409);
-    expect((again.json as { error: { code: string } }).error.code).toBe('COS-2002');
+    // The same decision again (a second click, the same card in the chat and on the Canvas) is the
+    // approval that stands (2026-12-05): it answers as the first did, and nothing is made twice.
+    expect(again.status).toBe(200);
+    expect((again.json as { created: TaskView[] }).created.map((t) => t.task_id)).toEqual(
+      approved.created.map((t) => t.task_id),
+    );
+    expect(td.daemon.state.q.goalTasks(td.project.project_id, goal.goal_id)).toHaveLength(4);
+    // The other decision afterwards is refused, as it always was.
+    const turned = await rawRequest(td.url, {
+      method: 'POST',
+      path: op.projectPath(`/plans/${planId}/versions/1/reject`),
+      headers: {
+        host: td.url.replace('http://', ''),
+        authorization: `Bearer ${td.daemon.tokens.operator}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(turned.status).toBe(409);
+    expect((turned.json as { error: { code: string } }).error.code).toBe('COS-2002');
 
     const d2 = await op.get<GoalDetail>(op.projectPath(`/goals/${goal.goal_id}`));
     expect(d2.goal.status).toBe('ACTIVE');

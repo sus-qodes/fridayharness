@@ -101,7 +101,13 @@ export function runGit(root: string, args: string[], opts: RunOptions = {}): Pro
 }
 
 function gitError(root: string, args: string[], r: RunResult): FridayError {
-  const msg = r.stderr.trim().split('\n')[0] ?? '';
+  // What git says went wrong: its `fatal:` or `error:` line. A line of progress may come before
+  // it ("Preparing worktree (new branch …)"), which alone told nobody why a folder was not made.
+  const lines = r.stderr
+    .trim()
+    .split('\n')
+    .map((l) => l.trim());
+  const msg = lines.find((l) => /^(fatal|error):/i.test(l)) ?? lines[0] ?? '';
   if (/not a git repository/i.test(r.stderr)) {
     return new FridayError('invalid_request', `${root} is not inside a git repository`);
   }

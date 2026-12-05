@@ -1,4 +1,4 @@
-import type { ContextPacket } from '@friday/protocol';
+import { type ContextPacket, splitConversationRecord } from '@friday/protocol';
 
 /**
  * Renders a context packet as compact Markdown with inline provenance tags, within `maxChars`.
@@ -42,13 +42,19 @@ export function renderContextMarkdown(
  * The first message of a spawned attempt (plan M10b.2). When the packet with the task's contract
  * reached the host's instructions, the message points at it instead of repeating it; otherwise it
  * carries the task's instruction and acceptance criteria, which the host has nowhere else.
+ *
+ * What came before in the conversation a task belongs to (the record that ends its instruction)
+ * is never part of the packet's contract, so it is said here either way: after the pointer, or
+ * inside the instruction it ends.
  */
 export function firstTaskMessage(
   p: { task_id: string; instruction: string; acceptance_criteria: string[] },
   contractInInstructions: boolean,
 ): string {
   if (contractInInstructions) {
-    return `Task ${p.task_id}: start now. Its contract, acceptance criteria and scope are in your instructions.`;
+    const start = `Task ${p.task_id}: start now. Its contract, acceptance criteria and scope are in your instructions.`;
+    const { record } = splitConversationRecord(p.instruction);
+    return record ? `${start}\n\n${record}` : start;
   }
   return [
     `Task ${p.task_id}: ${p.instruction}`,

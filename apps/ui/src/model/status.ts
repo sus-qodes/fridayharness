@@ -3,7 +3,7 @@
  * their colour token and label, waiting reasons, kinds, priorities, and enforcement badges. One
  * table, used by the cards, the inspector, the Notch and the palette.
  */
-import type { SnapshotTask } from '@friday/protocol';
+import type { RunView, SnapshotTask } from '@friday/protocol';
 
 export type TaskStatus =
   | 'PROPOSED'
@@ -197,4 +197,78 @@ export function waitsForHuman(task: Pick<SnapshotTask, 'status' | 'waiting_reaso
  */
 export function notStartedText(note: string): string {
   return `Not started yet: ${note.replace(/^waits:\s*/i, '')}`;
+}
+
+/**
+ * Whether a task has work behind it: an agent took up its latest attempt, or reported a tool call
+ * for the task in any attempt. An attempt nobody took up (declined, or lost before its worker
+ * began) is not a start.
+ */
+export function hasStarted(
+  task: Partial<Pick<SnapshotTask, 'tool_calls'>>,
+  run: Pick<RunView, 'accepted_at'> | null | undefined,
+): boolean {
+  return !!run?.accepted_at || (task.tool_calls ?? 0) > 0;
+}
+
+/**
+ * The board's note of a task that is not at work (`delegation_note`), as its card and its
+ * inspector say it (2026-12-05). "Not started yet: …" is said only of a task that never started.
+ * A task that ran and waits again (held for its tool's quota, on its way to the worker that
+ * continues it, free again after its agent left) has work in its folder: its note stands by
+ * itself, as the Chat says it. `note` is the cleaned text; the caller shortens the answer.
+ */
+export function waitNoteText(task: Pick<SnapshotTask, 'status' | 'waits_for'>, note: string, started: boolean): string {
+  const own = note.replace(/^waits:\s*/i, '');
+  // The board gives a started task (WAITING, HARNESS_LOST) no note but the one of its quota.
+  if (task.status !== 'READY' && task.status !== 'PROPOSED') return own;
+  // Written to follow other words, so it starts small.
+  if (task.waits_for === 'quota_wait' || started) return own.charAt(0).toUpperCase() + own.slice(1);
+  // A note of whole sentences ("Friday has no tool it may start for this: …. Turn one on ….") does
+  // not follow a colon: "Not started yet: Friday has no tool …: …" read as two colons in a row.
+  if (/[.!?]$/.test(own.trim())) return `Not started yet. ${sentence(own)}`;
+  return notStartedText(note);
+}
+
+/** A note of Friday's as a sentence of its own: first letter raised, one full stop. */
+function sentence(note: string): string {
+  const text = note.replace(/^waits:\s*/i, '').trim();
+  if (!text) return '';
+  const first = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(first) ? first : `${first}.`;
+}
+
+/** The waits that are about getting a worker: Friday starts one, could not, or starts none here. */
+const WORKER_WAITS: readonly string[] = ['worker_starting', 'worker_blocked', 'no_agent'];
+
+/** What is said of a worker when no task says more: nobody has to start one. */
+export const WORKER_BY_ITSELF = 'Friday starts a worker by itself when a task needs one.';
+
+/**
+ * What Friday is doing to get a task a worker, or why it cannot (2026-12-05), in Friday's own
+ * words from the board (`delegation_note`): "Friday is starting Codex for it.", "Codex is turned
+ * off in Friday's setup on this computer. …". Null when the task waits for something else. Nobody
+ * is sent to the Agents panel to fetch a worker: Friday starts the one a task needs.
+ */
+export function workerWords(
+  task: Pick<SnapshotTask, 'waits_for' | 'delegation_note'> | null | undefined,
+): { state: 'starting' | 'blocked'; text: string } | null {
+  if (!task?.delegation_note || !task.waits_for || !WORKER_WAITS.includes(task.waits_for)) return null;
+  const text = sentence(task.delegation_note);
+  if (!text) return null;
+  return { state: task.waits_for === 'worker_starting' ? 'starting' : 'blocked', text };
+}
+
+/**
+ * The same for the whole board: the first task Friday could not get a worker for, else one it is
+ * starting a worker for, else null (nothing waits for a worker).
+ */
+export function boardWorkerWords(
+  tasks: readonly Pick<SnapshotTask, 'status' | 'waits_for' | 'delegation_note'>[] | null | undefined,
+): { state: 'starting' | 'blocked'; text: string } | null {
+  const waiting = (tasks ?? [])
+    .filter((t) => t.status === 'READY' || t.status === 'PROPOSED')
+    .map((t) => workerWords(t))
+    .filter((w): w is NonNullable<typeof w> => w !== null);
+  return waiting.find((w) => w.state === 'blocked') ?? waiting[0] ?? null;
 }

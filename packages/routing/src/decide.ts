@@ -56,6 +56,15 @@ export interface RoutingPin {
   note: string | null;
 }
 
+/**
+ * What a person chose to happen when a kind of work's primary route reaches its quota (2026-12-05):
+ * the next suitable route Friday finds, nothing until the primary is back, or one route they named.
+ */
+export type WorkerFallbackChoice =
+  | { mode: 'auto' }
+  | { mode: 'wait' }
+  | { mode: 'route'; model: string; connection: string };
+
 export interface RouteInput {
   task: {
     task_id: string;
@@ -90,7 +99,16 @@ export interface RouteInput {
   settings: RoutingSettings;
   /** Active pins (not expired, not revoked). */
   pins: readonly RoutingPin[];
-  personalPreference?: (role: string) => { model: string | null; effort: TaskEffort | null } | null;
+  /** A person's own choice for a kind of work. Only its model and effort take part in this decision. */
+  personalPreference?: (
+    role: string,
+  ) => { model: string | null; effort: TaskEffort | null; fallback?: WorkerFallbackChoice | null } | null;
+  /**
+   * The effort the person chose for this one task (a message's own choice in a conversation,
+   * 2026-12-05). It comes before the saved preference for the task's kind of work and before
+   * Friday's own rule, and like them it is applied only where the host takes an effort per task.
+   */
+  chosen_effort?: TaskEffort | null;
   /** The static role registry; defaults to Friday's shipped registry. */
   role_registry?: RoleRegistry;
   /** A role already assigned by the plan or a validated decision-model result. */
@@ -103,6 +121,19 @@ export interface RouteInput {
   readiness?: (host: string, model: string | null) => ReadinessAssessment | null;
   /** A person gave this task to the agent whose harness this is ("Assign to"). */
   assigned_by_human?: boolean;
+  /**
+   * Hosts this decision must not use, each with the reason code recorded for it (2026-12-05). The
+   * fallback on quota is this same decision made again without the hosts that share the primary's
+   * quota (`quotaFallback`), so previews and execution keep one resolver. Unset: every host may be
+   * used, as before. A null model asks about the host alone.
+   */
+  excludeHost?: (host: string, model: string | null) => string | null;
+  /**
+   * Whether work on a host is charged per use (2026-12-05): a tool signed in with a key. The
+   * fallback on quota never goes to one by itself, since nobody agreed to that spending; only a
+   * route its person named does. Unset: no host is charged. The primary decision does not read it.
+   */
+  meteredHost?: (host: string) => boolean;
 }
 
 /** One readiness check routing made, for the receipt and `routing explain` (ADR-0035 §2). */
@@ -168,7 +199,22 @@ export interface RoutingDecision {
   failover_policy: 'host_failure' | 'none';
   /** The readiness checks made, in the order made (ADR-0035 §2); empty without a readiness source. */
   readiness: ReadinessCheck[];
+  /**
+   * The fallback on quota of this route as it stood when the route was decided (2026-12-05), put
+   * there by whoever decides for a run or explains a task; absent from a bare `decideRoute`.
+   */
+  quota_fallback?: FrozenQuotaFallback | null;
 }
+
+/**
+ * The fallback on quota as a run's decision keeps it: the one route the task may move to, a wait
+ * for the primary, or none. What a task does when its tool runs out is read from here, never
+ * worked out again from a ranking that may have changed since.
+ */
+export type FrozenQuotaFallback =
+  | { kind: 'route'; model: string; connection: string; effort: TaskEffort | null; metered?: boolean }
+  | { kind: 'wait' }
+  | { kind: 'none'; reason: string };
 
 function taskEffort(task: RouteInput['task'], role: string | null): { effort: TaskEffort; reason: string } {
   if (task.risk_level === 'high') return { effort: 'high', reason: 'high task risk' };
@@ -351,9 +397,11 @@ export function decideRoute(input: RouteInput): RoutingDecision {
   const binding = input.model_control === 'set';
   const assigned = input.assigned_by_human === true && input.vendor !== null;
   const observed = input.observed_model ?? null;
-  const effortPolicy = preference?.effort
-    ? { effort: preference.effort, reason: 'personal effort preference' }
-    : taskEffort(task, registryRoleName);
+  const effortPolicy = input.chosen_effort
+    ? { effort: input.chosen_effort, reason: 'chosen for this task' }
+    : preference?.effort
+      ? { effort: preference.effort, reason: 'personal effort preference' }
+      : taskEffort(task, registryRoleName);
   const assemble = (
     model: string | null,
     source: RoutingDecision['source'],
@@ -502,8 +550,20 @@ export function decideRoute(input: RouteInput): RoutingDecision {
       codes.push('pin.unavailable');
       return blocked(`Set ${wanted} in the editor or choose a managed worker that can apply it`, { pin_id });
     }
+    // The hosts that may run it: the harness that runs the work, or on a dry run every host the
+    // registry says runs the model, less the ones this decision must not use.
+    const named = input.vendor ? [input.vendor] : (known.get(wanted)?.vendors ?? []);
+    const shut = named.map((h) => input.excludeHost?.(h, wanted) ?? null);
+    const hosts = named.filter((_, i) => !shut[i]);
     if (eligible.some((m) => m.id === wanted)) {
-      const hosts = input.vendor ? [input.vendor] : (known.get(wanted)?.vendors ?? []);
+      const closed = shut.find((code) => code);
+      if (closed && !hosts.length) {
+        codes.push('pin.unavailable', closed);
+        exclude(wanted, closed);
+        return blocked(`${wanted} is pinned, but no host that runs it may be used here (${closed}); a human decides`, {
+          pin_id,
+        });
+      }
       const checks = hosts.map((h) => ready(h, wanted)).filter((a): a is ReadinessAssessment => a !== null);
       const unready = checks.length > 0 && !checks.some((a) => a.dispatchable) ? checks : [];
       if (unready.length) {
@@ -527,7 +587,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
           pin_id,
           selected_harness:
             input.vendor ??
-            known.get(wanted)?.vendors.find((host) => {
+            hosts.find((host) => {
               return !readinessChecks.some((check) => check.host === host && !check.dispatchable);
             }) ??
             null,
@@ -606,6 +666,11 @@ export function decideRoute(input: RouteInput): RoutingDecision {
       exclude(candidate.model, 'constraint.sensitive_local');
       continue;
     }
+    const closed = input.excludeHost?.(input.vendor ?? candidate.harness, candidate.model) ?? null;
+    if (closed) {
+      exclude(candidate.model, closed);
+      continue;
+    }
     const readiness = ready(input.vendor ?? candidate.harness, candidate.model);
     if (readiness && !readiness.dispatchable) {
       exclude(candidate.model, readinessReasonCode(readiness));
@@ -636,7 +701,13 @@ export function decideRoute(input: RouteInput): RoutingDecision {
     // A person gave the task to this agent and the ranking has no model for it here: it runs with
     // the agent's own model. Only where nothing else stands in the way: a hard constraint or a
     // host that is not ready stops it as for anyone.
-    if (assigned && input.vendor !== null && !constraints.length && !unready.length) {
+    if (
+      assigned &&
+      input.vendor !== null &&
+      !constraints.length &&
+      !unready.length &&
+      !input.excludeHost?.(input.vendor, null)
+    ) {
       const host = input.readiness?.(input.vendor, null) ?? null;
       if (host && !host.dispatchable) {
         codes.push('registry.none_eligible', 'readiness.none_ready', readinessReasonCode(host));

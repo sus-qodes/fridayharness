@@ -9,7 +9,8 @@
 //! the open project's.
 //!
 //! Some routes are owned by `confirm_and_send` (approving, trusting policy, halting, cancelling,
-//! stopping Friday, starting an agent) and so is any body asking for `danger-full-access`:
+//! stopping a turn of a conversation, stopping Friday, starting an agent) and so is any body asking
+//! for `danger-full-access`:
 //! `friday_request` refuses them, so Rust always sees the item and the body before they are sent
 //! and decides whether a native dialog is needed (FD-15, FD-28).
 
@@ -49,6 +50,9 @@ pub enum Confirm {
     /// `tasks/{tid}/recover` with `action: cancel`: the cancel dialog, the recovery body.
     RecoverCancel,
     CancelGoal,
+    /// `conversations/{cid}/turns/{tid}/cancel`: a queued message leaves its line unasked; a turn
+    /// that runs has its work cancelled, which is asked about like any cancelled task.
+    CancelTurn,
     /// `goals/{gid}/land`: merges the goal's branch into the person's own branch.
     LandGoal,
     /// `goals/{gid}/land/set-aside`: the same, after files in the way were set aside.
@@ -164,6 +168,18 @@ pub static ROUTES: &[Route] = &[
     post("plans/{plan}/versions/{v}/reject"),
     get("plans/{plan}/diff", &["from", "to"]),
     post("brain/run-once"),
+    // ---- conversations (the chat): the list, one with its turns, a message sent, a queued or
+    // running turn stopped, how far the person has read; and a goal's own conversation, made on
+    // first use. Never part of the snapshot: the chat reads them here. Stopping a turn that runs
+    // cancels its task, so the shell reads the turn first, as it does for every cancelled task: no
+    // side door past `tasks/{tid}/cancel`.
+    get("conversations", &[]),
+    post("conversations"),
+    get("conversations/{cid}", &[]),
+    post("conversations/{cid}/turns"),
+    confirm("conversations/{cid}/turns/{tid}/cancel", Confirm::CancelTurn),
+    post("conversations/{cid}/read"),
+    post("goals/{gid}/conversation"),
     // ---- approvals and questions
     confirm("approvals/{aid}/approve", Confirm::Approve),
     post("approvals/{aid}/reject"),
@@ -811,6 +827,7 @@ mod tests {
             p("control/halt"),
             p("tasks/task_1/cancel"),
             p("goals/goal_1/cancel"),
+            p("conversations/conv_1/turns/turn_9/cancel"),
             p("goals/goal_1/land"),
             p("goals/goal_1/land/set-aside"),
             p("daemon/stop"),
@@ -872,6 +889,80 @@ mod tests {
         assert!(req("POST", &p("intent/draft")).is_ok());
         assert!(req("POST", &p("intent/versions/1/approve")).is_ok());
         assert!(refused("GET", &p("intent/draft")));
+    }
+
+    #[test]
+    fn the_chat_reads_and_writes_conversations_and_nothing_wider() {
+        // The list, and a conversation started with its first message.
+        let c = req("GET", &p("conversations")).unwrap();
+        assert_eq!(c.route.owner, Owner::Request);
+        let first = json!({"text": "ok", "mode": "ask"});
+        assert!(for_request("POST", &p("conversations"), Some(&first), PID, PORT).is_ok());
+        // One conversation with its turns, by its id.
+        let c = req("GET", &p("conversations/conv_01ABC-x")).unwrap();
+        assert_eq!(c.route.template, "conversations/{cid}");
+        assert_eq!(c.param("cid"), Some("conv_01ABC-x"));
+        // A message sent to it; how far the person has read.
+        let c = req("POST", &p("conversations/conv_1/turns")).unwrap();
+        assert_eq!(c.param("cid"), Some("conv_1"));
+        // A queued or running turn stopped: stopping one that runs cancels its task, so the page
+        // cannot send it by itself. The shell reads the turn and asks where a task is cancelled.
+        let cancel = p("conversations/conv_1/turns/turn_9/cancel");
+        assert_eq!(req("POST", &cancel).unwrap_err().code, CONFIRMATION_REQUIRED);
+        let (c, what) = for_confirm("POST", &cancel, None, PID, PORT).unwrap();
+        assert_eq!(what, Some(Confirm::CancelTurn));
+        assert_eq!((c.param("cid"), c.param("tid")), (Some("conv_1"), Some("turn_9")));
+        let read = json!({"position": 12});
+        assert!(for_request("POST", &p("conversations/conv_1/read"), Some(&read), PID, PORT).is_ok());
+        // A goal made on the canvas or the command line gets its conversation on first use.
+        let c = req("POST", &p("goals/goal_1/conversation")).unwrap();
+        assert_eq!(c.param("gid"), Some("goal_1"));
+
+        // No query widens a read, and a read sends no body.
+        assert!(refused("GET", &p("conversations?all=1")));
+        assert!(refused("GET", &p("conversations?project=other")));
+        assert!(refused("GET", &p("conversations/conv_1?turns=all")));
+        assert!(for_request("GET", &p("conversations"), Some(&first), PID, PORT).is_err());
+        // Each path with its one method.
+        assert!(refused("POST", &p("conversations/conv_1")));
+        assert!(refused("GET", &p("conversations/conv_1/turns")));
+        assert!(refused("GET", &p("conversations/conv_1/turns/turn_9")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn_9")));
+        assert!(refused("GET", &p("conversations/conv_1/turns/turn_9/cancel")));
+        assert!(refused("GET", &p("conversations/conv_1/read")));
+        assert!(refused("GET", &p("goals/goal_1/conversation")));
+        assert!(refused("PUT", &p("conversations/conv_1")));
+        assert!(refused("DELETE", &p("conversations/conv_1")));
+        // Nothing beside or below them.
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn_9/retry")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn_9/cancel/now")));
+        assert!(refused("POST", &p("conversations/conv_1/delete")));
+        assert!(refused("POST", &p("conversations/conv_1/goals")));
+        assert!(refused("POST", &p("goals/goal_1/conversation/turns")));
+        assert!(refused("POST", &p("goals/conversation")));
+        assert!(refused("GET", &p("conversation")));
+        // Ids by the rule every id follows: letters, digits, _ and -, at most 128 of them.
+        assert!(req("GET", &p(&format!("conversations/{}", "c".repeat(128)))).is_ok());
+        assert!(refused("GET", &p(&format!("conversations/{}", "c".repeat(129)))));
+        assert!(refused("GET", &p("conversations/conv.1")));
+        assert!(refused("GET", &p("conversations/conv%2F1")));
+        assert!(refused("GET", &p("conversations/..")));
+        assert!(refused("POST", &p("conversations/conv 1/turns")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn:9/cancel")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/../cancel")));
+        assert!(refused("POST", &p("conversations//turns")));
+        assert!(refused("POST", &p("goals/goal%201/conversation")));
+        // Another project's conversations are not this page's.
+        assert!(refused("GET", "/api/v1/projects/proj_zzzzzzzzzzzzzzzzzzzzzzzzzz/conversations"));
+        // The others are not the shell's to confirm: the page sends them itself. A body that
+        // asks for danger-full-access still goes through the shell, as on every route.
+        for raw in [p("conversations"), p("conversations/conv_1/turns"), p("conversations/conv_1/read")] {
+            let e = for_confirm("POST", &raw, None, PID, PORT).unwrap_err();
+            assert_eq!(e.code, NOT_CONFIRMABLE, "{raw}");
+        }
+        let danger = json!({"text": "x", "mode": "do", "pick": {"agent": "danger-full-access"}});
+        let e = for_request("POST", &p("conversations"), Some(&danger), PID, PORT).unwrap_err();
+        assert_eq!(e.code, CONFIRMATION_REQUIRED);
     }
 
     #[test]

@@ -155,8 +155,67 @@ export interface BrainChoice {
 
 export interface BrainCatalogEntry {
   model: string;
-  connections: { provider: string; label: string; ready: boolean; reason: string | null }[];
+  connections: {
+    provider: string;
+    label: string;
+    ready: boolean;
+    reason: string | null;
+    /** Using it costs money per call (a key). Absent from a Friday older than 2026-12-05. */
+    metered?: boolean;
+  }[];
 }
+
+/**
+ * One way to reach a tool on this PC, as `friday hosts scan` reports it before a project is open.
+ * Several rows can belong to one tool (`tool`): Claude Code and an Anthropic key are both Claude.
+ */
+export interface PcConnection {
+  /** The row's id; the ids a person turned off in PC setup are these. */
+  id: string;
+  label: string;
+  status: 'ready' | 'unverified' | 'setup' | 'project' | 'detected' | 'missing';
+  detail: string;
+  /** The tool the row belongs to (`claude`, `codex`, `antigravity`, `cursor`, ..., `local`). */
+  tool: string;
+  tool_label: string;
+  /** `managed`: a tool Friday starts itself; `editor`: one its person opens; `api`: a key; `local`: a model server here. */
+  kind: 'managed' | 'editor' | 'api' | 'local';
+  capabilities: ('plan' | 'managed_worker' | 'attach_editor')[];
+  /** Using it costs money per call. Finding it gives no leave to spend. */
+  metered: boolean;
+  /** The company that receives project context through it; null when nothing leaves this PC. */
+  provider: string | null;
+}
+
+/**
+ * What a person chose to happen when a kind of task's primary reaches its quota: the next suitable
+ * route Friday finds, nothing until the primary is back, or one route they named.
+ */
+export type WorkerFallbackChoice =
+  | { mode: 'auto' }
+  | { mode: 'wait' }
+  | { mode: 'route'; model: string; connection: string };
+
+/** A route a person can name as the fallback of a kind of task. */
+export interface WorkerFallbackOption {
+  model: string;
+  model_label: string;
+  connection: string;
+  connection_label: string;
+  /** Present and true: work on this route is charged per use (a tool signed in with a key). */
+  metered?: boolean;
+}
+
+/** What follows a primary that reached its quota. `none` is shown as "No fallback available". */
+export type WorkerFallback =
+  | (WorkerFallbackOption & {
+      kind: 'route';
+      effort: 'low' | 'medium' | 'high' | null;
+      effort_host_controlled: boolean;
+      reason: string;
+    })
+  | { kind: 'wait' }
+  | { kind: 'none'; reason: string };
 
 export interface WorkerRoutingPreview {
   role: string;
@@ -164,8 +223,19 @@ export interface WorkerRoutingPreview {
   model: string | null;
   connection: string | null;
   effort: 'low' | 'medium' | 'high' | null;
+  /** The tool sets the effort itself: show "Set in editor" in place of one. */
+  effort_host_controlled: boolean;
   reason: string;
-  personal: { model: string | null; effort: 'low' | 'medium' | 'high' | null } | null;
+  /** The primary's partner ("Fallback on quota"), resolved as execution resolves it. */
+  fallback: WorkerFallback;
+  /** The routes a person can name as the fallback now. */
+  fallback_options: WorkerFallbackOption[];
+  /** The person's own choices; a null `fallback` is "Automatic". */
+  personal: {
+    model: string | null;
+    effort: 'low' | 'medium' | 'high' | null;
+    fallback: WorkerFallbackChoice | null;
+  } | null;
 }
 
 export type ProjectIndexProgress =
@@ -391,8 +461,16 @@ export interface TaskWaits {
     | 'own_copy'
     | 'worktree'
     | 'no_agent'
+    // Friday is starting a worker for it, or could not and says what to do (2026-12-05).
+    | 'worker_starting'
+    | 'worker_blocked'
+    // Its tool reached its quota and the task waits for it to be back ("Waiting for Claude Code: back at 3:00 pm").
+    | 'quota_wait'
     | 'other';
-  /** Reads after "Not started yet: ". */
+  /**
+   * Reads after "Not started yet: " for a task that never started; shown as a sentence of its own
+   * (first letter raised) for one that started, or that waits for its tool's quota.
+   */
   text: string;
 }
 
@@ -611,6 +689,11 @@ export interface UiSnapshot {
   goal_progress: Record<string, GoalProgressView>;
   /** What keeps hosts out of work now (a failed sign-in, a bench). Absent from an older daemon. */
   host_blocks?: HostBlockView[];
+  /**
+   * The tools turned off in this PC's setup: Friday gives none of them work, whoever is connected
+   * with one. Absent from an older daemon.
+   */
+  hosts_off?: string[];
   /** Per completed goal: where its work is, and whether a person landed it. Absent from an older daemon. */
   goal_landing?: Record<string, GoalLandingView>;
   /** Per goal that is a question: where its answer stands. Absent from an older daemon. */

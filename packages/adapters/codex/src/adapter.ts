@@ -4,7 +4,9 @@ import {
   AttemptStops,
   answerOf,
   classifyHostFailure,
+  continuesAsFollowUp,
   FINAL_SCHEMA,
+  followUpMessage,
   type GenericHarnessClient,
   type HarnessDescriptor,
   type KeptEvent,
@@ -13,6 +15,7 @@ import {
   relayedMessage,
   SpawnLink,
   STRICT_FINAL_SCHEMA,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
 import { attemptChangedPaths, type ContentBaseline, captureBaseline, GitRoot } from '@friday/git';
@@ -128,6 +131,12 @@ interface Attempt {
   proc: InteractiveProcess;
   rpc: JsonRpcLines;
   threadId: string | null;
+  /**
+   * Every thread id the attempt has had: the one it was asked to reopen and the one it runs in.
+   * Each reopens an agent's whole conversation, so each is taken out of the host's words before
+   * they leave here.
+   */
+  handles: Set<string>;
   turnId: string | null;
   /** fileChange items announced so far: their paths, as Friday judges them. */
   fileItems: Map<string, string[]>;
@@ -305,6 +314,14 @@ export class CodexAdapter {
     this.opts.log?.(msg);
   }
 
+  /**
+   * The host's own words, fit to leave this adapter (a log line, a report Friday stores): the ids
+   * of the attempt's thread are taken out, with any other handle the words could name.
+   */
+  #said(a: Attempt | undefined, text: string, ...handles: (string | null | undefined)[]): string {
+    return withoutSession(text, ...(a?.handles ?? []), ...handles);
+  }
+
   /** Registers, keeps the lease, and serves Friday's instructions until stopped. */
   start(): Promise<Registration> {
     return this.#link.start();
@@ -356,9 +373,13 @@ export class CodexAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // The host names the thread it could not reopen (`thread/resume` of a run that goes on
+        // after a restart): the run's decline reason is shown on the board, so the handle is taken
+        // out of it and of the log line.
+        const said = this.#said(this.#attempts.get(p.run_id), (e as Error).message, p.session_ref, p.continue_session);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Codex could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Codex could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -377,9 +398,12 @@ export class CodexAdapter {
   ): Promise<{ threadId: string; go: () => void }> {
     await this.#end(p.run_id);
     // `resume`: the same run after a restart or a human's decision; `continue`: a rework in the
-    // thread of the attempt that failed (plan M13.2); `start`: a new thread.
+    // thread of the attempt that failed (plan M13.2), or a follow-up in the thread that answered
+    // the conversation before (2026-12-05); `start`: a new thread.
     const ref = how === 'resume' ? p.session_ref : how === 'continue' ? p.continue_session : null;
     let mode: 'start' | 'resume' | 'continue' = ref ? how : 'start';
+    // A follow-up is another task than the one the thread worked on.
+    const followUp = mode === 'continue' && continuesAsFollowUp(p);
     // Friday's tools for this attempt, which this adapter runs for the thread (plan M13.5).
     const tools = await spawnedAgentToolsFor({
       client: () => this.client,
@@ -417,10 +441,11 @@ export class CodexAdapter {
         {
           onNotification: (method, params) => this.#notified(a, method, params),
           onRequest: (method, params) => this.#asked(a, method, params),
-          onUnparsable: (line) => this.#log(`codex: ${line.slice(0, 300)}`),
+          onUnparsable: (line) => this.#log(`codex: ${this.#said(a, line).slice(0, 300)}`),
         },
       ),
       threadId: null,
+      handles: new Set(ref ? [ref] : []),
       turnId: null,
       fileItems: new Map(),
       asked: new Set(),
@@ -450,9 +475,12 @@ export class CodexAdapter {
       capabilities: { experimentalApi: true },
     });
     a.rpc.notify('initialized');
-    // A continued thread keeps the instructions it started with, unchanged, so the host's prompt
-    // cache still holds its conversation (plan M13.2); a new one gets the attempt's packet.
-    let instructions = (mode === 'continue' && ref && this.#kept.get(ref)) || (await this.#instructions(p, tools));
+    // A thread continued for a rework keeps the instructions it started with, unchanged, so the
+    // host's prompt cache still holds its conversation (plan M13.2); a new one gets the attempt's
+    // packet, and so does one continued for a follow-up: what it kept is the contract, the scope
+    // and the task id of the task before.
+    let instructions =
+      (mode === 'continue' && !followUp && ref && this.#kept.get(ref)) || (await this.#instructions(p, tools));
     const host = await this.#hostConfig(a);
     const settings = () => ({
       cwd: p.working_directory,
@@ -491,7 +519,9 @@ export class CodexAdapter {
         if (mode !== 'continue') throw e;
         // The host could not resume the thread: the rework starts in a new one with its packet and
         // the handoff summary, as any other rework starts (plan M13.2).
-        this.#log(`${a.taskId}: the thread could not be continued (${(e as Error).message}); starting a new one`);
+        // The host names the thread it refuses: its handle stays out of the log.
+        const said = this.#said(a, (e as Error).message);
+        this.#log(`${a.taskId}: the thread could not be continued (${said}); starting a new one`);
         mode = 'start';
         instructions = await this.#instructions(p, tools);
         opened = await startThread();
@@ -501,6 +531,7 @@ export class CodexAdapter {
     const threadId = str(opened.thread?.id);
     if (!threadId) throw new Error('the host returned no thread');
     a.threadId = threadId;
+    a.handles.add(threadId);
     this.#keep(threadId, instructions);
     const reported = str(opened.model);
     a.model = reported ? routedModelName(reported, p.model) : null;
@@ -509,12 +540,12 @@ export class CodexAdapter {
     if (opened.multiAgentMode !== undefined && opened.multiAgentMode !== 'explicitRequestOnly') {
       await this.#event(a, 'host.multi_agent', { mode: opened.multiAgentMode });
     }
-    const why = mode;
+    const why = mode === 'continue' && followUp ? 'follow-up' : mode;
     const go = () => {
       if (a.done || a.stopping) return;
       // The turn runs on; its end is the run's result.
       void this.#turn(a, p, why).catch((e: Error) => {
-        this.#log(`the turn of ${a.taskId} could not start: ${e.message}`);
+        this.#log(`the turn of ${a.taskId} could not start: ${this.#said(a, e.message)}`);
         if (!a.stopping) void this.#lost(a, e.message);
       });
       void this.#relay(a);
@@ -613,17 +644,20 @@ export class CodexAdapter {
     return { text: `${codexRules(tools)}\n\n${packet}`, contract: holdsContract(packet) };
   }
 
-  async #turn(a: Attempt, p: TaskStartParams, why: 'start' | 'resume' | 'continue'): Promise<void> {
+  async #turn(a: Attempt, p: TaskStartParams, why: 'start' | 'resume' | 'continue' | 'follow-up'): Promise<void> {
     const text =
-      why === 'continue'
-        ? // A rework continues the thread that did the work: why its claim was refused (plan M13.2).
-          (p.note ??
-          "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
-        : why === 'resume'
-          ? // A human's decision says why the run continues (plan M9 §5.6); otherwise it restarted.
-            (p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.')
-          : // The thread's instructions carry the contract: the message does not repeat it (plan M10b.2).
-            firstTaskMessage(p, a.contractInInstructions);
+      why === 'follow-up'
+        ? // A follow-up continues the thread that answered before: the new task's own instruction.
+          followUpMessage(p)
+        : why === 'continue'
+          ? // A rework continues the thread that did the work: why its claim was refused (plan M13.2).
+            (p.note ??
+            "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
+          : why === 'resume'
+            ? // A human's decision says why the run continues (plan M9 §5.6); otherwise it restarted.
+              (p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.')
+            : // The thread's instructions carry the contract: the message does not repeat it (plan M10b.2).
+              firstTaskMessage(p, a.contractInInstructions);
     // The turn counts from the moment the host is asked for it: a turn that ends at once (a failed
     // one) is heard before the answer to this request is handled, and its usage record counts it.
     a.turns += 1;
@@ -854,7 +888,7 @@ export class CodexAdapter {
         'error',
         {
           ...ids,
-          message: message.slice(0, 2000),
+          message: this.#said(a, message).slice(0, 2000),
           // The attempt is over (its host ends below): Friday's recovery decides what follows.
           fatal: true,
           ...(failure ? { failure } : {}),
@@ -885,7 +919,9 @@ export class CodexAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Codex stopped: ${why}`.slice(0, 2000),
+        // The host names the thread it lost: the message is stored, shown beside the tool and
+        // handed to the next agent, so the handle is taken out of it first.
+        message: `Codex stopped: ${this.#said(a, why)}`.slice(0, 2000),
         fatal: true,
         ...(failure ? { failure } : {}),
       },

@@ -112,6 +112,13 @@ export interface BrainDeps {
     task: TaskView,
     agentId: string,
   ) => { fit: number; cost: number; cost_class?: CostClass | null; blocked?: string } | null;
+  /**
+   * What was said before a goal in the conversation it came from (2026-12-05): the daemon's own
+   * bounded, redacted record, or null for a goal with nothing before it. It goes into a planning
+   * prompt beside the goal as background (`notesBlock`), so the goal's request stays the person's
+   * words alone, on the board and everywhere else it is shown.
+   */
+  goalNotes?: (goalId: string) => string | null;
 }
 
 export interface BrainStep {
@@ -421,7 +428,9 @@ export class MasterBrain {
           kind: 'rework',
           goal_id: a.goal_id,
           task_id: a.task_id,
-          reason: 'verification failed and no planner can revise the plan',
+          reason: this.#direct(a.goal_id)
+            ? 'verification failed and the request was started directly, without a plan to revise'
+            : 'verification failed and no planner can revise the plan',
           payload: { detail: a.reason },
           dedupe_key: `rework:${a.task_id}`,
         };
@@ -618,10 +627,21 @@ export class MasterBrain {
     return (t) => this.#deps.state.boundPlanTask(t);
   }
 
+  /**
+   * Whether the goal was started directly (Ask or Do, the goal's stored mode): a person wrote its
+   * one task and started it, so no planner made its plan and none revises it unless a person asks.
+   */
+  #direct(goalId: string | null): boolean {
+    if (!goalId) return false;
+    const mode = this.#deps.state.q.findGoal(this.#deps.projectId, goalId)?.mode;
+    return mode === 'ask' || mode === 'do';
+  }
+
   #facts(): TriggerFacts {
     const { state, projectId, settings } = this.#deps;
     return {
       goalOf: (taskId) => state.q.findTask(projectId, taskId)?.goal_id ?? null,
+      direct: (goalId) => this.#direct(goalId),
       goalOfPlan: (planId) => state.q.planVersions(planId)[0]?.goal_id ?? null,
       roleClassificationAttempted: (taskId) =>
         state
@@ -982,9 +1002,10 @@ export class MasterBrain {
   }
 
   /**
-   * A task failed verification and no planner can revise the plan: send it back to its agent with
-   * verification's note, as `friday task rework` does, instead of waiting for a human to type
-   * that. The failure rules still escalate at the limit (`failureAction`), so this cannot loop.
+   * A task failed verification and nothing revises its plan (no planner can, or the request was
+   * started directly and has no plan to revise): send it back to its agent with verification's
+   * note, as `friday task rework` does, instead of waiting for a human to type that. The failure
+   * rules still escalate at the limit (`failureAction`), so this cannot loop.
    */
   #reworkFailed(taskId: string, why: string): string {
     const { state, projectId } = this.#deps;
@@ -994,7 +1015,9 @@ export class MasterBrain {
     const note = verification?.summary ? `verification failed: ${verification.summary}` : 'verification failed';
     const failures = state.q.verificationFailures(taskId);
     const limit = this.#deps.settings.escalateAfterFailures;
-    state.reworkTask(projectId, MASTER_BRAIN, taskId, `${note} (no planner to revise the plan: ${why})`);
+    // The note is the agent's next message: a direct request never had a planner to miss.
+    const reason = this.#direct(task.goal_id) ? note : `${note} (no planner to revise the plan: ${why})`;
+    state.reworkTask(projectId, MASTER_BRAIN, taskId, reason);
     return `reworked ${taskId} with verification's note (failure ${failures} of ${limit} before a human decides)`;
   }
 
@@ -1113,6 +1136,7 @@ export class MasterBrain {
         prompt: planPrompt(promptGoal(goal), {
           feedback: [feedback, ...decisions].filter(Boolean).join('\n') || null,
           sideBySide: this.#sideBySide(),
+          notes: this.#notes(goalId),
         }),
         schema: draftJsonSchema('plan'),
         schemaName: 'plan',
@@ -1170,6 +1194,15 @@ export class MasterBrain {
     if (goal.status === 'COMPLETED' || goal.status === 'CANCELLED') {
       return { status: 'done', result: `skipped: goal is ${goal.status}` };
     }
+    // A request started directly (Ask, Do) is planned only when a person asks for it themselves
+    // (`requestReplan`). The trigger table queues no revision for it; this holds for a job that
+    // was queued anyway (by an older version, or a fault), before any model call.
+    if (!force && this.#direct(goalId)) {
+      return {
+        status: 'done',
+        result: 'skipped: the request was started directly, and nobody asked for a plan of it',
+      };
+    }
     const versions = goal.plan_id ? state.q.planVersions(goal.plan_id) : [];
     const answer = note ? `The human asked: ${note}` : null;
     const active = versions.find((v) => v.status === 'ACTIVE');
@@ -1209,6 +1242,7 @@ export class MasterBrain {
         instructions: REPLAN_INSTRUCTIONS,
         prompt: replanPrompt({
           goal: promptGoal(goal),
+          notes: this.#notes(goalId),
           decisions: this.#decisions(goalId),
           facts: state.q
             .goalFacts(projectId, goalId)
@@ -1328,6 +1362,22 @@ export class MasterBrain {
       }
     }
     return out.slice(-10);
+  }
+
+  /**
+   * The record of the conversation a goal came from, for a planning prompt. A record that cannot
+   * be read is left out and said in the log: the goal is still planned from its own words.
+   */
+  #notes(goalId: string): string | null {
+    try {
+      return this.#deps.goalNotes?.(goalId) ?? null;
+    } catch (e) {
+      this.#deps.log?.('warn', 'the conversation of a goal could not be read for its plan', {
+        goal_id: goalId,
+        message: (e as Error).message,
+      });
+      return null;
+    }
   }
 
   #autoApprove(planId: string, version: number): string {

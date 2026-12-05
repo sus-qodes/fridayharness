@@ -2,7 +2,7 @@ import type { BrainStatusView } from '@friday/protocol';
 import { describe, expect, it } from 'vitest';
 import { Registry } from '../shell/context.js';
 import { makeContext } from '../test/context.js';
-import { makeHarness, makeSnapshot } from '../test/fixtures.js';
+import { makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { checklist, gettingStarted } from './getting-started.js';
 import { registerPanels } from './index.js';
 import { buttonBy } from './test-support.js';
@@ -30,8 +30,9 @@ describe('getting started', () => {
       }),
     );
     // What there is to do; "Friday is running" no longer stands first, always ticked (2026-11-17).
+    // No agent is connected, and that is nothing to do: Friday starts the worker a task needs (2026-12-05).
     expect(items.map((i) => [i.id, i.done])).toEqual([
-      ['agent', false],
+      ['agent', true],
       ['planner', false],
       ['checks', false],
       ['commit', false],
@@ -47,19 +48,67 @@ describe('getting started', () => {
   });
 
   it('counts only harnesses that are not terminated', () => {
-    expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status: 'TERMINATED' })] }))[0]?.done).toBe(false);
+    const none = 'Friday starts a worker when a task needs one';
+    expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status: 'TERMINATED' })] }))[0]?.title).toBe(none);
     // A session that left, or is trying to come back, is not a connected agent.
     for (const status of ['DISCONNECTED', 'RECONNECTING'] as const) {
-      expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status })] }))[0]?.done, status).toBe(false);
+      expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status })] }))[0]?.title, status).toBe(none);
     }
     for (const status of ['REGISTERED', 'READY', 'BUSY'] as const) {
-      expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status })] }))[0]?.done, status).toBe(true);
+      expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status })] }))[0], status).toMatchObject({
+        done: true,
+        title: 'An agent is connected',
+      });
     }
     expect(checklist(makeSnapshot({ harnesses: [makeHarness(), makeHarness({ harness_id: 'h2' })] }))[0]?.title).toBe(
       '2 agents are connected',
     );
     expect(checklist(makeSnapshot({ brain: brain() }))[1]?.done).toBe(true);
     expect(checklist(makeSnapshot({ brain: null }))[1]?.detail).toMatch(/not running/);
+  });
+
+  it('sends nobody to Agents for a worker: it says what Friday does, or why it could not (2026-12-05)', () => {
+    const agent = (tasks: Parameters<typeof makeTask>[0][]) =>
+      checklist(makeSnapshot({ harnesses: [], tasks: tasks.map((t) => makeTask(t)) }))[0];
+    // Nothing connected and nothing waiting: not a thing to do.
+    expect(agent([])).toMatchObject({ done: true, title: 'Friday starts a worker when a task needs one', detail: '' });
+    // Friday is starting one for a ready task: still nothing to do.
+    expect(
+      agent([{ status: 'READY', waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' }]),
+    ).toMatchObject({ done: true, title: 'Friday is starting a worker' });
+    // Friday could not: the reason is Friday's own, and Agents is a detail under it.
+    const why =
+      "Codex is turned off in Friday's setup on this computer. Turn it on again there, or choose another tool for this kind of task under Settings, Worker routing";
+    const blocked = agent([
+      { status: 'READY', waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' },
+      {
+        task_id: 'task_0000000000000000000000aa02',
+        status: 'READY',
+        waits_for: 'worker_blocked',
+        delegation_note: why,
+      },
+    ]);
+    expect(blocked).toMatchObject({
+      done: false,
+      title: 'Friday could not start a worker for a task',
+      detail: `${why}. Agents shows what is connected.`,
+      fix: { label: 'See connected agents', action: 'agents' },
+    });
+    // A wait that is about something else (its turn, a dependency) says nothing about workers.
+    expect(
+      agent([{ status: 'READY', waits_for: 'dependencies', delegation_note: 'waits: its dependencies' }])?.done,
+    ).toBe(true);
+    // A task that already left the line no longer counts.
+    expect(agent([{ status: 'COMPLETED', waits_for: 'worker_blocked', delegation_note: why }])?.done).toBe(true);
+    // With an agent connected the item is about that agent.
+    expect(
+      checklist(
+        makeSnapshot({
+          harnesses: [makeHarness()],
+          tasks: [makeTask({ status: 'READY', waits_for: 'worker_blocked', delegation_note: why })],
+        }),
+      )[0],
+    ).toMatchObject({ done: true, title: 'An agent is connected' });
   });
 
   it('asks to be notified while the tab is hidden, in the words of the platform that notifies', () => {
@@ -91,13 +140,27 @@ describe('getting started', () => {
   it('links each open item to where to fix it, and dismisses', () => {
     const opened: string[] = [];
     const ctx = makeContext({
-      snapshot: makeSnapshot({ verification: { checks: [], auto_on_completion: false }, policy_untrusted: true }),
+      snapshot: makeSnapshot({
+        verification: { checks: [], auto_on_completion: false },
+        policy_untrusted: true,
+        tasks: [
+          makeTask({
+            status: 'READY',
+            waits_for: 'no_agent',
+            delegation_note: 'no agent is connected, and this Friday starts none by itself',
+          }),
+        ],
+      }),
     });
     (ctx.platform as { openInEditor: (p: string) => void }).openInEditor = (p) => opened.push(p);
     const c = gettingStarted(ctx);
     expect(c.el.hidden).toBe(false);
     expect(c.el.textContent).toContain('5 of 6 to do');
-    buttonBy(c.el, 'Open Agents').click();
+    // Where Friday starts none by itself, Agents is where one is started: said in Friday's words.
+    expect(c.el.querySelector('[data-item="agent"]')?.textContent).toContain(
+      'No agent is connected, and this Friday starts none by itself. Agents shows what is connected.',
+    );
+    buttonBy(c.el, 'See connected agents').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'agents' });
     buttonBy(c.el, 'Settings → Planner').click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'planner', drawer: null });

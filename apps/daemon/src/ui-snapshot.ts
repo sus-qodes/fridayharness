@@ -20,6 +20,7 @@ import type {
   VerificationView,
 } from '@friday/protocol';
 import { promptTokens } from '@friday/protocol';
+import { quotaPool } from '@friday/routing';
 import type { ProjectRef } from '@friday/sdk';
 import type { FridayState, MemoryActor } from '@friday/state';
 import type { BrainHandle } from './brain.js';
@@ -27,6 +28,7 @@ import { escalationView, liveVersion } from './brain-routes.js';
 import { answersOf } from './direct-goal.js';
 import { goalWork, landedGoals } from './land.js';
 import { notStartedFacts, whyNotStarted } from './not-started.js';
+import { routingOf } from './routing.js';
 import { whyChosen } from './why-chosen.js';
 
 /** The interface API version this daemon speaks; a page built for another asks to be reloaded (plan §5.3). */
@@ -245,6 +247,25 @@ export function buildUiSnapshot(deps: {
       until: e.expires_at,
     });
   }
+  // A tool whose quota ran out in another project on this PC gets no work here either (routing
+  // reads the PC's pools), and this project has no record of its own for it: said here as the
+  // same kind of stop, with its time, so no page shows that tool as ready.
+  const routing = routingOf(state);
+  if (routing) {
+    const pools = routing.quotaPools();
+    for (const host of new Set(routing.models.flatMap((m) => m.vendors))) {
+      const pool = pools[quotaPool(host, null)];
+      if (!pool || hostBlocks.some((b) => b.host === host && b.model === null && b.kind === 'benched')) continue;
+      hostBlocks.push({
+        host,
+        model: null,
+        kind: 'benched',
+        detail: 'quota: reached in another project on this PC',
+        since: pool.recorded_at,
+        until: pool.until,
+      });
+    }
+  }
   // A completed goal's card says "Landed into main", or that its work is already in the folder.
   const landed = landedGoals(state, pid);
   const goalLanding: NonNullable<UiSnapshot['goal_landing']> = {};
@@ -341,6 +362,8 @@ export function buildUiSnapshot(deps: {
     goal_landing: goalLanding,
     answers: answersOf(state, pid, goals),
     host_blocks: hostBlocks,
+    // No block of its own: nothing lifts it but the setup, and a page says so in its own words.
+    hosts_off: routing?.turnedOff() ?? [],
     plans,
     tasks,
     runs,

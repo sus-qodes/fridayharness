@@ -18,14 +18,16 @@ import {
   type PlanTaskView,
   type PlanVersionView,
   ProjectIntentProposeRequest,
+  type TaskView,
   type TokenClass,
 } from '@friday/protocol';
+import { recommendedBrain } from '@friday/routing';
 import { PLANNER_CHOICES, type PlannerChoice, type ProjectRef, parseBrainChoice } from '@friday/sdk';
 import type { FridayState, PlanProposal } from '@friday/state';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { AppEnv } from './app.js';
 import type { BrainHandle } from './brain.js';
-import { answerOf, directDraft } from './direct-goal.js';
+import { answerOf, startDirectGoal } from './direct-goal.js';
 
 export interface BrainRouteDeps {
   app: Hono<AppEnv>;
@@ -151,26 +153,13 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
     const goal = state.createGoal(pid, human, req, key ? { idempotency_key: key } : {});
     // A question, or one task to do now (2026-11-18): its one task is written here from the
     // request as it was typed, and started. The person who typed it is who approves it; no model
-    // planned anything. A repeated request (the same idempotency key) finds the plan there.
-    if (req.mode !== 'plan' && !goal.plan_id) {
-      const bound = (t: Parameters<FridayState['boundPlanTask']>[0]) => state.boundPlanTask(t);
-      const r = parsePlanDraft(directDraft(req.request, req.mode), bound);
-      if (!r.ok) {
-        throw new FridayError('schema_mismatch', `the request could not be started: ${r.errors.join('; ')}`, {
-          errors: r.errors,
-        });
-      }
-      const asked = req.mode === 'ask';
-      const v = state.proposePlan(
-        pid,
-        human,
-        goal.goal_id,
-        proposalFromDraft(r.value, { trigger: asked ? 'a question, asked directly' : 'one task, started directly' }),
-      );
-      state.approvePlan(pid, human, v.plan_id, v.version, asked ? 'asked directly' : 'started directly');
-      return c.json(state.q.goal(pid, goal.goal_id), 201);
-    }
-    return c.json(goal, 201);
+    // planned anything. A repeated request (the same idempotency key) finds the plan there, or
+    // finishes a start that stopped half-way.
+    if (req.mode !== 'plan') startDirectGoal(state, pid, human, state.q.goal(pid, goal.goal_id));
+    // Every goal has its conversation (2026-12-05): one made here, on the Canvas or from the CLI,
+    // gets it with the goal, so "Open conversation" finds it and its agent's result is its reply.
+    state.conversations.ensureForGoal(pid, human, goal.goal_id);
+    return c.json(req.mode !== 'plan' ? state.q.goal(pid, goal.goal_id) : goal, 201);
   });
 
   /** A question's answer, in full, for the person who asked (`ask` goals only). */
@@ -334,9 +323,19 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
     c.json(withLive(version(c.req.param('planId'), c.req.param('v')))),
   );
 
+  // A plan is decided once (2026-12-05): the same decision again (a second click, the same card in
+  // the chat and on the Canvas, Friday opened again) answers with what stands and changes nothing.
+  // Approving a version that was rejected or replaced, or rejecting one in force, is refused as before.
   app.post(`${P}/plans/:planId/versions/:v/approve`, op, async (c) => {
     const { note } = PlanDecisionRequest.parse(await json(c));
     const v = version(c.req.param('planId'), c.req.param('v'));
+    if (v.status === 'ACTIVE' || v.status === 'COMPLETED') {
+      const created = v.tasks
+        .filter((t) => t.change === 'new' && t.task_id)
+        .map((t) => state.q.findTask(pid, t.task_id as string))
+        .filter((t): t is TaskView => Boolean(t));
+      return c.json({ plan: withLive(v), created, reworked: [], dropped: [], readied: [] });
+    }
     const r = state.approvePlan(pid, human, v.plan_id, v.version, note);
     return c.json({ ...r, plan: withLive(r.plan) });
   });
@@ -344,6 +343,7 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
   app.post(`${P}/plans/:planId/versions/:v/reject`, op, async (c) => {
     const { note } = PlanDecisionRequest.parse(await json(c));
     const v = version(c.req.param('planId'), c.req.param('v'));
+    if (v.status === 'REJECTED') return c.json(withLive(v));
     return c.json(withLive(state.rejectPlan(pid, human, v.plan_id, v.version, note)));
   });
 
@@ -440,7 +440,12 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
     return c.json({ provider, models: await brain().listModels(provider) });
   });
 
-  app.get(`${P}/brain/catalog`, op, (c) => c.json({ models: brain().catalog() }));
+  // With the pair Friday recommends, worked out by the one rule PC setup's scan uses: never a
+  // connection that is charged per call by itself.
+  app.get(`${P}/brain/catalog`, op, (c) => {
+    const models = brain().catalog();
+    return c.json({ models, recommended_brain: recommendedBrain(models) });
+  });
   app.post(`${P}/brain/choice`, op, async (c) => {
     const { choice } = await json(c);
     const parsed = parseBrainChoice(choice);

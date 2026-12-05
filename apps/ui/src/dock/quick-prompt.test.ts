@@ -2,7 +2,7 @@ import type { UiSnapshot } from '@friday/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeContext, type TestContext } from '../test/context.js';
 import { makeApproval, makeSnapshot } from '../test/fixtures.js';
-import { GOAL_PLACEHOLDER, quickPrompt } from './quick-prompt.js';
+import { ASK_PLACEHOLDER, GOAL_PLACEHOLDER, type LineMode, quickPrompt } from './quick-prompt.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
@@ -10,11 +10,16 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 }
 
-function setup(snapshot?: UiSnapshot, answers: Record<string, unknown> = {}) {
+/**
+ * The line as most of these tests use it: with Plan chosen, the way it started before 2026-12-05.
+ * `mode: null` leaves it as it starts (a question).
+ */
+function setup(snapshot?: UiSnapshot, answers: Record<string, unknown> = {}, mode: LineMode | null = 'plan') {
   const ctx = makeContext({ ...(snapshot ? { snapshot } : {}), answers });
   const onDone = vi.fn();
   const c = quickPrompt(ctx, { onDone });
   document.body.appendChild(c.el);
+  if (mode) c.el.querySelector<HTMLButtonElement>(`.dk-qp-mode[data-mode="${mode}"]`)?.click();
   const input = c.el.querySelector('input') as HTMLInputElement;
   const feedback = c.el.querySelector('.dk-qp-feedback') as HTMLElement;
   async function type(text: string): Promise<void> {
@@ -221,11 +226,23 @@ describe('Ask, Do or Plan on the line itself (2026-11-18)', () => {
       .filter((b) => b.getAttribute('aria-pressed') === 'true')
       .map((b) => b.textContent);
 
-  it('plans by default, as before, and says which way is chosen', () => {
-    const t = track(setup());
+  it('asks by default, and says which way is chosen (2026-12-05: it planned by default)', async () => {
+    const t = track(setup(undefined, { 'POST /goals': { goal_id: 'goal_q' } }, null));
     expect([...t.c.el.querySelectorAll('.dk-qp-mode')].map((b) => b.textContent)).toEqual(['Ask', 'Do', 'Plan']);
+    expect(pressed(t)).toEqual(['Ask']);
+    expect(t.input.placeholder).toBe(ASK_PLACEHOLDER);
+    expect(t.input.getAttribute('aria-label')).toBe('Ask about this project');
+    // A line typed and confirmed without choosing anything is a question: no plan, no planner.
+    await t.type('Where do the tests live?');
+    await t.enter();
+    expect(t.feedback.textContent).toBe('Ask: Where do the tests live?? Press Enter');
+    await t.enter();
+    expect(t.ctx.transport.to('POST', '/goals').map((c) => c.body)).toMatchObject([{ mode: 'ask', plan: false }]);
+    // Plan is one click on the line, and the field then says what it takes.
+    press(t, 'Plan');
     expect(pressed(t)).toEqual(['Plan']);
     expect(t.input.placeholder).toBe(GOAL_PLACEHOLDER);
+    expect(t.input.getAttribute('aria-label')).toBe('Describe a goal');
   });
 
   it('asks a question: no plan, no planner, and the answer is promised here', async () => {

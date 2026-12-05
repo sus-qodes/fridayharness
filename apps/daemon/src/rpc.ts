@@ -841,6 +841,7 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
     }
     case 'context.request': {
       const p = METHODS[method].params.parse(raw);
+      const sized = typeof (raw as { max_chars?: unknown } | null)?.max_chars === 'number';
       const c = caller();
       if (p.task_id) {
         const task = state.q.task(pid, p.task_id);
@@ -879,9 +880,12 @@ async function handle(deps: RpcDeps, auth: AuthInfo, method: string, raw: Record
           task_id: taskId ?? undefined,
           purpose: `request:${p.kind}`,
           max_chars: p.max_chars,
-          // The size was asked for: a packet that cannot fit says so (review F12); and what was
-          // asked for is gathered, or the answer says why not (review F17).
-          overflow: 'refuse',
+          // A size that was asked for: a packet that cannot fit says so (review F12); and what was
+          // asked for is gathered, or the answer says why not (review F17). A request that names
+          // no size (a spawn adapter fetching its task's packet) asked for the task, not for a
+          // size: the protected context is given whole, as on a claim, instead of an error that
+          // leaves the agent with no packet at all (a question of 4,000 characters under its brief).
+          overflow: sized ? 'refuse' : 'raise',
           request: { kind: p.kind, query: p.query, paths: p.paths },
         },
         { kind: 'agent', id: c.agent_id },

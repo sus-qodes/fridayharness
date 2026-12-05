@@ -5,8 +5,11 @@ import {
   cardKindOf,
   classifyEscalation,
   composeAnswer,
+  isDirectGoal,
   LET_AGENT_DECIDE,
   type QuestionCardKind,
+  quotaChoice,
+  quotaQuestion,
 } from './escalations.js';
 
 const READY = { plannerAvailable: true };
@@ -219,5 +222,164 @@ describe('composeAnswer', () => {
 
   it('lets the agent decide with a fixed sentence', () => {
     expect(LET_AGENT_DECIDE).toBe('No preference; use your judgement');
+  });
+});
+
+describe('a request started directly: Ask and Do (2026-12-05)', () => {
+  const goals = [
+    { goal_id: 'g-plan', mode: 'plan' },
+    { goal_id: 'g-do', mode: 'do' },
+    { goal_id: 'g-ask', mode: 'ask' },
+    { goal_id: 'g-old' },
+  ];
+
+  it('knows a direct goal by its stored mode; an older goal without one is planned', () => {
+    expect(isDirectGoal(goals, 'g-do')).toBe(true);
+    expect(isDirectGoal(goals, 'g-ask')).toBe(true);
+    expect(isDirectGoal(goals, 'g-plan')).toBe(false);
+    expect(isDirectGoal(goals, 'g-old')).toBe(false);
+    expect(isDirectGoal(goals, 'g-missing')).toBe(false);
+    expect(isDirectGoal(goals, null)).toBe(false);
+    expect(isDirectGoal(undefined, 'g-do')).toBe(false);
+  });
+
+  it('offers no revision of a plan that does not exist: Rework and Cancel stay', () => {
+    const failing = makeEscalation({ kind: 'repeated_verification_failures', goal_id: 'g-do' });
+    for (const plannerAvailable of [true, false]) {
+      const s = classifyEscalation(failing, { plannerAvailable, directGoal: true });
+      expect(s.actions).toEqual(['rework-task', 'cancel-task', 'later']);
+      expect(s.directGoal).toBe(true);
+    }
+    // The same question of a planned goal keeps its revision.
+    expect(classifyEscalation(failing, READY).actions).toEqual(['revise-note', 'rework-task', 'cancel-task', 'later']);
+    expect(classifyEscalation(failing, { ...NO_PLANNER, directGoal: false }).actions[0]).toBe('write-revision');
+  });
+
+  it('with no task to act on, a direct goal’s question takes a plain reply', () => {
+    const s = classifyEscalation(makeEscalation({ kind: 'action_failed', goal_id: 'g-do', task_id: null }), {
+      plannerAvailable: true,
+      directGoal: true,
+    });
+    expect(s.actions).toEqual(['reply', 'later']);
+  });
+});
+
+describe('the quota question (2026-12-05)', () => {
+  const workers = [
+    {
+      connection: 'codex',
+      connection_label: 'Codex',
+      model: 'openai/gpt-6.1-sol',
+      model_label: 'GPT-6.1 Sol',
+      effort: 'medium',
+    },
+    {
+      connection: 'api-anthropic',
+      connection_label: 'Anthropic API',
+      model: 'claude-opus-5-5',
+      model_label: 'Claude Opus 5.5',
+      effort: null,
+      metered: true,
+    },
+  ];
+  /** The question as the daemon raises it (apps/daemon/src/recovery.ts). */
+  const quota = (over: Parameters<typeof makeEscalation>[0] = {}, details: Record<string, unknown> = {}) =>
+    makeEscalation({
+      kind: 'recovery_needed',
+      requested_by_kind: 'system',
+      question:
+        'Claude Code reached its quota while it worked on this task, and is back at 3:00 pm. The work so far is kept. Choose another worker to continue it now, or wait for Claude Code.',
+      options: ['Choose another worker', 'Wait'],
+      details: {
+        reason: 'quota_exhausted',
+        run_id: 'run_1',
+        host: 'claude-code',
+        host_label: 'Claude Code',
+        reset_at: '2026-12-05T15:00:00.000Z',
+        simulated: false,
+        why: 'No fallback is available for this kind of task.',
+        fallback: { kind: 'none', reason: 'No fallback is available for this kind of task.' },
+        options: [
+          { id: 'choose_worker', label: 'Choose another worker' },
+          { id: 'wait', label: 'Wait' },
+        ],
+        workers,
+        ...details,
+      },
+      ...over,
+    });
+
+  it('is a recovery question by kind that gets its own card: two buttons, no terminal hints', () => {
+    const s = classifyEscalation(quota(), READY);
+    expect(s.card).toBe('quota');
+    expect(s.title).toBe('A worker reached its quota');
+    expect(s.actions).toEqual(['choose-worker', 'wait-for-primary', 'later']);
+    expect(s.cliHints).toEqual([]);
+    expect(s.choices).toEqual([]);
+    expect(s.why).toBe('No fallback is available for this kind of task.');
+    expect(s.quota).toEqual({
+      chooseLabel: 'Choose another worker',
+      waitLabel: 'Wait',
+      choose: 'choose_worker',
+      wait: 'wait',
+      host: 'claude-code',
+      hostLabel: 'Claude Code',
+      resetAt: '2026-12-05T15:00:00.000Z',
+      workers: [
+        { connection: 'codex', connectionLabel: 'Codex', modelLabel: 'GPT-6.1 Sol', effort: 'medium', metered: false },
+        {
+          connection: 'api-anthropic',
+          connectionLabel: 'Anthropic API',
+          modelLabel: 'Claude Opus 5.5',
+          effort: null,
+          metered: true,
+        },
+      ],
+    });
+  });
+
+  it('answers with the option’s id, and names the chosen connection after a colon', () => {
+    const q = quotaQuestion(quota());
+    expect(q?.wait).toBe('wait');
+    expect(quotaChoice(q as NonNullable<typeof q>, 'codex')).toBe('choose_worker:codex');
+    expect(quotaChoice(q as NonNullable<typeof q>)).toBe('choose_worker');
+    // A question that names no ids is answered with the options' own words, which Friday reads too.
+    const plain = quotaQuestion(quota({}, { options: undefined }));
+    expect(plain).toMatchObject({ choose: 'Choose another worker', wait: 'Wait' });
+    expect(quotaChoice(plain as NonNullable<typeof plain>, 'codex')).toBe('Choose another worker:codex');
+  });
+
+  it('is known by its two options alone, or by its reason alone; workers it does not list are unknown, not none', () => {
+    const byOptions = quotaQuestion(quota({ kind: 'something_else', details: null }));
+    expect(byOptions).toMatchObject({ choose: 'Choose another worker', wait: 'Wait', workers: null, host: null });
+    const byReason = quotaQuestion(quota({ options: null }));
+    expect(byReason).toMatchObject({
+      chooseLabel: 'Choose another worker',
+      waitLabel: 'Wait',
+      choose: 'choose_worker',
+    });
+    expect(quotaQuestion(quota({}, { workers: [] }))?.workers).toEqual([]);
+    // Entries that name no connection are left out.
+    expect(quotaQuestion(quota({}, { workers: [{ model: 'x' }, null, 'codex', workers[0]] }))?.workers).toHaveLength(1);
+  });
+
+  it('leaves every other question alone: another recovery question, or an agent using the same words', () => {
+    const recovery = makeEscalation({
+      kind: 'recovery_needed',
+      requested_by_kind: 'system',
+      options: ['reassign ("friday task recover")', 'wait for the agent'],
+      details: { reason: 'harness_lost' },
+    });
+    expect(quotaQuestion(recovery)).toBeNull();
+    expect(classifyEscalation(recovery, READY).card).toBe('recovery');
+    expect(quotaQuestion(quota({ options: ['Wait'], details: null }))).toBeNull();
+    const agent = classifyEscalation(quota({ kind: null, requested_by_kind: 'agent' }), READY);
+    expect(agent.card).toBe('free');
+    expect(agent.quota).toBeNull();
+    expect(agent.choices).toEqual(['Choose another worker', 'Wait']);
+  });
+
+  it('without a task there is nothing to move to another worker: only the wait', () => {
+    expect(classifyEscalation(quota({ task_id: null }), READY).actions).toEqual(['wait-for-primary', 'later']);
   });
 });

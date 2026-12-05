@@ -417,14 +417,23 @@ export interface TaskCardParts {
   badges: boolean;
 }
 
+/**
+ * Which note a task card carries: the one rule for what the card draws (`task-node.ts`) and for
+ * the height kept for it. The board's own note (`delegation_note`) comes first, on a started task
+ * too: one held for its tool's quota, or on its way to the worker that continues it, stopped as
+ * WAITING or HARNESS_LOST, and the card drew its note where no height was kept for it, so the
+ * bottom of the card was cut off (2026-12-05). Else what a waiting agent says it needs.
+ */
+export function taskCardNote(
+  task: Pick<SnapshotTask, 'status' | 'waiting_note' | 'delegation_note'>,
+): TaskCardParts['note'] {
+  if (task.delegation_note) return 'delegation';
+  return task.status === 'WAITING' && task.waiting_note ? 'blocked' : null;
+}
+
 export function taskCardParts(board: Board, task: SnapshotTask, dropped: boolean): TaskCardParts {
   const snapshot = board.snapshot;
-  const note =
-    task.status === 'WAITING' && task.waiting_note
-      ? 'blocked'
-      : (task.status === 'READY' || task.status === 'PROPOSED') && task.delegation_note
-        ? 'delegation'
-        : null;
+  const note = taskCardNote(task);
   const badges =
     dropped ||
     !!checksSummary(snapshot?.verifications[task.task_id]) ||

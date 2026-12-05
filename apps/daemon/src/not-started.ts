@@ -1,5 +1,7 @@
 import type { TaskView, TaskWaits } from '@friday/protocol';
+import { connectionLabel } from '@friday/routing';
 import type { FridayState, HarnessRecord } from '@friday/state';
+import { clockTime, FROM_BEFORE_TEXT } from './routing.js';
 
 /**
  * Why a task that has not started is not at work, said for a person (2026-11-18). The board showed
@@ -14,12 +16,132 @@ const short = (text: string, max = 60) => {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 };
 
+/** What asking for a worker for a task came to (the agent launcher's `ensureWorker`). */
+export interface EnsureWorkerInput {
+  taskId: string;
+  /** The host to start, when it is already decided (a quota transfer); otherwise routing's pick. */
+  harness?: string;
+  /**
+   * Its person chose this host for the task knowing it is charged per use: they named it as the
+   * fallback on quota, or picked it under "Choose another worker". Only then is a host signed in
+   * with a key started; Friday never starts one by its own choice.
+   */
+  spendApproved?: boolean;
+}
+export interface EnsureWorkerResult {
+  /** A worker was started by this call. */
+  started: boolean;
+  /** The worker started, or the one already there (or starting) that takes the task. */
+  agent_key: string | null;
+  /** Why none was started when one is needed: a code, and words for a person with what to do. */
+  blocked: { code: string; text: string } | null;
+}
+/** How a task stands with the worker Friday starts for it. */
+export type WorkerNote = { code: 'worker_starting' | 'worker_blocked'; text: string };
+
+/**
+ * The workers Friday starts by itself, as the daemon knows of them (2026-12-05). What starts them
+ * is the agent launcher, which the CLI mounts because the daemon cannot import the adapters: it
+ * registers here, so anything in the daemon can ask for a worker for a task, and it leaves a note
+ * per task that the board reads ("Friday is starting Codex", or why it could not and what to do).
+ * Kept in memory: a note is true of this run of the daemon only.
+ */
+export class ManagedWorkers {
+  #starter: ((input: EnsureWorkerInput) => Promise<EnsureWorkerResult>) | null = null;
+  #held: ((task: TaskView) => boolean) | null = null;
+  readonly #notes = new Map<string, WorkerNote>();
+
+  /**
+   * The launcher says which tasks are left from before Friday started workers by itself in this
+   * project (an upgraded project's tasks nobody took, or that an agent of the time held): nobody
+   * sent those with a Friday that starts workers, so none is started for them and none Friday
+   * pushes work to is given them, until their person acts on them. The answer takes it out again.
+   */
+  holdBack(held: (task: TaskView) => boolean): () => void {
+    this.#held = held;
+    return () => {
+      if (this.#held === held) this.#held = null;
+    };
+  }
+
+  /** Whether a task is such work, still untouched by its person. Never throws. */
+  fromBefore(task: TaskView): boolean {
+    try {
+      return this.#held?.(task) ?? false;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The launcher mounts itself; the answer takes it out again (the daemon is stopping). */
+  register(starter: (input: EnsureWorkerInput) => Promise<EnsureWorkerResult>): () => void {
+    this.#starter = starter;
+    return () => {
+      if (this.#starter === starter) this.#starter = null;
+    };
+  }
+
+  /** Whether something here starts workers by itself. */
+  get active(): boolean {
+    return this.#starter !== null;
+  }
+
+  /** Makes sure the worker a task needs is there, or says why it is not. Never throws. */
+  async ensureWorker(input: EnsureWorkerInput): Promise<EnsureWorkerResult> {
+    if (!this.#starter) {
+      return {
+        started: false,
+        agent_key: null,
+        blocked: { code: 'no_launcher', text: 'this Friday does not start workers by itself' },
+      };
+    }
+    try {
+      return await this.#starter(input);
+    } catch (e) {
+      return {
+        started: false,
+        agent_key: null,
+        blocked: { code: 'start_failed', text: `Friday could not start a worker: ${(e as Error).message}` },
+      };
+    }
+  }
+
+  /** The launcher says how a task stands with its worker; null takes the note away. */
+  note(taskId: string, note: WorkerNote | null): void {
+    if (note) this.#notes.set(taskId, { code: note.code, text: note.text });
+    else this.#notes.delete(taskId);
+  }
+
+  noteFor(taskId: string): WorkerNote | null {
+    return this.#notes.get(taskId) ?? null;
+  }
+
+  /** The tasks that carry a note (the launcher drops those of tasks that moved on). */
+  noted(): string[] {
+    return [...this.#notes.keys()];
+  }
+}
+
+const boards = new WeakMap<FridayState, ManagedWorkers>();
+
+/** The one board of a project's state: the daemon puts it on its context, the board reads it here. */
+export function managedWorkers(state: FridayState): ManagedWorkers {
+  let board = boards.get(state);
+  if (!board) {
+    board = new ManagedWorkers();
+    boards.set(state, board);
+  }
+  return board;
+}
+
 export interface NotStartedFacts {
   paused: boolean;
   /** Tasks a pending question of Friday's is about: nothing is done with them until it is answered. */
   asked: ReadonlySet<string>;
   nowIso: string;
   liveHarnesses: ReadonlyMap<string, HarnessRecord>;
+  /** The workers Friday starts by itself; left out, the board speaks as if nothing started any. */
+  managed?: Pick<ManagedWorkers, 'active' | 'noteFor'> & Partial<Pick<ManagedWorkers, 'fromBefore'>>;
 }
 
 export function notStartedFacts(state: FridayState, projectId: string, nowMs: number): NotStartedFacts {
@@ -40,6 +162,36 @@ export function notStartedFacts(state: FridayState, projectId: string, nowMs: nu
     ),
     nowIso,
     liveHarnesses,
+    managed: managedWorkers(state),
+  };
+}
+
+/**
+ * A task whose tool reached its quota (2026-12-05): it waits for that tool to be back ("Waiting
+ * for Claude Code: back at 3:00 pm"), or it is on its way to the worker that continues it. Said for
+ * a task that stopped as well as for one that is free again, since both are waiting, not failing.
+ */
+function quotaWait(state: FridayState, projectId: string, task: TaskView, facts: NotStartedFacts): TaskWaits | null {
+  const stopped =
+    (task.status === 'WAITING' && task.waiting_reason === 'agent_error') || task.status === 'HARNESS_LOST';
+  if (!stopped && task.status !== 'READY') return null;
+  const d = state.quota.decisionOf(projectId, task.task_id);
+  if (!d) return null;
+  // Its person is asked: the question says it.
+  if (d.action === 'ask') return null;
+  const tool = connectionLabel(d.host);
+  const back = Date.parse(d.until) > Date.parse(facts.nowIso);
+  if (d.action === 'wait' || (d.by === 'reset' && back)) {
+    return { code: 'quota_wait', text: `Waiting for ${tool}: back at ${clockTime(d.until, facts.nowIso)}` };
+  }
+  const note = facts.managed?.noteFor(task.task_id);
+  if (note) return note;
+  return {
+    code: 'worker_starting',
+    text:
+      d.by === 'reset'
+        ? `${tool} is back, and Friday is giving it this task again`
+        : `${tool} reached its quota. ${connectionLabel(d.to?.connection ?? '')} is taking it over`,
   };
 }
 
@@ -49,6 +201,10 @@ export function whyNotStarted(
   task: TaskView,
   facts: NotStartedFacts,
 ): TaskWaits | null {
+  if (!facts.paused && !facts.asked.has(task.task_id)) {
+    const quota = quotaWait(state, projectId, task, facts);
+    if (quota) return quota;
+  }
   if (task.status !== 'PROPOSED' && task.status !== 'READY') return null;
   const agentKeyOf = (id: string | null) => (id ? (state.q.findAgent(id)?.agent_key ?? null) : null);
   const named = (t: TaskView) => `“${short(t.summary)}”`;
@@ -107,9 +263,15 @@ export function whyNotStarted(
     }
     const live = Boolean(harness && state.q.isHarnessLive(harness.harness_id, facts.nowIso));
     if (!agent || !harness || !live) {
+      // A worker Friday starts: it is on its way back, or Friday says why it is not.
+      const note = facts.managed?.noteFor(task.task_id);
+      if (note) return note;
       return {
         code: 'agent_away',
-        text: `kept for ${key}, which is not connected. Start it, or give the task to another agent`,
+        text:
+          harness && harness.attach_mode !== 'spawn'
+            ? `kept for ${key}, which is not connected. Open its window again, or give the task to another agent`
+            : `kept for ${key}, which is not connected. Give the task to another agent, or connect ${key} again`,
       };
     }
     if (agent.current_task_id && agent.current_task_id !== task.task_id) {
@@ -122,6 +284,8 @@ export function whyNotStarted(
     // An agent Friday starts takes it at the coordinator's next pass: nothing to say.
     return null;
   }
+  // Left from before Friday started workers by itself: nothing starts it until its person does.
+  if (facts.managed?.fromBefore?.(task)) return { code: 'worker_blocked', text: FROM_BEFORE_TEXT };
   const last = state.q.assignments(task.task_id).at(-1);
   if (!last || last.agent_key) return null;
   const reason = String(last.reason ?? '');
@@ -137,6 +301,11 @@ export function whyNotStarted(
         : 'waits for a task that is changing the same files in the same folder',
     };
   }
+  // Nobody could take it: what Friday is doing about a worker for it comes first.
+  const note = /^waits: it shares files|^no available agent/i.test(reason)
+    ? facts.managed?.noteFor(task.task_id)
+    : null;
+  if (note) return note;
   if (/^waits: it shares files/i.test(reason)) {
     return {
       code: 'own_copy',
@@ -147,9 +316,11 @@ export function whyNotStarted(
     const anyone = state.q
       .agents(projectId)
       .some((a) => a.harness_id && !a.shadow && state.q.isHarnessLive(a.harness_id, facts.nowIso));
-    return anyone
-      ? { code: 'no_agent', text: 'no agent is free right now' }
-      : { code: 'no_agent', text: 'no agent is connected. Start one under Agents' };
+    if (anyone) return { code: 'no_agent', text: 'no agent is free right now' };
+    // Friday starts one by itself where it can (2026-12-05): nobody is sent to Agents for a worker.
+    return facts.managed?.active
+      ? { code: 'worker_starting', text: 'Friday is getting a worker ready for it' }
+      : { code: 'no_agent', text: 'no agent is connected, and this Friday starts none by itself' };
   }
   return { code: 'other', text: short(reason.replace(/^waits:\s*/i, ''), 300) };
 }

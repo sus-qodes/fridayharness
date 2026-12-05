@@ -15,7 +15,7 @@ import { visible } from '../model/text.js';
 import { nextExpiryIn, runningCount, statusSentence, waitingCount } from '../notch/derive.js';
 import { button, h, replace, setText } from '../ui/dom.js';
 import { cleanText, plural, truncate } from '../ui/format.js';
-import { icon } from '../ui/svg.js';
+import { icon, s } from '../ui/svg.js';
 import { connectionView } from './connection.js';
 import { type AppContext, type Component, openDrawer } from './context.js';
 import { mountMenu } from './menu.js';
@@ -47,6 +47,28 @@ function clock(iso: string | null): string | null {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** The Chat tab's icon: a speech bubble with two lines (the Messages button has the plain bubble). */
+function chatIcon(size: number): SVGSVGElement {
+  return s(
+    'svg',
+    {
+      viewBox: '0 0 24 24',
+      width: size,
+      height: size,
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.8,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      class: 'icon',
+      'aria-hidden': 'true',
+    },
+    s('path', { d: 'M4 5h16v11H8l-4 4z' }),
+    s('path', { d: 'M8 9h8' }),
+    s('path', { d: 'M8 12h5' }),
+  );
 }
 
 export interface HeaderOptions {
@@ -157,6 +179,20 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     },
   );
 
+  // The conversations of this project (2026-12-05). A drawer that was open belongs to what was
+  // looked at before, as with the Canvas button.
+  const chatBtn = button(
+    [chatIcon(14), h('span', null, 'Chat')],
+    () => {
+      ctx.store.patch('ui', { activeView: 'chat', drawer: null });
+    },
+    {
+      class: 'sh-view-btn sh-view-chat',
+      ariaLabel: 'Chat',
+      title: 'Switch to Chat: the conversations of this project',
+    },
+  );
+
   const settingsBtn = button(
     [icon('gear', 14), h('span', null, 'Settings')],
     () => {
@@ -173,6 +209,7 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     'div',
     { class: 'sh-views', role: 'tablist', aria: { label: 'Studio Views' } },
     canvasBtn,
+    chatBtn,
     settingsBtn,
   );
 
@@ -287,8 +324,16 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
 
   function renderView(): void {
     const active = ctx.store.select('ui').activeView;
-    canvasBtn.classList.toggle('active', active === 'canvas');
-    settingsBtn.classList.toggle('active', active === 'settings');
+    for (const [view, btn] of [
+      ['canvas', canvasBtn],
+      ['chat', chatBtn],
+      ['settings', settingsBtn],
+    ] as const) {
+      btn.classList.toggle('active', active === view);
+      // The switch says which view is showing to a screen reader too, not only by its look.
+      if (active === view) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
   }
 
   const unsubscribers = [

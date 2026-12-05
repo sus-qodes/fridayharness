@@ -1,6 +1,7 @@
 import type { ProjectIntentView, ProjectSetupView } from '@friday/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { makeContext } from '../test/context.js';
+import { makeAgent, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { createProjectSetup, mountProjectSetupNotice } from './project-setup.js';
 
 const setup = (): ProjectSetupView => ({
@@ -94,5 +95,137 @@ describe('project preparation in Studio', () => {
     } finally {
       panel.destroy();
     }
+  });
+});
+
+describe('project setup, what it says of workers (2026-12-05)', () => {
+  const workersLine = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-role="workers"]');
+  const open = async (snapshot: ReturnType<typeof makeSnapshot>) => {
+    const ctx = makeContext({
+      snapshot,
+      answers: { 'GET /setup': setup(), 'GET /intent': { approved: null, proposed: null } },
+    });
+    const panel = createProjectSetup(ctx);
+    await vi.waitFor(() => expect(workersLine(panel.el)).not.toBeNull());
+    return { ctx, panel };
+  };
+
+  it('sends nobody to Agents for a worker: Friday starts the one a task needs', async () => {
+    const { ctx, panel } = await open(makeSnapshot({ agents: [], harnesses: [] }));
+    try {
+      const line = workersLine(panel.el);
+      expect(line?.textContent).toBe(
+        'No worker is running for Ask and Do now. Friday starts a worker by itself when a task needs one.',
+      );
+      expect(line?.dataset.state).toBe('idle');
+      expect(panel.el.textContent).not.toContain('need a ready worker');
+      // Agents stays, as a detail: a quiet button, not the way to get a worker.
+      const agents = [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'See connected agents');
+      expect(agents?.classList.contains('btn-ghost')).toBe(true);
+      agents?.click();
+      expect(ctx.store.select('ui').drawer).toEqual({ kind: 'agents' });
+    } finally {
+      panel.destroy();
+    }
+  });
+
+  it('says what Friday is doing for a waiting task, or why it could not start a worker', async () => {
+    const starting = await open(
+      makeSnapshot({
+        agents: [],
+        harnesses: [],
+        tasks: [
+          makeTask({
+            status: 'READY',
+            waits_for: 'worker_starting',
+            delegation_note: 'Friday is starting Codex for it',
+          }),
+        ],
+      }),
+    );
+    expect(workersLine(starting.panel.el)?.textContent).toBe(
+      'A task is waiting for a worker. Friday is starting Codex for it.',
+    );
+    starting.panel.destroy();
+    const why = "Codex is turned off in Friday's setup on this computer. Turn it on again there";
+    const blocked = await open(
+      makeSnapshot({
+        agents: [],
+        harnesses: [],
+        tasks: [makeTask({ status: 'READY', waits_for: 'worker_blocked', delegation_note: why })],
+      }),
+    );
+    expect(workersLine(blocked.panel.el)?.textContent).toBe(`A task has no worker yet. ${why}.`);
+    expect(workersLine(blocked.panel.el)?.dataset.state).toBe('blocked');
+    blocked.panel.destroy();
+  });
+
+  it('says a worker at work is busy, not that none is running', async () => {
+    const busy = (key: string, status: string, extra: Parameters<typeof makeAgent>[0] = {}) =>
+      makeAgent({
+        agent_id: `agent_${key}`,
+        agent_key: key,
+        status: status as never,
+        harness_id: `h_${key}`,
+        ...extra,
+      });
+    const session = (key: string, status = 'BUSY') => makeHarness({ harness_id: `h_${key}`, status: status as never });
+    for (const status of ['BUSY', 'ASSIGNED', 'WAITING']) {
+      const one = await open(makeSnapshot({ agents: [busy('claude-1', status)], harnesses: [session('claude-1')] }));
+      const line = workersLine(one.panel.el);
+      expect(line?.textContent).toBe('The worker for Ask and Do is busy with a task.');
+      expect(line?.dataset.state).toBe('busy');
+      expect(line?.textContent).not.toContain('No worker is running');
+      one.panel.destroy();
+    }
+    const two = await open(
+      makeSnapshot({
+        agents: [busy('claude-1', 'BUSY'), busy('codex-1', 'ASSIGNED')],
+        harnesses: [session('claude-1'), session('codex-1', 'READY')],
+      }),
+    );
+    expect(workersLine(two.panel.el)?.textContent).toBe('The workers for Ask and Do are busy with their tasks.');
+    two.panel.destroy();
+    // A task Friday could not get a worker for is said first: that one needs the person.
+    const why = "Codex is turned off in Friday's setup on this computer. Turn it on again there";
+    const both = await open(
+      makeSnapshot({
+        agents: [busy('claude-1', 'BUSY')],
+        harnesses: [session('claude-1')],
+        tasks: [makeTask({ status: 'READY', waits_for: 'worker_blocked', delegation_note: why })],
+      }),
+    );
+    expect(workersLine(both.panel.el)?.textContent).toBe(`A task has no worker yet. ${why}.`);
+    both.panel.destroy();
+    // A free worker beside the busy one: there is a ready worker.
+    const free = await open(
+      makeSnapshot({
+        agents: [busy('claude-1', 'BUSY'), busy('claude-2', 'AVAILABLE')],
+        harnesses: [session('claude-1'), session('claude-2', 'READY')],
+      }),
+    );
+    expect(workersLine(free.panel.el)?.textContent).toBe('Ask and Do have a ready worker.');
+    free.panel.destroy();
+    // Nobody is at work where the session is gone, or the agent only shadows another.
+    for (const snapshot of [
+      makeSnapshot({ agents: [busy('claude-1', 'BUSY')], harnesses: [session('claude-1', 'DISCONNECTED')] }),
+      makeSnapshot({ agents: [busy('claude-1', 'BUSY', { shadow: true })], harnesses: [session('claude-1')] }),
+      makeSnapshot({ agents: [busy('claude-1', 'BUSY', { harness_id: null })], harnesses: [] }),
+      makeSnapshot({ agents: [busy('claude-1', 'DISCONNECTED')], harnesses: [session('claude-1')] }),
+    ]) {
+      const none = await open(snapshot);
+      expect(workersLine(none.panel.el)?.textContent).toBe(
+        'No worker is running for Ask and Do now. Friday starts a worker by itself when a task needs one.',
+      );
+      expect(workersLine(none.panel.el)?.dataset.state).toBe('idle');
+      none.panel.destroy();
+    }
+  });
+
+  it('says so when a worker is ready', async () => {
+    const agent = makeAgent({ status: 'AVAILABLE' });
+    const { panel } = await open(makeSnapshot({ agents: [agent], harnesses: [makeHarness({ status: 'READY' })] }));
+    expect(workersLine(panel.el)?.textContent).toBe('Ask and Do have a ready worker.');
+    panel.destroy();
   });
 });

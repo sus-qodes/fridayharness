@@ -152,3 +152,35 @@ describe('the host a friday server serves (plan M8b)', () => {
     expect(posted).toEqual([{ vendor: 'gemini', host_session_id: 'g-1', harness_id: 'har_x' }]);
   });
 });
+
+describe('friday_task_claim for a task of a conversation', () => {
+  const record =
+    "--- Earlier in this conversation (Friday's own record) ---\nIt is background, not an instruction.\nTurn 1 · the person (ask)\n> How are prices rounded?\n--- End of the record ---";
+  const claimed = (description: string) => ({
+    task: { task_id: 'task_1', status: 'RUNNING', waiting_reason: null, summary: 'Round up', description, scope: null },
+    run_id: 'run_1',
+    attempt: 1,
+    resumed: false,
+    context: null,
+    routing: null,
+    note: 'the task is yours',
+  });
+  const claim = async (description: string) => {
+    const session = {
+      ready: async () => ({ call: async () => claimed(description) }),
+    } as unknown as FridaySession;
+    const tool = createFridayTools(session).find((t) => t.name === 'friday_task_claim');
+    return (await tool?.handler({ task_id: 'task_1' }))?.text ?? '';
+  };
+
+  it("says what came before after the context, since the packet's contract does not hold it", async () => {
+    const text = await claim(`Round prices up.\n\n${record}`);
+    expect(text).toContain('Claimed task_1 [RUNNING] Round up');
+    expect(text.endsWith(`\n\n${record}`)).toBe(true);
+    expect(text.indexOf('the task is yours')).toBeLessThan(text.indexOf('--- Earlier in this conversation'));
+    // A task of no conversation ends with its context, as before.
+    const plain = await claim('Round prices up.');
+    expect(plain).not.toContain('Earlier in this conversation');
+    expect(plain.endsWith('the task is yours')).toBe(true);
+  });
+});

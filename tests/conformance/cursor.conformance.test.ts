@@ -5,7 +5,7 @@
  * hook command. Its work is a real process a command Friday allowed started, so case 9 proves that
  * cancellation stops it, not only the task's status. After the 11 cases: what an attempt does.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundledHookPath, bundledHookSource, claudeCodeHooks } from '@friday/adapter-claude';
@@ -442,6 +442,43 @@ describe('Cursor in spawn mode: what an attempt does (plan M8b.2)', () => {
     // Both runs counted.
     const report = await td.operator.get<UsageReport>(td.operator.projectPath(`/usage?task=${id}`));
     expect(report.rows[0]?.host).toMatchObject({ turns: 2, input_tokens: 10_400, output_tokens: 280 });
+  });
+
+  it("keeps the chat's id out of what it says when the chat of a resumed run is gone (review of 2026-12-05)", async () => {
+    const clock = new FakeClock(new Date().toISOString());
+    const td = await startTestDaemon(ws(), { clock, git: true, brain: false, extensions: [claudeCodeHooks()] });
+    const pid = td.project.project_id;
+    const c = cursorAgent(td, 'cu-9', SCRIPT, { harnessKey: 'cursor:resuming' });
+    await c.adapter.start();
+    const id = await assigned(td, 'cu-9', ['src/**']);
+    await eventually(
+      () => c.workDone(id),
+      (n) => n > 0,
+      'the long command to work',
+    );
+    const run = td.daemon.state.q.findRun(status(td, id).current_run_id as string);
+    const ref = run?.session_ref as string;
+    expect(ref).toBeTruthy();
+    await c.adapter.crash();
+    clock.advance(31_000);
+    td.daemon.tick();
+    expect(status(td, id).status).toBe('HARNESS_LOST');
+    // The host lost the chat meanwhile: `--resume` finds nothing, and says which chat.
+    rmSync(path.join(c.dir, 'work', `chat-${ref}.json`));
+    await c.adapter.reconnect();
+    const error = await eventually(
+      () =>
+        td.daemon.state.store
+          .readByRef(pid, 'run', run?.run_id as string)
+          .find((e) => e.type === 'agent.event' && (e.payload as { event_type: string }).event_type === 'error'),
+      Boolean,
+      'the error of the run whose chat is gone',
+    );
+    // The host's words are kept, without the handle that reopens the agent's conversation: the
+    // message is stored, shown beside the tool and handed to the next agent.
+    const message = String((error?.payload as { message?: string } | undefined)?.message);
+    expect(message).toContain('Cursor stopped: No chat found with id (its session)');
+    expect(message).not.toContain(ref);
   });
 
   it('reports a blocked answer as blocked, a failed run or one outside the worktree as an error, and declines a run without a chat', async () => {

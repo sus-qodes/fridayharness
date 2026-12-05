@@ -9,6 +9,9 @@
 //!   `task`; one click otherwise is the page's job. `ttl_s` is clamped to [10, 86400].
 //! - Trusting policy, halting, cancelling a task or a goal, stopping Friday, starting an agent and
 //!   any body asking for `danger-full-access`: always a dialog.
+//! - Stopping a turn of a conversation: a dialog whenever its work is cancelled by it (the turn is
+//!   past waiting in line), as for a cancelled task; a message that still waits only leaves its
+//!   line, and is not asked about.
 
 use serde_json::{json, Map, Value};
 
@@ -457,6 +460,45 @@ pub fn prepare(
                         shown(summary)
                     ),
                     confirm: "Cancel the task".into(),
+                    danger: true,
+                }),
+            })
+        }
+        Some(Confirm::CancelTurn) => {
+            let cid = checked.param("cid").unwrap_or_default().to_string();
+            let tid = checked.param("tid").unwrap_or_default().to_string();
+            let detail = get(&format!("{base}conversations/{cid}"))?;
+            let turn = detail
+                .get("turns")
+                .and_then(Value::as_array)
+                .and_then(|a| a.iter().find(|t| field(t, "id") == Some(tid.as_str())))
+                .cloned()
+                .ok_or_else(|| {
+                    CmdError::shell(404, NOT_PENDING, "turn_not_found", "that message is not in this conversation any more")
+                })?;
+            // A message that still waits in line has no work yet: it only leaves the line, as the
+            // page's own Cancel says. The route takes no body.
+            if field(&turn, "status") == Some("queued") {
+                return Ok(Prepared { body: json!({}), dialog: None });
+            }
+            // Anything else stops work: the task this message started is cancelled, and a cancelled
+            // task does not run again. Asked like `tasks/{tid}/cancel`, which this would otherwise
+            // be a way around. The message is the person's own; its beginning is enough to know it by.
+            let said: String = field(&turn, "text").unwrap_or("").chars().take(300).collect();
+            let task = field(&turn, "task_id");
+            Ok(Prepared {
+                body: json!({}),
+                dialog: Some(Dialog {
+                    title: "Friday: stop this work?".into(),
+                    text: format!(
+                        "Message: {}\n{}\nStopping cancels the work Friday started for this message. Cancelled work does not run again. What is already in its task folder is kept until you clean it up (Settings, Friday).\n\nStop it?",
+                        shown(Some(said.as_str())),
+                        match task {
+                            Some(t) => format!("Task: {}\n", visible(t)),
+                            None => String::new(),
+                        },
+                    ),
+                    confirm: "Stop the work".into(),
                     danger: true,
                 }),
             })
@@ -1182,6 +1224,48 @@ mod tests {
         let p = prepare(what, &c, PID, None, &quiet).unwrap();
         assert!(p.dialog.is_none());
         assert_eq!(p.body, json!({}));
+    }
+
+    #[test]
+    fn stopping_a_turn_asks_when_work_is_cancelled_and_not_for_a_message_that_only_waits() {
+        let turns = json!({"conversation": {"id": "conv_1"}, "turns": [
+            {"id": "turn_1", "kind": "message", "status": "queued", "text": "second question", "task_id": null},
+            {"id": "turn_2", "kind": "message", "status": "running", "text": "Add\u{202E} a rounding test", "task_id": "task_7"},
+            {"id": "turn_3", "kind": "message", "status": "running", "text": "Plan the checkout", "task_id": null},
+            {"id": "turn_4", "kind": "message", "status": "answered", "text": "x".repeat(4000), "task_id": "task_8"},
+        ]});
+        let get = |path: &str| -> Result<Value, CmdError> {
+            assert!(path.ends_with("/conversations/conv_1"), "{path}");
+            Ok(turns.clone())
+        };
+        let stop = |tid: &str, body: Option<&Value>| {
+            let (c, what) = checked(&format!("conversations/conv_1/turns/{tid}/cancel"), body);
+            assert_eq!(what, Some(Confirm::CancelTurn));
+            prepare(what, &c, PID, body, &get)
+        };
+        // A message that waits in line leaves it: nothing runs for it, nothing is asked.
+        let queued = stop("turn_1", None).unwrap();
+        assert!(queued.dialog.is_none());
+        assert_eq!(queued.body, json!({}));
+        // A turn that runs has its task cancelled: asked, with the message and the task named and
+        // a hidden character shown. Whatever the page put in the body is not sent.
+        let junk = json!({"reason": "because", "junk": 1});
+        let running = stop("turn_2", Some(&junk)).unwrap();
+        assert_eq!(running.body, json!({}));
+        let d = running.dialog.expect("a dialog");
+        assert!(d.danger);
+        assert!(d.text.contains("Add⟨U+202E⟩ a rounding test"), "{}", d.text);
+        assert!(d.text.contains("Task: task_7"), "{}", d.text);
+        assert!(d.text.contains("does not run again"), "{}", d.text);
+        // Running without a task yet (a plan being written): its goal's work is stopped, so asked.
+        let planning = stop("turn_3", None).unwrap().dialog.expect("a dialog");
+        assert!(planning.text.contains("Plan the checkout") && !planning.text.contains("Task:"));
+        // Any state but waiting in line is asked about, and a long message never refuses the
+        // dialog: its beginning is shown.
+        let answered = stop("turn_4", None).unwrap().dialog.expect("a dialog");
+        assert!(answered.text.chars().count() < 1000);
+        // A turn that is not in the conversation is refused before anything is sent.
+        assert_eq!(stop("turn_9", None).unwrap_err().code(), Some(NOT_PENDING));
     }
 
     #[test]

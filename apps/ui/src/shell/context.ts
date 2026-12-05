@@ -5,7 +5,7 @@
  * `Registry`. `main.ts` creates the context and mounts everything.
  */
 import type { FridayApi } from '../api/client.js';
-import type { FridayStore, ReactionKind } from '../store/state.js';
+import type { FridayStore, ReactionKind, UiState, WorkView } from '../store/state.js';
 import type { Keyboard } from '../ui/keys.js';
 
 /** A mounted piece of the interface. `destroy` removes listeners, timers and the element. */
@@ -266,24 +266,73 @@ export class Registry {
   }
 }
 
+/** The work view in use: the one showing, or the one Settings was opened from. */
+export function workViewOf(ui: Pick<UiState, 'activeView' | 'workView'>): WorkView {
+  return ui.activeView === 'settings' ? (ui.workView ?? 'canvas') : ui.activeView;
+}
+
 /**
  * Opens a drawer (replacing the open one). Settings is a view, not a drawer: kind `settings` shows
  * it at the page `tab` names, and closes the drawer that was open, which would lie hidden behind it.
  */
 export function openDrawer(ctx: Pick<AppContext, 'store'>, request: DrawerRequest): void {
+  const work = workViewOf(ctx.store.select('ui'));
   if (request.kind === 'settings') {
     ctx.store.patch('ui', {
       activeView: 'settings',
+      workView: work,
       settingsTab: request.tab,
       drawer: null,
       settingsBack: request.back ?? null,
     });
     return;
   }
-  // A drawer belongs to the board: opened while Settings is showing (the header's Messages, a
+  // A drawer belongs to the work: opened while Settings is showing (the header's Messages, a
   // search result, a notice), it was built behind the Settings view, where nobody saw it
-  // (2026-11-17). Opening one shows the board again.
-  ctx.store.patch('ui', { drawer: request, activeView: 'canvas' });
+  // (2026-11-17). Opening one shows the work again: the board, or the Chat when the person came
+  // from there (2026-12-05: a drawer opened from the Chat threw them onto the board).
+  ctx.store.patch('ui', { drawer: request, activeView: work });
+}
+
+/**
+ * Leaves Settings for the work view the person came from. The Settings drawer closes with the
+ * view, or it would stay open over the work.
+ */
+export function leaveSettings(ctx: Pick<AppContext, 'store'>): void {
+  const ui = ctx.store.select('ui');
+  if (ui.activeView !== 'settings') return;
+  ctx.store.patch('ui', { activeView: workViewOf(ui), ...(ui.drawer?.kind === 'settings' ? { drawer: null } : {}) });
+}
+
+/** What the Chat is asked to show (the store's `ui.conversation`). */
+export interface ConversationRequest {
+  /** The conversation; null is a new one. */
+  id: string | null;
+  /** A turn of it to bring into view. */
+  turn?: string;
+  /** A goal whose message is brought into view, where its turn is not known (a link from the board). */
+  goal?: string;
+}
+
+/** Where in a conversation a link leads: a turn by its id, or the message of a goal. */
+export type ConversationPlace = string | { turn?: string; goal?: string };
+
+/**
+ * Shows the Chat on a conversation (null: a new one). The one door for every link to a
+ * conversation: a goal on the board, a row of "Waiting for you", a notice. `at` is the turn to
+ * bring into view (its id), or the goal whose message it is.
+ *
+ * An open drawer closes with it, as it does behind the header's Chat tab: the task inspector's
+ * own "Open conversation" left the inspector over the right of the conversation, on the very
+ * message the link led to (2026-12-05).
+ */
+export function openConversation(ctx: Pick<AppContext, 'store'>, id: string | null, at?: ConversationPlace): void {
+  const place = typeof at === 'string' ? { turn: at } : (at ?? {});
+  ctx.store.patch('ui', {
+    activeView: 'chat',
+    drawer: null,
+    conversation: { id, ...(place.turn ? { turn: place.turn } : {}), ...(place.goal ? { goal: place.goal } : {}) },
+  });
 }
 
 export function closeDrawer(ctx: Pick<AppContext, 'store'>): void {

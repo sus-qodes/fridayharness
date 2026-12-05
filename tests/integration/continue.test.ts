@@ -1,8 +1,20 @@
 import { claudeCodeHooks } from '@friday/adapter-claude';
-import type { ContinueResult, EscalationView, TaskView } from '@friday/protocol';
+import {
+  type ContinueResult,
+  type ConversationDetail,
+  type ConversationSummary,
+  type ConversationTurn,
+  type EscalationView,
+  RECORD_CLOSES,
+  RECORD_OPENS,
+  TASK_NOTE_MAX,
+  type TaskStartParams,
+  type TaskView,
+} from '@friday/protocol';
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
 import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
+import { FakeHarness, TEST_HOST_MODELS } from '../helpers/fake-harness.js';
 import {
   attachedSession,
   LEGACY_SHARED_WORKSPACE,
@@ -281,5 +293,94 @@ describe("Friday's own questions", () => {
     });
     expect((await taskOf(td, s.task.task_id)).status).toBe('READY');
     expect((await pending()).length).toBe(0);
+  });
+});
+
+describe('a follow-up in a conversation (2026-12-05)', () => {
+  type Sent = { conversation: ConversationSummary; turn: ConversationTurn };
+  const CAN_RESUME = {
+    task_start: true,
+    task_cancel: true,
+    context_request: true,
+    reconnect: true,
+    resume_session: true,
+    models: TEST_HOST_MODELS,
+  };
+
+  /** The agent is given the message's task and answers it; resolves with the task.start it got. */
+  async function answered(td: TestDaemon, h: FakeHarness, agent: string, turn: ConversationTurn, cid: string) {
+    const taskId = turn.task_id as string;
+    await td.operator.post(td.operator.projectPath(`/tasks/${taskId}/assign`), { agent_key: agent });
+    const start = (await h.waitFor('task.start', 30_000, (m) => (m.params as TaskStartParams).task_id === taskId))
+      .params as TaskStartParams;
+    for (let i = 0; (await taskOf(td, taskId)).status !== 'RUNNING'; i += 1) {
+      if (i > 200) throw new Error(`${taskId} did not start`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await h.client.reportResult({
+      task_id: taskId,
+      run_id: start.run_id,
+      status: 'completed_claim',
+      summary: 'Answered.',
+      answer: `The answer to turn ${turn.position}.`,
+      changed_paths: [],
+      checks: [],
+    });
+    for (let i = 0; ; i += 1) {
+      const detail = await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${cid}`));
+      if (detail.turns.some((t) => t.kind === 'reply' && t.reply_to === turn.id)) break;
+      if (i > 200) throw new Error(`no reply to turn ${turn.position}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return start;
+  }
+
+  it('goes on in the session of the agent that answered before, told the new message whole, and starts anew for another agent', async () => {
+    const td = await startTestDaemon(ws(), { git: true, brain: { autoStart: false } });
+    const one = await FakeHarness.connect(td, { agentKey: 'be-1', capabilities: CAN_RESUME });
+    const two = await FakeHarness.connect(td, { agentKey: 'be-2', capabilities: CAN_RESUME });
+    ws().track({ close: () => one.close() });
+    ws().track({ close: () => two.close() });
+    const Q1 = 'How do a and b add up?';
+    const sent = await td.operator.post<Sent>(td.operator.projectPath('/conversations'), { text: Q1 });
+    const cid = sent.conversation.id;
+    const first = await answered(td, one, 'be-1', sent.turn, cid);
+    expect(first).toMatchObject({ attempt: 1, continue_session: null, note: null });
+    const session = td.daemon.state.q.findRun(first.run_id)?.session_ref;
+    expect(session).toBe(`fake-session-${one.harnessId}`);
+
+    // The longest message a person can send: it reaches the agent whole, in the session's next message.
+    const long = `${'A log line that matters. '.repeat(159)}And why does it end so?`;
+    expect(long.length).toBeGreaterThan(3990);
+    const say = (text: string) =>
+      td.operator
+        .post<{ turn: ConversationTurn }>(td.operator.projectPath(`/conversations/${cid}/turns`), { text })
+        .then((r) => r.turn);
+    const second = await answered(td, one, 'be-1', await say(long), cid);
+    expect(second).toMatchObject({ attempt: 1, continue_session: session, session_ref: null });
+    expect(second.note?.length).toBeGreaterThan(4000);
+    expect(second.note?.length).toBeLessThanOrEqual(TASK_NOTE_MAX);
+    expect(second.note).toContain('A person asked the question below');
+    expect(second.note?.endsWith(long)).toBe(true);
+    // The record is not said twice to a session that holds it, and still ends the instruction.
+    expect(second.note).not.toContain(RECORD_OPENS);
+    expect(second.instruction.endsWith(RECORD_CLOSES)).toBe(true);
+    expect(second.instruction).toContain(`> ${Q1}`);
+
+    // Another agent takes the third message: no session of its own to go on in, so the record is its start.
+    const third = await answered(td, two, 'be-2', await say('And at 3?'), cid);
+    expect(third).toMatchObject({ continue_session: null, note: null });
+    expect(third.instruction).toContain(RECORD_OPENS);
+    // Back with the first agent: its session never saw what the other one said, so it starts anew too.
+    const fourth = await answered(td, one, 'be-1', await say('And at 2?'), cid);
+    expect(fourth).toMatchObject({ continue_session: null, note: null });
+    expect(fourth.instruction).toContain('> The answer to turn 5.');
+    // The handle of a session is in no view of the conversation and in no record handed to an agent.
+    const view = JSON.stringify(
+      await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${cid}`)),
+    );
+    expect(view).not.toContain('fake-session-');
+    expect(fourth.instruction).not.toContain('fake-session-');
+    expect(td.daemon.state.q.modelCalls(td.project.project_id, {})).toHaveLength(0);
   });
 });

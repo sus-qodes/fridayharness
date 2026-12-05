@@ -209,6 +209,9 @@ describe('mountStudio', () => {
     const empty = host.querySelector('.cv-empty') as HTMLElement;
     expect(empty.hidden).toBe(false);
     expect(empty.textContent).toContain('Nothing on the board yet');
+    // Nobody is sent to Agents to get a worker (2026-12-05): Friday starts the one a task needs.
+    expect(empty.textContent).toContain('Friday starts the worker a task needs by itself.');
+    expect(empty.textContent).not.toContain('Agents');
     ctx.store.setState({ board: null });
     expect(empty.textContent).toContain("Waiting for Friday's board");
     ctx.board(makeSnapshot({ goals: [makeGoal({ status: 'COMPLETED' })] }));

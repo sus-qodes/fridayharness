@@ -5,6 +5,7 @@
  * words and links to where to fix it. Shown until dismissed (`prefs.gettingStartedDismissed`).
  */
 import type { UiSnapshot } from '@friday/protocol';
+import { boardWorkerWords } from '../model/status.js';
 import { type AppContext, type Component, openDrawer, openModal } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
@@ -42,6 +43,10 @@ export function checklist(board: UiSnapshot | null, context: Partial<ChecklistCo
   const connected = (board?.harnesses ?? []).filter((x) =>
     ['REGISTERED', 'READY', 'BUSY'].includes(String(x.status)),
   ).length;
+  // Friday starts the worker a task needs by itself (2026-12-05): with none connected there is
+  // nothing for the person to do, unless Friday says it could not start one for a waiting task.
+  const worker = connected > 0 ? null : boardWorkerWords(board?.tasks);
+  const workerBlocked = worker?.state === 'blocked';
   const planner = plannerState(board?.brain);
   const checks = board?.verification.checks.length ?? 0;
   const commit = board?.project.has_commit ?? true;
@@ -63,12 +68,17 @@ export function checklist(board: UiSnapshot | null, context: Partial<ChecklistCo
   items.push(
     {
       id: 'agent',
-      done: connected > 0,
+      done: !workerBlocked,
       title:
-        connected > 0 ? `${connected === 1 ? 'An agent is' : `${connected} agents are`} connected` : 'Connect an agent',
-      detail:
-        'Start Claude Code, Codex or Antigravity from Friday, or connect Claude Code in VS Code or Antigravity yourself.',
-      fix: { label: 'Open Agents', action: 'agents' },
+        connected > 0
+          ? `${connected === 1 ? 'An agent is' : `${connected} agents are`} connected`
+          : workerBlocked
+            ? 'Friday could not start a worker for a task'
+            : worker
+              ? 'Friday is starting a worker'
+              : 'Friday starts a worker when a task needs one',
+      detail: workerBlocked ? `${worker?.text ?? ''} Agents shows what is connected.` : '',
+      fix: { label: 'See connected agents', action: 'agents' },
     },
     {
       id: 'planner',

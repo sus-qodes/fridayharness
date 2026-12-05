@@ -14,15 +14,19 @@ import {
 } from '@friday/adapter-deepseek';
 import { findGemini } from '@friday/adapter-gemini';
 import { BenchmarkRefresh, silentLogger } from '@friday/daemon';
+import type { AgentHost, BrainChoice, PcConnection, WorkerRoutingPreview } from '@friday/protocol';
 import {
   assessReadiness,
   brainCatalog,
+  brainConnectionMetered,
   DEFAULT_ROUTING,
   loadModelCatalog,
+  type ModelRecord,
   ModelRecordInput,
   previewWorkerRoutes,
   ROLE_REGISTRY_SOURCE,
   type RoleRegistry,
+  recommendedBrain,
   WORKER_ROLES,
   withBenchmarkResults,
 } from '@friday/routing';
@@ -30,6 +34,7 @@ import {
   hasSecret,
   KEYED_PLANNERS,
   parseBrainChoice,
+  parseWorkerFallback,
   pcBrainChoice,
   providerEndpoint,
   readInstallInfo,
@@ -44,6 +49,7 @@ import type { Command } from 'commander';
 import { managedHostInventory } from './codex.js';
 import { type GlobalOptions, operator, out, UsageError } from './context.js';
 import { table } from './output.js';
+import { signInStanding } from './sign-in.js';
 
 /**
  * First-run host setup (ADR-0036): one `friday` MCP entry per installed host in the host's own user
@@ -447,60 +453,156 @@ export function planHosts(opts: PlanOptions): HostPlan[] {
   return hosts.map((h) => planHost(h, opts));
 }
 
-/** Machine-only inventory for the desktop, without paths, config contents or credentials. */
-function scanMachineConnections(disabled: readonly string[] = []) {
-  const managed = new Map<string, ReturnType<typeof managedHostInventory>[number]>(
-    managedHostInventory().map((info) => [info.host, info]),
-  );
-  const hosts = HOST_IDS.map((id) => {
+/**
+ * What a row of the scan belongs to (2026-12-05): the tool several ways of using it sit under in PC
+ * setup, and the company project context goes to through it. Claude Code and an Anthropic key are
+ * both Claude; a model server on this PC sends nothing anywhere.
+ */
+type Tool = Pick<PcConnection, 'tool' | 'tool_label' | 'provider'>;
+const HOST_TOOLS: Record<HostId, Tool> = {
+  'claude-code': { tool: 'claude', tool_label: 'Claude', provider: 'Anthropic' },
+  codex: { tool: 'codex', tool_label: 'Codex', provider: 'OpenAI' },
+  gemini: { tool: 'gemini', tool_label: 'Gemini', provider: 'Google' },
+  antigravity: { tool: 'antigravity', tool_label: 'Antigravity', provider: 'Google' },
+  cursor: { tool: 'cursor', tool_label: 'Cursor', provider: 'Cursor' },
+  // The worker Friday starts of it runs on a model server on this PC (`harness run opencode --model-url`).
+  opencode: { tool: 'opencode', tool_label: 'OpenCode', provider: null },
+  deepseek: { tool: 'deepseek', tool_label: 'DeepSeek', provider: 'DeepSeek' },
+};
+/** A key, by the service it is for: it sits under the tool that reaches the same models by sign-in. */
+const KEY_TOOLS: Record<string, Tool> = {
+  anthropic: HOST_TOOLS['claude-code'],
+  openai: HOST_TOOLS.codex,
+  gemini: HOST_TOOLS.gemini,
+  deepseek: HOST_TOOLS.deepseek,
+  openrouter: { tool: 'openrouter', tool_label: 'OpenRouter', provider: 'OpenRouter' },
+};
+const LOCAL_TOOL: Tool = { tool: 'local', tool_label: 'Local models', provider: null };
+
+/**
+ * What each tool can do for Friday once it is ready: plan as Friday's brain, work as a worker Friday
+ * starts, or work from a window its person opens. DeepSeek Harness is found and nothing more yet.
+ */
+const CAPABILITIES: Record<HostId, PcConnection['capabilities']> = {
+  'claude-code': ['plan', 'managed_worker', 'attach_editor'],
+  codex: ['plan', 'managed_worker', 'attach_editor'],
+  antigravity: ['plan', 'managed_worker', 'attach_editor'],
+  gemini: ['managed_worker', 'attach_editor'],
+  cursor: ['managed_worker', 'attach_editor'],
+  opencode: ['managed_worker', 'attach_editor'],
+  deepseek: [],
+};
+
+/** The services a key plans through, by the id the key is stored under. */
+const KEY_PROVIDERS = [{ id: 'anthropic', label: 'Anthropic', key_env: 'ANTHROPIC_API_KEY' }, ...KEYED_PLANNERS];
+
+/** What the checks of this PC found, before any of it is put into words. */
+export interface MachineFindings {
+  /** The managed host checks (`managedHostInventory`). */
+  managed: readonly AgentHost[];
+  /** Whether a tool the managed checks did not find is installed at all. */
+  installed: (id: HostId) => boolean;
+  /** The services a key was found for (`anthropic`, `openai`, ...). */
+  keys: readonly string[];
+  /** A model server on this PC has an address configured. */
+  local: boolean;
+}
+
+/**
+ * The scan's rows: one per way to reach a tool, without paths, config contents or credentials. A
+ * row says which tool it belongs to, what it can do, whether using it is charged per call, and
+ * which company receives project context through it.
+ */
+export function connectionRows(found: MachineFindings): PcConnection[] {
+  const managed = new Map<string, AgentHost>(found.managed.map((info) => [info.host, info]));
+  const hosts = HOST_IDS.map((id): PcConnection => {
     const info = managed.get(id);
-    const label = LABELS[id];
+    const row = (
+      status: PcConnection['status'],
+      detail: string,
+      extra: Partial<Pick<PcConnection, 'kind' | 'capabilities' | 'metered'>> = {},
+    ): PcConnection => ({
+      id,
+      label: LABELS[id],
+      status,
+      detail,
+      ...HOST_TOOLS[id],
+      kind: 'managed',
+      capabilities: CAPABILITIES[id],
+      metered: false,
+      ...extra,
+    });
     if (info?.found && info.supported) {
-      const canPlan = id === 'claude-code' || id === 'codex' || id === 'antigravity';
-      const capability = canPlan ? 'Can plan and run managed tasks.' : 'Can run managed tasks.';
-      const signIn = info.sign_in;
-      if (!signIn || signIn === 'unknown')
-        return { id, label, status: 'unverified', detail: `${capability} Sign in inside the tool and check again.` };
-      if (signIn === 'none')
-        return { id, label, status: 'setup', detail: `${capability} Friday found no sign-in for this tool.` };
-      return { id, label, status: 'ready', detail: capability };
+      const capability = CAPABILITIES[id].includes('plan')
+        ? 'Can plan and run managed tasks.'
+        : 'Can run managed tasks.';
+      // The same rule as the workers Friday starts by itself (`signInStanding`).
+      const standing = signInStanding(info.sign_in);
+      if (standing === 'unverified') return row('unverified', `${capability} Sign in inside the tool and check again.`);
+      if (standing === 'not_signed_in') return row('setup', `${capability} Friday found no sign-in for this tool.`);
+      // A tool signed in with a key is charged per call, as the key itself is.
+      if (standing === 'metered')
+        return row('ready', `${capability} Signed in with an API key, which is charged per use.`, { metered: true });
+      return row('ready', capability);
     }
-    if (!info?.found && !detectHost(id, process.env).installed)
-      return { id, label, status: 'missing', detail: 'Install the tool, then check again.' };
-    if (id === 'deepseek')
-      return { id, label, status: 'detected', detail: 'Installed. Friday can detect this harness.' };
-    if (id === 'opencode')
-      return {
-        id,
-        label,
-        status: 'project',
-        detail: 'Configure an OpenCode worker and its model server in a project.',
-      };
+    if (!info?.found && !found.installed(id)) return row('missing', 'Install the tool, then check again.');
+    if (id === 'deepseek') return row('detected', 'Installed. Friday can detect this harness.');
+    if (id === 'opencode') return row('project', 'Configure an OpenCode worker and its model server in a project.');
+    // The IDE alone: its person opens it, and Friday starts nothing.
     if (id === 'antigravity' && !info?.found)
-      return { id, label, status: 'project', detail: 'Open a project to connect the Antigravity IDE.' };
-    return { id, label, status: 'setup', detail: info?.reason ?? 'Update the tool and check again.' };
+      return row('project', 'Open a project to connect the Antigravity IDE.', {
+        kind: 'editor',
+        capabilities: ['attach_editor'],
+      });
+    return row('setup', info?.reason ?? 'Update the tool and check again.');
   });
-  const api = [{ id: 'anthropic', label: 'Anthropic', key_env: 'ANTHROPIC_API_KEY' }, ...KEYED_PLANNERS]
-    .filter((p) => hasSecret(p.id) || Boolean(process.env[p.key_env]?.trim()))
-    .map((p) => ({
+  const api = KEY_PROVIDERS.filter((p) => found.keys.includes(p.id)).map(
+    (p): PcConnection => ({
       id: `api-${p.id}`,
       label: `${p.label} API`,
       status: 'ready',
       detail: 'Key found for planning. Project approval applies.',
-    }));
-  const local = providerEndpoint('local')
+      ...(KEY_TOOLS[p.id] ?? { tool: p.id, tool_label: p.label, provider: p.label }),
+      kind: 'api',
+      capabilities: ['plan'],
+      metered: true,
+    }),
+  );
+  const local: PcConnection[] = found.local
     ? [
         {
           id: 'local',
           label: 'Local model server',
           status: 'unverified',
           detail: 'Endpoint configured. Verify it in Planner settings.',
+          ...LOCAL_TOOL,
+          kind: 'local',
+          capabilities: ['plan'],
+          metered: false,
         },
       ]
     : [];
-  const connections = [...hosts, ...api, ...local];
+  return [...hosts, ...api, ...local];
+}
+
+/** What a scan found on this PC, before a person's choices are applied to it. */
+export interface MachineScan {
+  connections: PcConnection[];
+  models: ModelRecord[];
+  registry: RoleRegistry;
+}
+
+/** Looks at this PC: the slow part of a scan (each tool's own version check, and `agy models`). */
+function scanMachine(): MachineScan {
+  const managed = managedHostInventory();
+  const connections = connectionRows({
+    managed,
+    installed: (id) => detectHost(id, process.env).installed,
+    keys: KEY_PROVIDERS.filter((p) => hasSecret(p.id) || Boolean(process.env[p.key_env]?.trim())).map((p) => p.id),
+    local: Boolean(providerEndpoint('local')),
+  });
   const models = [...loadModelCatalog().models];
-  for (const info of managed.get('antigravity')?.models ?? []) {
+  for (const info of managed.find((host) => host.host === 'antigravity')?.models ?? []) {
     if (models.some((model) => model.id === info.id)) continue;
     const record = ModelRecordInput.safeParse({ id: info.id, provider: 'google', vendors: ['antigravity'] });
     if (record.success) models.push({ ...record.data, source: 'project' });
@@ -515,34 +617,102 @@ function scanMachineConnections(disabled: readonly string[] = []) {
       if (snapshot.version) registry = withBenchmarkResults(registry, snapshot.results, snapshot.version);
     },
   });
+  return { connections, models, registry };
+}
+
+/**
+ * Machine-only inventory for the desktop: what was found, with the saved choices of this PC and
+ * the connections its person turned off applied. The recommended brain and each kind of task's
+ * primary and fallback are worked out here, by the helpers a project's Friday uses.
+ */
+export function scanReport(
+  scan: MachineScan,
+  disabled: readonly string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  connections: PcConnection[];
+  brain: BrainChoice | null;
+  recommended_brain: BrainChoice | null;
+  models: ReturnType<typeof brainCatalog>;
+  worker_models: { id: string; vendors: string[] }[];
+  workers: WorkerRoutingPreview[];
+} {
+  const { connections, models, registry } = scan;
+  /** The row a brain connection is: a key's row is `api-<service>`, a tool's is the tool. */
+  const rowId = (provider: string) => (KEY_PROVIDERS.some((key) => key.id === provider) ? `api-${provider}` : provider);
+  const rowOf = (provider: string) => connections.find((entry) => entry.id === rowId(provider));
+  const catalog = brainCatalog(
+    models,
+    (provider) => {
+      if (disabled.includes(rowId(provider))) return 'Enable this connection in PC setup';
+      const row = rowOf(provider);
+      return row?.status === 'ready' ? null : (row?.detail ?? 'Connect this provider to use the model');
+    },
+    (provider) => rowOf(provider)?.metered ?? brainConnectionMetered(provider),
+  );
+  const now = new Date().toISOString();
   return {
     connections,
-    brain: pcBrainChoice(),
-    models: brainCatalog(models, (provider) => {
-      const id =
-        provider === 'anthropic' || KEYED_PLANNERS.some((entry) => entry.id === provider)
-          ? `api-${provider}`
-          : provider;
-      if (disabled.includes(id)) return 'Enable this connection in PC setup';
-      const connection = connections.find((entry) => entry.id === id);
-      return connection?.status === 'ready' ? null : (connection?.detail ?? 'Connect this provider to use the model');
-    }),
+    brain: pcBrainChoice(env),
+    recommended_brain: recommendedBrain(catalog),
+    models: catalog,
     worker_models: models.filter((model) => model.vendors.length > 0).map(({ id, vendors }) => ({ id, vendors })),
     workers: previewWorkerRoutes({
       models,
       settings: DEFAULT_ROUTING,
       pins: [],
       role_registry: registry,
-      personalPreference: workerPreference,
+      personalPreference: (role) => workerPreference(role, env),
+      // A tool signed in with a key is charged per use: never the fallback Friday picks by itself.
+      meteredHost: (host) => connections.some((row) => row.id === host && row.metered),
       readiness: (host, model) =>
         assessReadiness([], {
           host,
           model,
-          now: new Date().toISOString(),
-          live: !disabled.includes(host) && hosts.some((h) => h.id === host && h.status === 'ready'),
+          now,
+          // Only a tool Friday starts counts: a key or a model server is no worker.
+          live:
+            !disabled.includes(host) &&
+            connections.some((row) => row.id === host && row.kind === 'managed' && row.status === 'ready'),
         }),
     }),
   };
+}
+
+/**
+ * What `friday hosts worker` saves, from its options: the role, and the whole preference (an option
+ * left out is "automatic", the fallback included). `models` is asked for only when a model has to be
+ * looked up. A value that cannot be saved is a usage error that says what to give instead.
+ */
+export function workerChoice(
+  options: { role: string; model?: string; effort?: string; fallback?: string },
+  models: () => readonly { id: string; vendors: readonly string[] }[],
+): { role: string; preference: WorkerPreference } {
+  const fallback = options.fallback === undefined ? undefined : parseWorkerFallback(options.fallback);
+  if (fallback === null) {
+    throw new UsageError(
+      `--fallback is auto, wait or route:<model>@<connection> (such as route:openai/gpt-6.1-sol@codex); got "${options.fallback}"`,
+    );
+  }
+  const preference = WorkerPreference.safeParse({
+    model: options.model ?? null,
+    effort: options.effort ?? null,
+    ...(fallback ? { fallback } : {}),
+  });
+  if (!Object.hasOwn(WORKER_ROLES, options.role) || !preference.success)
+    throw new UsageError('choose a worker role and effort');
+  const selected = preference.data.model;
+  if (selected && !models().some((entry) => entry.id === selected))
+    throw new UsageError('choose a registry model with a worker connection');
+  if (
+    fallback?.mode === 'route' &&
+    !models().some((entry) => entry.id === fallback.model && entry.vendors.includes(fallback.connection))
+  ) {
+    throw new UsageError(
+      `--fallback names ${fallback.model} on ${fallback.connection}, which is not a registry model and a tool that runs it; "friday --json hosts scan" lists the choices under fallback_options`,
+    );
+  }
+  return { role: options.role, preference: preference.data };
 }
 
 /** Writes the planned changes (atomic, one backup of a user file per day) and the report. */
@@ -662,7 +832,12 @@ function parseHosts(values: string[] | undefined): HostId[] | undefined {
 
 const collect = (v: string, prev: string[] = []) => [...prev, v];
 
-export function registerHostsCommands(program: Command, g: () => GlobalOptions): void {
+export function registerHostsCommands(
+  program: Command,
+  g: () => GlobalOptions,
+  /** Looks at this PC; a test gives its own findings instead. */
+  scan: () => MachineScan = scanMachine,
+): void {
   const projectRootOf = (): string | null => {
     try {
       return operator(g()).ref.root;
@@ -685,7 +860,7 @@ export function registerHostsCommands(program: Command, g: () => GlobalOptions):
     .description('report available tool and account connections before opening a project')
     .option('--disabled <connection>', 'skip a disabled connection in recommendations', collect, [])
     .action((options: { disabled: string[] }) => {
-      const report = scanMachineConnections(options.disabled);
+      const report = scanReport(scan(), options.disabled);
       out(g(), report, () =>
         report.connections.map((entry) => `${entry.label} (${entry.status}): ${entry.detail}`).join('\n'),
       );
@@ -698,10 +873,10 @@ export function registerHostsCommands(program: Command, g: () => GlobalOptions):
     .requiredOption('--provider <id>')
     .action((options: { model: string; provider: string }) => {
       const choice = parseBrainChoice(options);
-      const scan = scanMachineConnections();
+      const report = scanReport(scan());
       if (
         !choice ||
-        !scan.models.some(
+        !report.models.some(
           (entry) =>
             entry.model === choice.model &&
             entry.connections.some((connection) => connection.provider === choice.provider),
@@ -714,21 +889,29 @@ export function registerHostsCommands(program: Command, g: () => GlobalOptions):
 
   hosts
     .command('worker')
-    .description('save a personal worker model or effort for one role')
+    .description('save a personal worker model, effort or fallback on quota for one role')
     .requiredOption('--role <role>')
     .option('--model <id>')
     .option('--effort <effort>')
+    .option(
+      '--fallback <choice>',
+      'when the primary reaches its quota: auto, wait, or route:<model>@<connection> (left out: auto)',
+    )
     .option('--disabled <connection>', 'skip a disabled connection in recommendations', collect, [])
-    .action((options: { role: string; model?: string; effort?: string; disabled: string[] }) => {
-      const preference = WorkerPreference.safeParse({ model: options.model ?? null, effort: options.effort ?? null });
-      if (!Object.hasOwn(WORKER_ROLES, options.role) || !preference.success)
-        throw new UsageError('choose a worker role and effort');
-      const scan = scanMachineConnections();
-      const selected = preference.data.model;
-      if (selected && !scan.worker_models.some((entry) => entry.id === selected))
-        throw new UsageError('choose a registry model with a worker connection');
-      setWorkerPreference(options.role, preference.data);
-      out(g(), scanMachineConnections(options.disabled), () => 'Saved worker preference');
+    .action((options: { role: string; model?: string; effort?: string; fallback?: string; disabled: string[] }) => {
+      // One look at the PC serves the check of the models and the answer.
+      let found: MachineScan | undefined;
+      const look = (): MachineScan => {
+        found ??= scan();
+        return found;
+      };
+      const { role, preference } = workerChoice(options, () =>
+        look()
+          .models.filter((model) => model.vendors.length > 0)
+          .map(({ id, vendors }) => ({ id, vendors })),
+      );
+      setWorkerPreference(role, preference);
+      out(g(), scanReport(look(), options.disabled), () => 'Saved worker preference');
     });
 
   hosts

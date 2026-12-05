@@ -1,17 +1,25 @@
+/*
+ * The desktop's project-free screens (desktop/home.ts, desktop/setup.ts).
+ *
+ * Home is dark, like the Studio it opens into: a top bar where the Studio's header sits (same
+ * height, same brand position), a sidebar, and the projects in the main area.
+ *
+ * PC setup is a light, rounded surface in two halves on the dark window: words and the one main
+ * action on the left, Friday's own picture on the right. The light half re-maps the few variables
+ * its controls read and sets its own buttons, focus ring and status colours, because the app's
+ * tokens are tuned for a dark page.
+ */
+
 .dt-home {
   height: 100%;
-  overflow: auto;
-  padding: clamp(20px, 5vw, 68px);
+  overflow: hidden;
   background: var(--bg-canvas);
 }
 
 .dt-home-content {
-  max-width: 960px;
-  margin: 0 auto;
+  height: 100%;
 }
 
-.dt-home-header,
-.dt-home-actions,
 .dt-home-row,
 .dt-home-recent,
 .dt-home-toggle {
@@ -20,22 +28,187 @@
   gap: 12px;
 }
 
-.dt-home-header {
-  margin-bottom: 24px;
+.dt-home-loading {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  height: 100%;
 }
 
-.dt-home-header h1 {
+.dt-home-loading h1 {
   margin: 0;
-  font-size: clamp(24px, 4vw, 34px);
+  font-size: var(--text-title-lg);
 }
 
-.dt-home-header h1:focus {
+.dt-home-loading p {
+  margin: 0;
+  color: var(--dim);
+}
+
+/* ---- Home ------------------------------------------------------------------------------------ */
+
+.dt-home[data-view="home"] .dt-home-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The Studio's header, before a project is open: same height, same place for the mark and name. */
+.dt-home-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: var(--header-height);
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(10, 11, 14, 0.85);
+}
+
+.dt-home-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.dt-home-brand h1 {
+  margin: 0;
+  color: var(--color-white);
+  font-size: 13.5px;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.01em;
+}
+
+.dt-home-brand h1:focus,
+.dt-home-loading h1:focus,
+.dt-home-panel h2:focus {
   outline: none;
+  box-shadow: none;
 }
 
-.dt-home-actions {
+.dt-home-bar-note {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--dim);
+  font-size: var(--text-sm);
+}
+
+.dt-home-frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.dt-home-side {
+  display: flex;
+  flex: 0 0 220px;
+  flex-direction: column;
+  padding: 4px 10px 14px;
+  overflow-y: auto;
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--bg-obsidian);
+}
+
+.dt-home-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dt-home-group-name {
+  margin: 0;
+  padding: 14px 10px 6px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.dt-home-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #c7cad0;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  text-align: start;
+}
+
+.dt-home-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--color-white);
+}
+
+.dt-home-item.on {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--color-white);
+  font-weight: var(--weight-semibold);
+}
+
+.dt-home-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(16px, 3vw, 36px);
+  overflow: auto;
+}
+
+.dt-home-main > * {
+  flex: none;
+  width: 100%;
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+/* The first thing to do here: one wide row with the one main button. */
+.dt-home-hero {
+  display: flex;
   flex-wrap: wrap;
-  margin-block: 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface-elevated);
+}
+
+.dt-home-hero > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.dt-home-hero h2 {
+  margin: 0;
+  font-size: var(--text-title-lg);
+  letter-spacing: -0.01em;
+}
+
+.dt-home-hero p {
+  margin: 4px 0 0;
+  color: var(--dim);
+}
+
+.dt-home-open {
+  min-height: 38px;
+  padding: 9px 22px;
+  font-size: 13.5px;
 }
 
 .dt-home-panel {
@@ -73,16 +246,19 @@
 
 .dt-home-row > div {
   flex: 1 1 160px;
+  min-width: 0;
 }
 
 .dt-home-status,
 .dt-home-toggle,
-.dt-home-missing {
+.dt-home-missing,
+.dt-home-project-state {
   font-size: 12px;
   color: var(--dim);
 }
 
-.dt-home-status[data-status="ready"] {
+.dt-home-status[data-status="ready"],
+.dt-home-project-state[data-state="running"] {
   color: var(--green-2);
 }
 
@@ -107,9 +283,15 @@
   background: var(--bg-surface-elevated);
 }
 
+/* A folder that is gone: quieter, and its "Folder unavailable" still easy to read. */
 .dt-home-recent:disabled {
   color: var(--dim);
   cursor: default;
+  opacity: 1;
+}
+
+.dt-home-recent:disabled .icon {
+  opacity: 0.5;
 }
 
 .dt-home-project-name {
@@ -121,46 +303,148 @@
 
 .dt-home-error,
 .dt-setup-body .dt-home-error {
+  margin: 0;
   color: var(--red-text);
 }
 
-/*
- * PC setup (setup.ts): one screen at a time. The screen scrolls on its own and the footer with
- * Back and the main action stays in view, at the Studio's smallest size and with Windows text
- * scaling.
- */
+/* A narrow window: the sidebar becomes a strip above the projects. */
+@media (max-width: 760px) {
+  .dt-home-frame {
+    flex-direction: column;
+  }
+
+  .dt-home-side {
+    flex: none;
+    flex-flow: row wrap;
+    gap: 4px 12px;
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+}
+
+/* ---- PC setup: the light surface --------------------------------------------------------------- */
+
 .dt-home[data-view="setup"] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  padding: clamp(8px, 1.4vw, 18px);
 }
 
 .dt-home[data-view="setup"] .dt-home-content {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  width: 100%;
-  min-height: 0;
+  /* What the controls inside read, re-mapped for a light page. Each text colour is at least 4.5:1
+     on the surface, and the ring 3:1. */
+  --dt-surface: #f6f5f1;
+  --dt-accent: #0b57d0;
+  --dt-warn: #8a4b00;
+  --ink: #17181c;
+  --ink-2: #24262b;
+  --dim: #5a5f69;
+  --bg-canvas: var(--dt-surface);
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #eceae4;
+  --bg-input: #ffffff;
+  --border-subtle: rgba(23, 24, 28, 0.1);
+  --border-medium: rgba(23, 24, 28, 0.16);
+  --color-slate-200: #17181c;
+  --color-slate-400: #5a5f69;
+  --color-slate-500: #5a5f69;
+  --color-cyan: var(--dt-accent);
+  --border-accent-glow: rgba(11, 87, 208, 0.28);
+  --color-crimson: #b3261e;
+  --red-text: #b3261e;
+  --green-2: #146c2e;
+  --focus-ring: 0 0 0 2px var(--dt-surface), 0 0 0 4px var(--dt-accent);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: 22px;
+  background: var(--dt-surface);
+  color: var(--ink);
+  color-scheme: light;
 }
 
-.dt-home[data-view="setup"] .dt-home-header {
-  margin-bottom: 12px;
+.dt-setup-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(18px, 3vw, 44px) clamp(20px, 4vw, 60px) clamp(14px, 2.2vw, 28px);
+}
+
+.dt-setup-pane > .dt-home-error {
+  margin-bottom: 10px;
 }
 
 .dt-setup {
   display: flex;
   flex: 1;
   flex-direction: column;
+  width: 100%;
+  max-width: 600px;
   min-height: 0;
-  max-width: 760px;
+}
+
+/*
+ * The picture fills its half, inset like a framed print. It is always as wide as its half and
+ * stands on the lower edge: a wide, short half cuts off sky, and a tall one shows more of the same
+ * blue above it, so the duck and the computer are never cut.
+ */
+.dt-setup-art {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  margin: 8px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #2d8be8;
+}
+
+.dt-art {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 64 / 80;
+}
+
+/* A narrow window: the action keeps the room and the picture gives way. */
+@media (max-width: 1023px) {
+  .dt-home[data-view="setup"] .dt-home-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dt-setup-art {
+    display: none;
+  }
+
+  .dt-setup {
+    max-width: 720px;
+    margin-inline: auto;
+  }
+}
+
+.dt-setup-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: clamp(12px, 3vh, 32px);
+}
+
+.dt-setup-brand {
+  font-size: 14px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
 }
 
 .dt-setup-progress {
-  margin-bottom: 12px;
+  flex: none;
+  margin-bottom: 10px;
 }
 
 .dt-setup-count {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
   font-size: 12px;
   color: var(--dim);
 }
@@ -168,12 +452,12 @@
 .dt-setup-progress ol {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
+  gap: 4px 16px;
   padding: 0;
   margin: 0;
   list-style: none;
   counter-reset: dt-step;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--dim);
 }
 
@@ -194,24 +478,27 @@
   color: var(--ink);
 }
 
+/* What scrolls: the heading, its few lines, and the screen. The actions below stay in view. */
 .dt-setup-body {
   flex: 1;
   min-height: 0;
+  padding: 2px 8px 12px 2px;
   overflow: auto;
-  padding: 20px;
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
   overflow-wrap: anywhere;
+  scrollbar-width: thin;
 }
 
 .dt-setup-title {
-  margin: 0 0 6px;
-  font-size: 18px;
+  margin: 0 0 10px;
+  font-size: clamp(26px, 3.1vw, 38px);
+  font-weight: var(--weight-medium);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
 }
 
 .dt-setup-title:focus {
   outline: none;
+  box-shadow: none;
 }
 
 .dt-setup-purpose,
@@ -221,26 +508,398 @@
   color: var(--dim);
 }
 
-.dt-setup-body > button,
-.dt-setup-body > .pn-brain-picker,
+.dt-setup-body .dt-setup-purpose {
+  max-width: 52ch;
+  font-size: 14px;
+}
+
+.dt-setup-status {
+  min-height: 1.45em;
+  margin-top: 8px;
+  font-weight: var(--weight-medium);
+}
+
+.dt-setup-status:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+.dt-setup-screen > button,
+.dt-setup-screen > .pn-brain-picker,
 .dt-setup-overrides {
   margin-top: 12px;
+}
+
+.dt-setup-screen > .dt-home-error {
+  margin-top: 12px;
+}
+
+/* Buttons on the light surface: a dark main action, quiet grey for everything else. */
+.dt-setup .btn {
+  min-height: 32px;
+  border-radius: 9px;
+  background: rgba(23, 24, 28, 0.08);
+  color: var(--ink);
+}
+
+.dt-setup .btn:hover:not(:disabled) {
+  background: rgba(23, 24, 28, 0.14);
+  color: var(--ink);
+}
+
+.dt-setup .btn-primary {
+  min-height: 38px;
+  padding: 9px 18px;
+  background: var(--ink);
+  color: #ffffff;
+  font-size: 13.5px;
+}
+
+.dt-setup .btn-primary:hover:not(:disabled) {
+  background: #000000;
+  color: #ffffff;
+}
+
+.dt-setup-actions .btn {
+  min-height: 38px;
+  padding: 9px 16px;
+}
+
+/* The picker's own buttons start where everything else on the surface starts. */
+.dt-setup .pn-actions {
+  justify-content: flex-start;
+}
+
+.dt-home-toggle input {
+  accent-color: var(--ink);
+}
+
+/* Connections, under the name of their tool. */
+.dt-setup-tools {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.dt-setup-tool + .dt-setup-tool {
+  margin-top: 14px;
+}
+
+.dt-setup-tool-name,
+.dt-sum-head h2 {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.dt-setup-tool .dt-home-list {
+  margin-top: 4px;
+}
+
+.dt-setup-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 0;
+  margin: 5px 0 2px;
+  list-style: none;
+}
+
+.dt-setup-caps li {
+  padding: 1px 8px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-pill);
+  color: var(--dim);
+  font-size: 11.5px;
+}
+
+.dt-setup-charged {
+  padding: 1px 8px;
+  border: 1px solid rgba(138, 75, 0, 0.4);
+  border-radius: var(--radius-pill);
+  background: rgba(245, 165, 36, 0.16);
+  color: var(--dt-warn);
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.dt-home-status[data-status="setup"],
+.dt-home-status[data-status="unverified"] {
+  color: var(--dt-warn, var(--dim));
+}
+
+/* A kind of task: what does it, and under it what continues on a quota. */
+.dt-setup-pair {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dt-home-row .dt-setup-pair {
+  margin-top: 3px;
 }
 
 .dt-setup-route {
   font-size: 13px;
 }
 
+.dt-setup-fallback {
+  color: var(--dim);
+  font-size: 12px;
+}
+
 .dt-setup-overrides summary {
   padding-block: 8px;
+  font-weight: var(--weight-medium);
   cursor: pointer;
 }
 
-.dt-setup-footer {
+.dt-setup .pn-worker-preference {
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--border-medium);
+}
+
+.dt-setup .pn-worker-preference h4 {
+  margin: 0 0 2px;
+  font-size: 14px;
+}
+
+.dt-setup .pn-worker-preference .pn-grid2 {
+  margin-top: 10px;
+}
+
+/* The summary: a few named parts, each a line or two, like a filled-in form. */
+.dt-sum-part {
+  padding: 10px 0;
+  border-top: 1px solid var(--border-medium);
+}
+
+.dt-setup-screen > .dt-sum-part:first-child {
+  margin-top: 14px;
+}
+
+.dt-sum-head {
   display: flex;
-  flex: none;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 16px;
+  min-height: 24px;
+}
+
+.dt-setup .dt-sum-change {
+  min-height: 26px;
+  padding: 3px 12px;
+}
+
+.dt-setup-body .dt-sum-part > p:first-of-type:not(.dt-home-error),
+.dt-sum-fact dd,
+.dt-sum-pairs strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.dt-sum-facts {
+  margin: 0;
+}
+
+.dt-sum-fact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding-top: 5px;
+}
+
+.dt-sum-fact dt,
+.dt-sum-pairs strong {
+  flex: 0 0 13em;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+}
+
+.dt-sum-fact dd {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+}
+
+.dt-sum-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.dt-sum-tools li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dt-sum-pairs {
+  padding: 0;
+  margin: 2px 0 0;
+  list-style: none;
+}
+
+.dt-sum-pairs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding: 5px 0;
+}
+
+/* In a narrow half the pair goes under the name of its kind of task, so neither line breaks. */
+.dt-sum-pairs .dt-setup-pair {
+  flex-basis: 300px;
+}
+
+.dt-setup-problem:empty {
+  display: none;
+}
+
+.dt-setup-problem {
+  flex: none;
+  padding-top: 10px;
+}
+
+.dt-setup-footer {
+  flex: none;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-medium);
+}
+
+.dt-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dt-setup-fineprint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.dt-setup .dt-setup-fineprint .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* ---- The picture's colours (desktop/setup-art.ts) ---------------------------------------------- */
+
+.dt-art-sky-1 {
+  fill: #2d8be8;
+}
+.dt-art-sky-2 {
+  fill: #48a3f0;
+}
+.dt-art-sky-3 {
+  fill: #6cbcf6;
+}
+.dt-art-sky-4 {
+  fill: #a5dbfa;
+}
+.dt-art-sun {
+  fill: #ffd93b;
+}
+.dt-art-sun-glow {
+  fill: #ffeb8a;
+}
+.dt-art-cloud,
+.dt-art-flower-white {
+  fill: #ffffff;
+}
+.dt-art-cloud-shade {
+  fill: #d4e9fb;
+}
+.dt-art-hill-far {
+  fill: #58b39a;
+}
+.dt-art-hill-near {
+  fill: #46a84f;
+}
+.dt-art-bush {
+  fill: #2f8f3e;
+}
+.dt-art-bush-light {
+  fill: #5cc04f;
+}
+.dt-art-bush-dark {
+  fill: #256f33;
+}
+.dt-art-grass {
+  fill: #6fcf4a;
+}
+.dt-art-grass-deep {
+  fill: #58b93f;
+}
+.dt-art-grass-light {
+  fill: #a4e86a;
+}
+.dt-art-tuft {
+  fill: #3f9e3a;
+}
+.dt-art-shade {
+  fill: #4a9f3a;
+}
+.dt-art-flower-sun,
+.dt-art-lamp {
+  fill: #ffe24a;
+}
+.dt-art-flower-pink {
+  fill: #ff8fb5;
+}
+.dt-art-box {
+  fill: #f47a2a;
+}
+.dt-art-box-light {
+  fill: #ffa25a;
+}
+.dt-art-box-dark {
+  fill: #c2541c;
+}
+.dt-art-screen {
+  fill: #1c2632;
+}
+.dt-art-screen-light {
+  fill: #2f3f52;
+}
+.dt-art-tick {
+  fill: #7ee787;
+}
+.dt-art-line {
+  fill: #9fb4c9;
+}
+.dt-art-duck {
+  fill: #ffdb3f;
+}
+.dt-art-duck-light {
+  fill: #fff3a8;
+}
+.dt-art-duck-shade {
+  fill: #e8b71e;
+}
+.dt-art-duck-eye {
+  fill: #0e2a68;
+}
+.dt-art-beak {
+  fill: #f7a823;
+}
+.dt-art-beak-dark {
+  fill: #d8800c;
+}
+.dt-art-feet {
+  fill: #f08a1c;
 }

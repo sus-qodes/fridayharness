@@ -328,9 +328,11 @@ export class Queries {
   }
 
   /**
-   * The live, primary attached MCP session of `vendor` working as `agentKey` that no hook has
-   * reached and no host session is bound to yet (plan M8b). Never selects a shadow session, a
-   * hooks-only harness, or a session bound to a different checkout (`cwd`). Prefers exact PID match.
+   * The live attached MCP session of `vendor` working as `agentKey` that no hook has reached and no
+   * host session is bound to yet (plan M8b). Never a hooks-only harness or a session bound to a
+   * different checkout (`cwd`). The primary session first, an exact PID match before the newest; a
+   * shadow (a second window of the same agent) only when no primary is left without hooks, so its
+   * own hooks reach its own server instead of registering one more harness for it.
    */
   hooklessAttachHarness(
     projectId: string,
@@ -342,9 +344,9 @@ export class Queries {
     const candidates = this.db
       .prepare(
         `${this.harnessSelect} WHERE h.project_id = ? AND h.vendor = ? AND h.attach_mode = 'attach'
-           AND h.shadow = 0 AND h.hooks_seen_at IS NULL AND h.host_session_id IS NULL
+           AND h.hooks_seen_at IS NULL AND h.host_session_id IS NULL
            AND h.requested_agent_key = ? AND h.status IN ${LIVE_HARNESS} AND l.lease_expires_at > ?
-         ORDER BY h.registered_at DESC`,
+         ORDER BY h.shadow ASC, h.registered_at DESC`,
       )
       .all<HarnessRow>(projectId, vendor, agentKey, nowIso)
       .map(toRecord)
@@ -352,11 +354,12 @@ export class Queries {
         (r) =>
           r.capabilities?.mcp_tools === true && (!opts?.cwd || !r.host_cwd || sameCheckoutDir(r.host_cwd, opts.cwd)),
       );
-    if (opts?.pid) {
-      const pidMatch = candidates.find((r) => r.host_pid === opts.pid);
-      if (pidMatch) return pidMatch;
+    const primary = candidates.filter((r) => !r.shadow);
+    for (const group of [primary, candidates]) {
+      const pidMatch = opts?.pid ? group.find((r) => r.host_pid === opts.pid) : undefined;
+      if (pidMatch ?? group[0]) return pidMatch ?? group[0];
     }
-    return candidates[0];
+    return undefined;
   }
 
   harnesses(projectId: string, opts: { all?: boolean } = {}): HarnessView[] {
@@ -376,6 +379,31 @@ export class Queries {
       )
       .all<{ vendor: string; n: number }>(projectId, nowIso);
     return new Map(rows.map((r) => [r.vendor, Number(r.n)]));
+  }
+
+  /**
+   * The failed readiness evidence these sources recorded (`run:<run_id>`), newest first for each
+   * source, ended or not, with no limit: how each of those attempts ended at its tool. Asked by
+   * source, so evidence of everything else the project recorded since is never read.
+   */
+  failedEvidenceOf(projectId: string, sources: readonly string[]): ReadinessEvidenceView[] {
+    const unique = [...new Set(sources)];
+    const out: ReadinessEvidenceView[] = [];
+    // SQLite takes a bounded number of parameters in one statement.
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500);
+      out.push(
+        ...this.db
+          .prepare(
+            `SELECT * FROM readiness_evidence WHERE project_id = ? AND status = 'failed' AND source IN (${chunk
+              .map(() => '?')
+              .join(', ')}) ORDER BY checked_at DESC, rowid DESC`,
+          )
+          .all<ReadinessEvidenceRow>(projectId, ...chunk)
+          .map(toReadinessEvidenceView),
+      );
+    }
+    return out;
   }
 
   /**
@@ -626,11 +654,14 @@ export class Queries {
   }
 
   private toRoutingDecision(r: Record<string, unknown>): RoutingDecisionView {
+    const stored = JSON.parse(String(r.decision_json)) as Omit<
+      RoutingDecisionView,
+      'decision_id' | 'task_id' | 'run_id' | 'harness_id' | 'created_at'
+    >;
     return {
-      ...(JSON.parse(String(r.decision_json)) as Omit<
-        RoutingDecisionView,
-        'decision_id' | 'task_id' | 'run_id' | 'harness_id' | 'created_at'
-      >),
+      ...stored,
+      // A decision older than the frozen fallback on quota has none.
+      quota_fallback: stored.quota_fallback ?? null,
       decision_id: String(r.decision_id),
       task_id: String(r.task_id),
       run_id: (r.run_id as string | null) ?? null,
@@ -949,6 +980,13 @@ export class Queries {
       .prepare('SELECT explanation_json FROM context_packets WHERE context_id = ?')
       .get<{ explanation_json: string | null }>(contextId);
     return row?.explanation_json ? JSON.parse(row.explanation_json) : undefined;
+  }
+
+  /** One approval of the project, as it stands; undefined when there is none with this id. */
+  approval(projectId: string, approvalId: string): Record<string, unknown> | undefined {
+    return this.db
+      .prepare('SELECT * FROM approvals WHERE project_id = ? AND approval_id = ?')
+      .get(projectId, approvalId);
   }
 
   /** Approvals of the project, oldest first; by status and, for one task's record, by task. */

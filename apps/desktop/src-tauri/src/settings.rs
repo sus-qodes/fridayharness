@@ -1,8 +1,10 @@
 //! The desktop app's own settings, in `desktop.json` in the app's config folder
-//! (`%APPDATA%\dev.friday.desktop`): the last project opened, whether the Notch shows, the global
-//! shortcuts and the monitor the Notch lives on. No secret is ever stored here.
+//! (`%APPDATA%\dev.friday.desktop`, or the folder `FRIDAY_DESKTOP_CONFIG_DIR` names): the last
+//! project opened, whether the Notch shows, the global shortcuts and the monitor the Notch lives
+//! on. No secret is ever stored here.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -75,6 +77,16 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 pub const FILE: &str = "desktop.json";
+
+/// Names another folder for `desktop.json` than the app's config folder: for tests and for a run
+/// that must leave the person's own settings alone (with `FRIDAY_STATE_DIR` for everything else).
+pub const CONFIG_DIR_ENV: &str = "FRIDAY_DESKTOP_CONFIG_DIR";
+
+/// The folder `FRIDAY_DESKTOP_CONFIG_DIR` names, as an absolute path; none when it is not set.
+pub fn config_dir_override(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let dir = env(CONFIG_DIR_ENV).filter(|d| !d.is_empty())?;
+    Some(std::path::absolute(Path::new(&dir)).unwrap_or_else(|_| PathBuf::from(&dir)))
+}
 
 impl Settings {
     /// Puts a project first among the recent ones, once, and keeps `RECENT_MAX` of them.
@@ -149,6 +161,35 @@ mod tests {
         assert_eq!(Settings::load(&dir), Settings::default());
         fs::write(dir.join(FILE), r#"{"show_notch": false, "unknown": 1}"#).unwrap();
         assert!(!Settings::load(&dir).show_notch);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_folder_for_the_settings_can_be_named() {
+        let env = |value: Option<&str>| {
+            let value = value.map(OsString::from);
+            move |name: &str| if name == CONFIG_DIR_ENV { value.clone() } else { None }
+        };
+        // Not set, or set to nothing: the app's own config folder is used.
+        assert_eq!(config_dir_override(&env(None)), None);
+        assert_eq!(config_dir_override(&env(Some(""))), None);
+        // No other variable names it.
+        assert_eq!(config_dir_override(&|name| (name == "APPDATA").then(|| OsString::from(r"C:\x"))), None);
+        let dir = std::env::temp_dir().join(format!("friday-desktop-config-{}", std::process::id()));
+        assert_eq!(config_dir_override(&env(dir.to_str())), Some(dir.clone()));
+        // A relative folder is one of the folder the app was started in.
+        let relative = config_dir_override(&env(Some("friday-settings"))).unwrap();
+        assert!(relative.is_absolute(), "{relative:?}");
+        assert!(relative.ends_with("friday-settings"));
+        // The settings are read from that folder and written there, and nowhere else.
+        let _ = fs::remove_dir_all(&dir);
+        let chosen = config_dir_override(&env(dir.to_str())).unwrap();
+        assert_eq!(Settings::load(&chosen), Settings::default());
+        let mut s = Settings::default();
+        s.pc_setup.complete = true;
+        s.save(&chosen).unwrap();
+        assert!(dir.join(FILE).is_file());
+        assert!(Settings::load(&chosen).pc_setup.complete);
         let _ = fs::remove_dir_all(&dir);
     }
 

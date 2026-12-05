@@ -10,12 +10,20 @@
  */
 
 import type { EscalationView, RoutingOfferView } from '@friday/protocol';
-import { classifyEscalation, composeAnswer, LET_AGENT_DECIDE, type QuestionSpec } from '../model/escalations.js';
-import { blockSentence, hostBlocks, hostName, liftLabel } from '../model/host-blocks.js';
+import {
+  classifyEscalation,
+  composeAnswer,
+  isDirectGoal,
+  LET_AGENT_DECIDE,
+  type QuestionSpec,
+  type QuotaWorker,
+  quotaChoice,
+} from '../model/escalations.js';
+import { blockSentence, clockWords, hostBlocks, hostName, liftedWords, liftLabel } from '../model/host-blocks.js';
 import { defaultModel, hostLabel, modelLabel, modelName, usableModels } from '../model/models.js';
 import { fixedInSettings, PLANNER_FAILURES, plannerTrouble, plannerTroubleWords } from '../model/planner-words.js';
 import { kindWord, routingBlockWords } from '../model/routing-words.js';
-import { MERGE_WORDS, wordsFor } from '../model/status.js';
+import { MERGE_WORDS, WORKER_BY_ITSELF, wordsFor, workerWords } from '../model/status.js';
 import { hasHidden, visible } from '../model/text.js';
 import { cancelTask } from '../shell/cancel-task.js';
 import { type AppContext, type Component, openDrawer, openModal } from '../shell/context.js';
@@ -29,7 +37,11 @@ import { agentKeyOf, agentText, decisionText, HIDDEN_WARNING, nextId, taskLine, 
 export interface QuestionCardOptions {
   /** The Notch's smaller card. */
   compact?: boolean;
-  /** "Later": the Notch folds the card, the Studio closes it. The question stays pending. */
+  /**
+   * "Later": the Notch folds the card, the Studio closes it. The question stays pending. Left out
+   * where there is nothing to fold or close (the card under its message in a conversation), the
+   * card has no "Later": the button was there and did nothing (2026-12-05).
+   */
   onLater?: () => void;
   /** After the question was answered or acted on from this card. */
   onDone?: () => void;
@@ -68,7 +80,10 @@ export function replyLabel(to: string): string {
 export function questionCard(ctx: AppContext, escalation: EscalationView, opts: QuestionCardOptions = {}): Component {
   const e = escalation;
   const board = ctx.store.select('board');
-  const spec = classifyEscalation(e, { plannerAvailable: !!board?.brain?.planner_available });
+  const spec = classifyEscalation(e, {
+    plannerAvailable: !!board?.brain?.planner_available,
+    directGoal: isDirectGoal(board?.goals, e.goal_id),
+  });
   const titleId = nextId('question-title');
   const hint = h('div', { class: 'gv-arming-hint', aria: { live: 'polite' } }, ARMING_TEXT);
   const status = h('div', { class: 'gv-status', role: 'status', aria: { live: 'polite' } });
@@ -116,9 +131,16 @@ export function questionCard(ctx: AppContext, escalation: EscalationView, opts: 
   );
 
   const built = buildBody(kit);
-  const later = button('Later', () => opts.onLater?.(), { class: 'btn btn-ghost gv-later' });
+  const onLater = opts.onLater;
+  const later = onLater
+    ? h(
+        'div',
+        { class: 'gv-actions gv-actions-end' },
+        button('Later', () => onLater(), { class: 'btn btn-ghost gv-later' }),
+      )
+    : null;
 
-  append(el, head, from, ...built.body, h('div', { class: 'gv-actions gv-actions-end' }, later), hint, status);
+  append(el, head, from, ...built.body, later, hint, status);
   arming = armDecisions(el, {
     key: JSON.stringify([e.escalation_id, e.question, e.options, e.kind]),
     hint,
@@ -181,6 +203,8 @@ function buildBody(kit: Kit): Built {
       return folderBody(kit);
     case 'install':
       return installBody(kit);
+    case 'quota':
+      return quotaBody(kit);
     case 'brain':
       return brainBody(kit);
   }
@@ -450,37 +474,7 @@ function routingBlockedBody(kit: Kit): Built {
   const whyBox = h('div', { class: 'gv-routing-why', hidden: true });
   const pinBox = h('div', { class: 'gv-pin', hidden: true });
 
-  const give = (offer: RoutingOfferView): HTMLButtonElement => {
-    const own = offer.attach_mode !== 'spawn';
-    // What happens on the click is in the label: the arming of a decision owns the button's tooltip.
-    const how = own ? ', your editor' : offer.free ? '' : ', busy now';
-    const b = decisionButton(
-      `${visible(offer.agent_key)} (${hostLabel(offer.host)}${how})`,
-      kit,
-      async (btn) => {
-        btn.disabled = true;
-        const r = await ctx.act('Give the task to an agent', () => ctx.api.assign(taskId, offer.agent_key));
-        if (!r) {
-          btn.disabled = false;
-          return;
-        }
-        if (r.mode === 'assigned') {
-          kit.done(`Given to ${visible(offer.agent_key)}: it starts now.`);
-          return;
-        }
-        // Kept for the agent: the question closes by itself when the task starts there.
-        ctx.refresh();
-        setText(
-          kit.status,
-          own
-            ? `Kept for ${visible(offer.agent_key)}: take it there, in ${hostLabel(offer.host)}, with /friday.`
-            : `Kept for ${visible(offer.agent_key)}: it starts when that agent is free.`,
-        );
-      },
-      'btn btn-primary',
-    );
-    return b;
-  };
+  const give = (offer: RoutingOfferView): HTMLButtonElement => giveButton(kit, taskId, offer);
 
   const showOffers = (offers: RoutingOfferView[] | null): void => {
     if (offers === null) {
@@ -490,6 +484,9 @@ function routingBlockedBody(kit: Kit): Built {
     }
     const can = offers.filter((o) => !o.blocked);
     if (!can.length) {
+      // Nobody is sent to fetch a worker (2026-12-05): Friday starts the one a task needs, and
+      // says here what it is doing or why it cannot. Agents stays one click away, as a detail.
+      const worker = workerWords(task);
       replace(
         runOn,
         h(
@@ -497,12 +494,13 @@ function routingBlockedBody(kit: Kit): Built {
           null,
           offers.length
             ? 'None of the connected agents can take it, whoever it is given to.'
-            : 'No agent is connected that can take work.',
+            : 'No worker is connected for it yet.',
         ),
+        h('p', { class: 'gv-worker', dataset: { state: worker?.state ?? 'none' } }, worker?.text ?? WORKER_BY_ITSELF),
         h(
           'div',
           { class: 'gv-actions' },
-          button('Start an agent', () => openModal(ctx, { kind: 'start-agent' }), { class: 'btn btn-primary' }),
+          button('See connected agents', () => openDrawer(ctx, { kind: 'agents' }), { class: 'btn btn-ghost' }),
         ),
       );
       return;
@@ -620,6 +618,39 @@ function routingBlockedBody(kit: Kit): Built {
   };
 }
 
+/** "Run it on …": gives the task to one connected agent. */
+function giveButton(kit: Kit, taskId: string, offer: RoutingOfferView): HTMLButtonElement {
+  const { ctx } = kit;
+  const own = offer.attach_mode !== 'spawn';
+  // What happens on the click is in the label: the arming of a decision owns the button's tooltip.
+  const how = own ? ', your editor' : offer.free ? '' : ', busy now';
+  return decisionButton(
+    `${visible(offer.agent_key)} (${hostLabel(offer.host)}${how})`,
+    kit,
+    async (btn) => {
+      btn.disabled = true;
+      const r = await ctx.act('Give the task to an agent', () => ctx.api.assign(taskId, offer.agent_key));
+      if (!r) {
+        btn.disabled = false;
+        return;
+      }
+      if (r.mode === 'assigned') {
+        kit.done(`Given to ${visible(offer.agent_key)}: it starts now.`);
+        return;
+      }
+      // Kept for the agent: the question closes by itself when the task starts there.
+      ctx.refresh();
+      setText(
+        kit.status,
+        own
+          ? `Kept for ${visible(offer.agent_key)}: take it there, in ${hostLabel(offer.host)}, with /friday.`
+          : `Kept for ${visible(offer.agent_key)}: it starts when that agent is free.`,
+      );
+    },
+    'btn btn-primary',
+  );
+}
+
 /** A host that is kept out (not signed in, a limit), each with the button that tries it again. */
 function hostBlockRows(kit: Kit): HTMLElement[] {
   const { ctx } = kit;
@@ -631,7 +662,7 @@ function hostBlockRows(kit: Kit): HTMLElement[] {
         const done = await ctx.act(
           b.kind === 'sign_in' ? 'Try the sign-in again' : 'Try the host again',
           () => ctx.api.clearReadiness(b.host, b.model),
-          `${hostName(b.host)} is tried again with the next task`,
+          (answer) => liftedWords(b, answer),
         );
         if (done) {
           ctx.refresh();
@@ -1407,6 +1438,148 @@ function unansweredBody(kit: Kit): Built {
   };
 }
 
+// ---- a worker reached its quota and nothing may continue the task by itself (2026-12-05)
+
+/** A worker as its button names it: the tool, the model it would run, the effort, and its price mark. */
+function workerLabel(w: QuotaWorker): string {
+  const parts = [visible(w.connectionLabel), w.modelLabel ? visible(w.modelLabel) : null];
+  parts.push(w.effort ? `${visible(w.effort)} effort` : null, w.metered ? 'Charged per use' : null);
+  return parts.filter((x): x is string => !!x).join(' · ');
+}
+
+/**
+ * The quota question: its two options are its two buttons, and each answers with the option's own
+ * id. "Wait" holds the task until the tool is back (the time is said when the question knows it).
+ * "Choose another worker" shows the connections that could take the task, each with the model it
+ * would run; the one pressed is named in the answer, and Friday moves the same task there. A
+ * connection charged per use says so on its button: pressing it is the person's own decision.
+ */
+function quotaBody(kit: Kit): Built {
+  const { spec, ctx } = kit;
+  const quota = spec.quota;
+  if (!quota) return brainBody(kit);
+  const tool = quota.hostLabel
+    ? visible(quota.hostLabel)
+    : quota.host
+      ? hostName(quota.host)
+      : 'the worker that ran it';
+  const back = clockWords(quota.resetAt, new Date(ctx.now()));
+  const pickBox = h('div', { class: 'gv-run-on', hidden: true, aria: { live: 'polite' } });
+  // Every button that answers, those of the list included: the card turns them all off once answered.
+  const decisions: HTMLButtonElement[] = [];
+  // One answer at a time: a second press while the first is on its way would be a second answer.
+  let sending = false;
+  const send = async (text: string, sent: string, b: HTMLButtonElement): Promise<void> => {
+    if (sending) return;
+    sending = true;
+    const done = await answer(kit, text, sent, b);
+    if (!done) sending = false;
+  };
+
+  const wait = decisionButton(quota.waitLabel, kit, (b) =>
+    send(
+      quota.wait,
+      back
+        ? `Friday waits: the task continues by itself when ${tool} is back at ${back}.`
+        : `Friday waits: the task continues by itself when ${tool} is back.`,
+      b,
+    ),
+  );
+  wait.dataset.option = 'wait';
+  decisions.push(wait);
+
+  /** Sends the choice; Friday checks it once more and asks again when that worker cannot take it. */
+  const choose =
+    (connection: string | null, name: string | null) =>
+    (b: HTMLButtonElement): Promise<void> =>
+      send(
+        quotaChoice(quota, connection),
+        name
+          ? `Friday moves the task to ${name}, with the work done so far. It asks again if ${name} cannot take it.`
+          : 'Friday looks for another worker that is not charged per use, and asks again if none can take it.',
+        b,
+      );
+
+  // Without a task there is nothing to move: only the wait is offered.
+  const canChoose = spec.actions.includes('choose-worker');
+  let chooseButton: HTMLButtonElement;
+  if (quota.workers === null) {
+    // The question lists no workers at all: the bare choice lets Friday take the first that fits.
+    chooseButton = decisionButton(quota.chooseLabel, kit, choose(null, null), 'btn btn-primary');
+    if (canChoose) decisions.push(chooseButton);
+  } else {
+    const workers = quota.workers;
+    chooseButton = button(
+      quota.chooseLabel,
+      () => {
+        // Answered already: there is nothing left to choose.
+        if (sending) return;
+        pickBox.hidden = false;
+        if (pickBox.childElementCount) return;
+        if (!workers.length) {
+          // None could take it when Friday asked. That may have changed since (a sign-in, a tool
+          // turned on in setup): "Look again" lets Friday check now.
+          const again = decisionButton('Look again', kit, choose(null, null));
+          kit.arming().register(again);
+          decisions.push(again);
+          replace(
+            pickBox,
+            h(
+              'p',
+              null,
+              'No other worker could take this task when Friday asked. Sign in to another tool with your plan, or turn one on in Friday’s setup, then look again. Or wait.',
+            ),
+            h('div', { class: 'gv-actions' }, again),
+          );
+        } else {
+          const buttons = workers.slice(0, 8).map((w) => {
+            const b = decisionButton(
+              workerLabel(w),
+              kit,
+              choose(w.connection, visible(w.connectionLabel)),
+              'btn btn-primary',
+            );
+            b.dataset.connection = w.connection;
+            if (w.metered) b.dataset.metered = 'true';
+            return b;
+          });
+          for (const b of buttons) kit.arming().register(b);
+          decisions.push(...buttons);
+          replace(
+            pickBox,
+            h('p', { class: 'field-label' }, 'Continue it on'),
+            h('div', { class: 'gv-actions' }, ...buttons),
+            workers.some((w) => w.metered)
+              ? h('p', { class: 'field-hint' }, 'A worker marked "Charged per use" costs money for what it does.')
+              : null,
+          );
+        }
+        kit.arming().check();
+      },
+      { class: 'btn btn-primary' },
+    );
+  }
+  chooseButton.dataset.option = 'choose';
+
+  // Friday's sentence already carries its reason: it is not said a second time as "Why".
+  const said = spec.why && spec.question.includes(spec.why) ? { ...spec, why: null } : spec;
+  return {
+    body: present([
+      ...context(said),
+      h('div', { class: 'gv-actions' }, canChoose ? chooseButton : null, wait),
+      h(
+        'p',
+        { class: 'field-hint gv-quota-reset', dataset: { known: back ? 'true' : 'false' } },
+        back
+          ? `Wait: the task continues by itself when ${tool} is back at ${back}. The work so far is kept either way.`
+          : `Wait: the task continues by itself when ${tool} is back. The work so far is kept either way.`,
+      ),
+      pickBox,
+    ]),
+    decisions,
+  };
+}
+
 // ---- planning itself failed (2026-11-17)
 
 /**
@@ -1502,7 +1675,9 @@ function brainBody(kit: Kit): Built {
   const { spec, ctx } = kit;
   // Planning itself failed for a goal: its own card. With a task in it (a failed check nobody could
   // re-plan), the buttons below (rework, cancel) are what applies.
-  if (spec.kind && PLANNER_FAILURES.includes(spec.kind) && spec.goalId && !spec.taskId) {
+  // A request started directly (Ask, Do) has no plan and is never planned by itself: its card
+  // offers what applies to its one task.
+  if (spec.kind && PLANNER_FAILURES.includes(spec.kind) && spec.goalId && !spec.taskId && !spec.directGoal) {
     return plannerFailureBody(kit, spec.goalId);
   }
   const body: (HTMLElement | null)[] = [...context(spec)];

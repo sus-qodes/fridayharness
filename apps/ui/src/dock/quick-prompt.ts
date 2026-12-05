@@ -1,9 +1,12 @@
 /**
  * The desktop Notch's goal line (plan FD-14 as amended by the product review, M9k.7; ERRATA F21):
- * one field, "Describe a goal…". `Enter` offers "Create a goal: <text>? Press Enter"; a second
- * `Enter` on the unchanged line creates the goal, planned by the Master Brain when it can plan,
- * otherwise with its plan editor opened, as the New goal dialog does. It understands no command
- * words: pausing, halting, approving and the rest are buttons in the same card or one click away.
+ * one field. `Enter` offers what it would do ("Ask: <text>? Press Enter"); a second `Enter` on the
+ * unchanged line does it. A goal to plan is planned by the Master Brain when it can plan, otherwise
+ * its plan editor opens, as the New goal dialog does. It understands no command words: pausing,
+ * halting, approving and the rest are buttons in the same card or one click away.
+ *
+ * The line starts as a question (2026-12-05), like a new conversation in the Chat: typing changes
+ * nothing in the project and calls no planner unless Do or Plan is chosen on the line itself.
  */
 import { GOAL_LIMITS } from '../panels/new-goal.js';
 import { type AppContext, type Component, openModal } from '../shell/context.js';
@@ -21,6 +24,10 @@ export interface QuickPromptOptions {
 let counter = 0;
 
 export const GOAL_PLACEHOLDER = 'Describe a goal…';
+export const ASK_PLACEHOLDER = 'Ask about this project…';
+
+/** The field's name for assistive technology: what its placeholder says, without the dots. */
+const nameOf = (placeholder: string): string => placeholder.replace(/…$/, '');
 
 /** How the line is taken up (2026-11-18): each is one click on the line itself. */
 export type LineMode = 'ask' | 'do' | 'plan';
@@ -35,7 +42,7 @@ export const LINE_MODES: readonly {
     mode: 'ask',
     label: 'Ask',
     title: 'A question: one agent answers it. Nothing is changed, checked or landed',
-    placeholder: 'Ask about this project…',
+    placeholder: ASK_PLACEHOLDER,
     offer: 'Ask',
   },
   {
@@ -59,15 +66,17 @@ export function quickPrompt(ctx: AppContext, opts: QuickPromptOptions = {}): Com
   const input = h('input', {
     class: 'input dk-qp-input',
     type: 'text',
-    placeholder: GOAL_PLACEHOLDER,
+    placeholder: ASK_PLACEHOLDER,
     autocomplete: 'off',
     spellcheck: true,
     // The line is one goal's request: the length the New goal dialog allows.
     maxLength: GOAL_LIMITS.requestMax,
-    aria: { label: 'Describe a goal', describedby: feedbackId },
+    aria: { label: nameOf(ASK_PLACEHOLDER), describedby: feedbackId },
   });
   const feedback = h('div', { class: 'dk-qp-feedback', id: feedbackId, role: 'status', aria: { live: 'polite' } });
-  let mode: LineMode = 'plan';
+  // A question by default (2026-12-05): it was a goal to plan, which a line typed in passing
+  // turned into a plan to approve, or a call to the planner.
+  let mode: LineMode = 'ask';
   const modeButtons = LINE_MODES.map((m) => {
     const b = h('button', { type: 'button', class: 'dk-qp-mode', title: m.title, dataset: { mode: m.mode } }, m.label);
     b.addEventListener('click', () => setMode(m.mode));
@@ -89,6 +98,7 @@ export function quickPrompt(ctx: AppContext, opts: QuickPromptOptions = {}): Com
     mode = next;
     for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
     input.placeholder = spec().placeholder;
+    input.setAttribute('aria-label', nameOf(spec().placeholder));
     // What Enter offered was for the other way of taking it up.
     pending = null;
     clearFeedback();

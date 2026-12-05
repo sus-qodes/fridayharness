@@ -4,7 +4,7 @@ import { claudeCodeHooks } from '@friday/adapter-claude';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterAll, describe, expect, it } from 'vitest';
 import { attachedSession } from '../helpers/ui.js';
-import { closeBrowser, E2E, openStudio, SHOTS } from './harness.js';
+import { closeBrowser, E2E, openStudio, SHOTS, showCanvas } from './harness.js';
 
 /**
  * The interface's measurements in the browser (plan §10.3), recorded in PLAN §13: first paint,
@@ -34,6 +34,8 @@ describe.skipIf(!E2E)('interface measurements', () => {
       // Load: first paint and the board ready (its first card), from a fresh link.
       const link = await op.post<{ url: string }>(op.projectPath('/ui/login-codes'), {});
       await page.goto(link.url);
+      // The board was shown once already, so the page opens on it again; this only makes sure.
+      await showCanvas(page);
       await page.locator('.nd-task').first().waitFor({ timeout: 30_000 });
       const load = await page.evaluate(() => {
         const paint = performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null;

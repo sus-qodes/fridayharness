@@ -25,6 +25,7 @@ import {
 import { Command, CommanderError, Option } from 'commander';
 import { type GlobalOptions, operator, out, project, UsageError } from './context.js';
 import { registerContextCommands } from './context-cmd.js';
+import { registerDebugCommands } from './debug.js';
 import { doctor, renderDoctor } from './doctor.js';
 import { registerGoalCommands, renderEscalation } from './goals.js';
 import { registerGraphCommands } from './graph.js';
@@ -995,6 +996,7 @@ export function buildProgram(): Command {
   registerOperationCommands(program, g);
   registerRoutingCommands(program, g);
   registerReadinessCommands(program, g);
+  registerDebugCommands(program, g);
   registerHostsCommands(program, g);
   registerRegistryCommands(program, g);
   registerUsageCommands(program, g);

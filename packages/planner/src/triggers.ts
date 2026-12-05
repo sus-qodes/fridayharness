@@ -7,6 +7,10 @@ import type { EscalationReason } from './escalate.js';
  * Coordination actions (`ready_dependents`, `check_goal`, `delegate`, `release_lost`) only say
  * that coordination is due: the Master Brain derives them from the current state on every pass,
  * so none can be lost (review F05). The others become durable jobs.
+ *
+ * A request started directly (Ask, Do; `TriggerFacts.direct`) has no plan a planner wrote, so no
+ * row leads to a model call for it: a failed task goes back to its agent, a cancelled task and an
+ * answered question plan nothing. Only a person's own request for a plan reaches the planner.
  */
 
 export type BrainAction =
@@ -28,7 +32,10 @@ export type BrainAction =
   | { kind: 'after_rejection'; goal_id: string; plan_id: string; version: number; note: string | null }
   | { kind: 'classify_role'; goal_id: string | null; task_id: string; decision_id: string }
   | { kind: 'escalate'; goal_id: string | null; task_id: string | null; reason: EscalationReason; detail: string }
-  /** Without a planner, a failed task goes back to its agent with verification's note (bounded by the failure limit). */
+  /**
+   * A failed task goes back to its agent with verification's note (bounded by the failure limit):
+   * without a planner, and always for a request started directly, which has no plan to revise.
+   */
   | { kind: 'rework'; goal_id: string; task_id: string; reason: string }
   | { kind: 'release_lost'; harness_id: string };
 
@@ -67,14 +74,23 @@ export interface TriggerFacts {
    * started on this computer. Null otherwise.
    */
   checkTrouble?(taskId: string): string | null;
+  /**
+   * Whether the goal was started directly (Ask or Do): a person wrote its one task and started it,
+   * so no planner made its plan and none revises it. Absent or false: a planned goal.
+   */
+  direct?(goalId: string): boolean;
 }
+
+/** Why a failed task of a direct goal goes back to its agent, in the `rework` action. */
+const DIRECT_REWORK = 'this request was started directly, so there is no plan to revise';
 
 const transitionTo = (e: TriggerEvent) => (e.payload.transition as { to?: string } | undefined)?.to;
 
 /**
  * What a verification failure leads to, checked when the event arrives and again when the job
  * runs (the facts may have changed while it waited): an escalation after repeated failures or
- * at the revision limit, or without a planner; otherwise a revision.
+ * at the revision limit, or without a planner; otherwise a revision. A request started directly is
+ * never revised: its task goes back to its agent until the failure limit asks a person.
  */
 export function failureAction(task_id: string, goal_id: string, f: TriggerFacts): BrainAction {
   // The folder's dependencies were never installed (2026-11-17): the task is not sent back to its
@@ -96,6 +112,9 @@ export function failureAction(task_id: string, goal_id: string, f: TriggerFacts)
       detail: `${task_id} failed verification ${failures} times`,
     };
   }
+  // Asked or done directly: nobody planned it, so there are no revisions to count and no planner to
+  // ask, ready or not. The failure limit above still hands it to a person.
+  if (f.direct?.(goal_id)) return { kind: 'rework', goal_id, task_id, reason: DIRECT_REWORK };
   if (f.replansOf(goal_id) >= f.limits.maxReplans) {
     return {
       kind: 'escalate',
@@ -129,10 +148,14 @@ export function triggersFor(e: TriggerEvent, f: TriggerFacts): BrainAction[] {
       const decision = p.decision as { status?: string; decision_id?: string } | undefined;
       if (decision?.status !== 'blocked' || !decision.decision_id || !f.planner.available) return [];
       const task_id = String(p.task_id);
+      const goal_id = f.goalOf(task_id);
+      // The task of a direct request names its role itself; should that ever be blocked, a person
+      // is asked, as without a planner: no model is called for an Ask or a Do.
+      if (goal_id && f.direct?.(goal_id)) return [];
       // A contract reopened because the intent changed is asked again (ADR-0034 §4); otherwise a
       // task is classified once, so a question already put to a human is never repeated.
       if (p.reclassify !== true && f.roleClassificationAttempted(task_id)) return [];
-      return [{ kind: 'classify_role', goal_id: f.goalOf(task_id), task_id, decision_id: decision.decision_id }];
+      return [{ kind: 'classify_role', goal_id, task_id, decision_id: decision.decision_id }];
     }
     case 'plan.proposed': {
       const plan = p.plan as { plan_id: string; version: number; needs_human?: unknown };
@@ -199,7 +222,9 @@ export function triggersFor(e: TriggerEvent, f: TriggerFacts): BrainAction[] {
       const goal_id = f.goalOf(task_id);
       // The Master Brain's own drops are part of a revision, not a reason for another one.
       if (!goal_id || e.actor.kind === 'master_brain') return [];
-      if (!f.planner.available || f.replansOf(goal_id) >= f.limits.maxReplans) return [{ kind: 'check_goal', goal_id }];
+      // A person stopped the one task of a direct request: there is nothing left to plan around.
+      if (f.direct?.(goal_id) || !f.planner.available || f.replansOf(goal_id) >= f.limits.maxReplans)
+        return [{ kind: 'check_goal', goal_id }];
       return [
         { kind: 'replan', goal_id, task_id, reason: 'a task was cancelled by a human' },
         { kind: 'check_goal', goal_id },
@@ -211,6 +236,9 @@ export function triggersFor(e: TriggerEvent, f: TriggerFacts): BrainAction[] {
       const escalation_id = String(p.escalation_id);
       const raised = f.brainEscalation(escalation_id);
       if (!raised?.replan || !f.planner.available) return [];
+      // About a direct request the answer is a decision on record; the person acts on the task
+      // itself (send it back, cancel it), or asks for a plan, which is their own request.
+      if (f.direct?.(raised.goal_id)) return [];
       return [
         {
           kind: 'replan',

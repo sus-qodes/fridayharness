@@ -129,8 +129,9 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       const card = page.locator('.nd-task', { hasText: 'Tidy the guide' }).first();
       await card.waitFor({ timeout: 15_000 });
       await card.hover();
-      await card.getByRole('button', { name: 'Verify' }).click();
-      const dialog = page.locator('.sh-modal', { hasText: 'Verify the task' });
+      // The card's button is "Check" and the dialog "Check the task" (a person's words).
+      await card.getByRole('button', { name: 'Check', exact: true }).click();
+      const dialog = page.locator('.sh-modal', { hasText: 'Check the task' });
       await dialog.waitFor({ timeout: 5000 });
       await dialog.getByRole('button', { name: 'Open the diff' }).click();
 
@@ -141,7 +142,7 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       expect(await drawer.locator('.dr-eof').count()).toBeGreaterThan(0);
       await rig.shot('paths-diff-from-verify');
       // A click only lands on an element nothing covers (Playwright checks the hit target).
-      await drawer.getByRole('button', { name: 'Back to verification' }).click();
+      await drawer.getByRole('button', { name: 'Back to the checks' }).click();
       await dialog.waitFor({ timeout: 5000 });
       expect(rig.problems).toEqual([]);
     } finally {

@@ -39,6 +39,7 @@ import { type BrainHandle, createMasterBrain } from './brain.js';
 import { reloadingConfig } from './config-reload.js';
 import { type CompileInput, createContextService } from './context.js';
 import { ControlManager } from './control.js';
+import { TurnRunner } from './conversation-runner.js';
 import { fileCopier } from './copy-files.js';
 import { DependencyCache, dependencyCacheDir } from './dependency-cache.js';
 import { profileCache } from './execution.js';
@@ -46,6 +47,7 @@ import { GraphService } from './graph-service.js';
 import { IntegrationManager } from './integration.js';
 import { landGoal, landingWatch } from './land.js';
 import { createLogger, type Level, type Logger, silentLogger } from './log.js';
+import { type ManagedWorkers, managedWorkers } from './not-started.js';
 import { OperationManager } from './operations.js';
 import { type EffectivePolicy, loadEffectivePolicy, reloadingPolicy, settleTrust, trustSettings } from './policy.js';
 import { RecoveryManager } from './recovery.js';
@@ -57,6 +59,7 @@ import { fileHasher } from './ui-snapshot.js';
 import { openUiBundle } from './ui-static.js';
 import { runVerification } from './verify.js';
 import { WorkspaceManager } from './workspaces.js';
+import { worktreeSetupHint } from './worktree-hint.js';
 import { WorktreeSetup } from './worktree-setup.js';
 
 export interface DaemonOptions {
@@ -140,6 +143,10 @@ export interface DaemonContext {
   quiesce: (taskId: string, reason: string) => Promise<void>;
   /** Judges a host's tool call, for every host the same way (ADR-0032 §4). */
   judgeTool: ToolJudge;
+  /** Model routing: what would run a task now (`explain`), for whatever starts a worker for it. */
+  routing: RoutingService;
+  /** The workers Friday starts by itself: the agent launcher registers here, anything may ask for one. */
+  workers: ManagedWorkers;
 }
 
 export interface Daemon extends DaemonContext {
@@ -294,11 +301,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     ...stateSettings(project.config),
     worktreeMode,
     requireWorktreeForWrites: true,
-    worktreeSetupHint: !head
-      ? 'Save a first Git version from Project setup, then restart Friday to enable task worktrees.'
-      : worktreeMode === 'off'
-        ? 'Enable per-task worktrees in .friday/config.yaml and restart Friday, or open a task worktree in your editor.'
-        : null,
+    worktreeSetupHint: worktreeSetupHint(Boolean(head), worktreeMode),
     // This clone's worktree folder: a worktree recorded anywhere else is another clone's (review F08).
     worktreeRoot: path.join(worktreesDir(env), rootKey(gitRoot?.root ?? project.root)),
     worktreeCommonDir: refs?.commonDir ?? path.join(project.root, '.git'),
@@ -450,6 +453,9 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   state.planBounds = () => ({ teams: currentPolicy().teams });
   // What each agent's work costs, for a rework that escalates to a stronger agent (plan M13.3).
   state.costClassOf = (task, agentId) => routing.fitFor(task, agentId)?.cost_class ?? null;
+  // Work left from before Friday started workers by itself here (the launcher knows which) is
+  // given to no worker by itself until its person acts on it.
+  state.heldForPerson = (task) => managedWorkers(state).fromBefore(task);
   // A rework continues a session only under the policy its packet was compiled under (plan M13.2).
   state.policyVersion = () => currentPolicy().version ?? null;
   // Every check's and operation's process tree is a group that ends with it (review F07).
@@ -641,6 +647,8 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     groups,
     quiesce: (taskId, reason) => quiesce(taskId, reason),
     judgeTool,
+    routing,
+    workers: managedWorkers(state),
   };
   for (const e of policy.errors) logger.error('policy file not applied', e);
   if (!policy.trusted) logger.warn('policy settings wait for "friday policy trust"', { loosening: policy.loosening });
@@ -708,7 +716,11 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   if (!paused()) {
     // Claims made while the daemon was down, or whose verification it interrupted; without the
     // trust that automatic verification needs, the answered questions alone.
-    void verifyWaitingClaims(autoVerifies() ? undefined : isQuestion);
+    // A daemon closed while this is between two claims reads a database that is no longer open:
+    // said in the log, like the other two places that look over what waits, not thrown at nobody.
+    void verifyWaitingClaims(autoVerifies() ? undefined : isQuestion).catch((err) =>
+      logger.warn('verifying what waited at the start failed', { message: (err as Error).message }),
+    );
   }
   // A person turned automatic verification on (and trusted it) while work already waited: it is
   // checked now, not at the next restart or resume (2026-11-17). Off the reload's own call stack.
@@ -742,6 +754,10 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           ...(opts.brain?.antigravity ? { antigravity: opts.brain.antigravity } : {}),
         });
 
+  // The messages of conversations (2026-12-05): started when their line is free, by events and a
+  // sweep at start, never by a timer. A task its person gave to a tool with no agent yet is the
+  // one thing it looks at again: it asks the workers' board for a worker of that tool.
+  const conversations = new TurnRunner({ state, project, logger, routing, workers: managedWorkers(state), env });
   let closing: Promise<void> | undefined;
   const uiAuth = new UiAuth(state, project.project_id, () => state.clock.nowMs(), { privateDir });
   const app = buildApp({
@@ -840,6 +856,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     routing,
     judgeTool,
     setup,
+    conversations,
   });
   const extensionClosers: (() => Promise<void>)[] = [];
   for (const ext of opts.extensions ?? []) {
@@ -979,6 +996,8 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   landingTimer?.unref();
   if (tickMs > 0) notice();
   if (brain && !(opts.brain && opts.brain.autoStart === false)) brain.brain.start();
+  // Messages a restart left queued, or half-started, are taken up; then each line moves by events.
+  conversations.start();
   void setup.startAtOpen();
   // Questions left open by goals cancelled before a cancelled goal closed all of its questions
   // (2026-11-23): one stayed in "Waiting for you" for good.
@@ -1019,6 +1038,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       draining = true;
       // Stop the Master Brain first: it aborts a model call in flight and finishes its current step.
       if (brain) await brain.brain.stop().catch(() => undefined);
+      conversations.stop();
       if (timer) clearInterval(timer);
       clearInterval(sweep);
       if (landingTimer) clearInterval(landingTimer);

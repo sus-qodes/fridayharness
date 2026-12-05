@@ -58,7 +58,10 @@ import { escalationView, mountBrainRoutes } from './brain-routes.js';
 import { suggestedLimit } from './check-time.js';
 import type { CompileInput, ContextService } from './context.js';
 import type { ControlManager } from './control.js';
+import { mountConversationRoutes } from './conversation-routes.js';
+import type { TurnRunner } from './conversation-runner.js';
 import { findSettingsFiles } from './copy-files.js';
+import { mountDebugRoutes } from './debug-routes.js';
 import { countMatches, listFiles } from './files.js';
 import { bothVersions, FOLDER_CONFLICT, keptFiles, putBack, syncFolder, takeTheirs, tipBlob } from './folder-sync.js';
 import { type GraphService, query as graphQuery, summary as graphSummary } from './graph-service.js';
@@ -134,6 +137,8 @@ export interface AppDeps {
   uiInfo?: () => UiSnapshotInfo;
   /** The project's one-time setup: the code graph built at init or at the first start. */
   setup?: SetupManager;
+  /** Starts, queues and stops the messages of conversations (2026-12-05). */
+  conversations?: TurnRunner;
 }
 
 type Env = { Variables: { auth: AuthInfo } };
@@ -801,6 +806,23 @@ export function buildApp(deps: AppDeps): Hono<Env> {
 
   mountBrainRoutes({ app, allow, json, state, project, brain: deps.brain, human: HUMAN });
 
+  // ---- conversations (2026-12-05, docs/CHAT_PLAN.md) -------------------------------------------
+
+  mountConversationRoutes({
+    app,
+    allow,
+    json,
+    state,
+    project,
+    human: HUMAN,
+    runner: deps.conversations,
+    autoVerifies: () => deps.policy?.().auto_verification === true,
+  });
+
+  // ---- test switches: only in a daemon started with FRIDAY_DEBUG_FAULTS=1 ----------------------
+
+  mountDebugRoutes({ app, allow, json, state, project, logger });
+
   // ---- tasks ---------------------------------------------------------------------------------
 
   app.get(`${P}/tasks`, allow(...OPERATOR), (c) => {
@@ -1121,6 +1143,18 @@ export function buildApp(deps: AppDeps): Hono<Env> {
           via: z.enum(['cli', 'ui']).optional(),
         })
         .parse(await c.req.json().catch(() => ({})));
+      // The same decision again (a second click, the same card on another surface, Friday opened
+      // again) is what already stands: it answers as the first did and decides nothing twice.
+      // Anything else keeps its refusal: the other decision, a grant asked to reach further or
+      // last longer than the one that stands, and a one-use grant that was spent, which approving
+      // again must never seem to renew.
+      const stands = state.q.approval(pid, c.req.param('aid'));
+      const same = granted
+        ? stands?.status === 'granted' && (!body.reuse || body.reuse === stands.reuse) && !body.ttl_s
+        : stands?.status === 'denied';
+      if (same) {
+        return c.json({ ok: true, approval_id: c.req.param('aid'), status: granted ? 'granted' : 'denied' });
+      }
       state.decideApproval(pid, HUMAN, c.req.param('aid'), granted, {
         ...(body.reuse ? { reuse: body.reuse } : {}),
         ...(body.ttl_s ? { ttl_s: body.ttl_s } : {}),
@@ -1141,6 +1175,11 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   app.post(`${P}/escalations/:eid/answer`, allow(...OPERATOR), async (c) => {
     const body = await json(c);
     if (typeof body.answer !== 'string' || !body.answer) throw new FridayError('invalid_request', 'answer is required');
+    // The same answer again is the answer that stands: one effect. Another answer is refused as before.
+    const stands = state.q.escalation(c.req.param('eid'));
+    if (stands?.project_id === pid && stands.status === 'answered' && stands.answer === body.answer) {
+      return c.json({ ok: true });
+    }
     state.answerEscalation(pid, HUMAN, c.req.param('eid'), body.answer);
     return c.json({ ok: true });
   });
@@ -1738,7 +1777,11 @@ export function buildApp(deps: AppDeps): Hono<Env> {
     const body = z
       .object({ host: z.string().min(1).max(40), model: z.string().min(1).max(200).nullable().default(null) })
       .parse(await c.req.json().catch(() => ({})));
-    return c.json({ ended: state.readiness.clear(pid, HUMAN, body.host, body.model) });
+    const ended = state.readiness.clear(pid, HUMAN, body.host, body.model);
+    // The quota stop this PC keeps for the tool goes too, whichever project recorded it: this one
+    // may hold no failed record of its own, and the tool would stay refused here all the same.
+    const lifted = deps.routing?.liftQuotaPool(body.host) ?? false;
+    return c.json({ ended, pc_quota_lifted: lifted });
   });
 
   // Operations the gateway runs, and their runs (M6c, ADR-0029). Secret names only, never values.

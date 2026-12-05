@@ -29,7 +29,13 @@ import {
   type PlannerOptionView,
   type TaskView,
 } from '@friday/protocol';
-import { brainCatalog, brainModelFor, loadModelCatalog, type ModelRecord } from '@friday/routing';
+import {
+  brainCatalog,
+  brainConnectionMetered,
+  brainModelFor,
+  loadModelCatalog,
+  type ModelRecord,
+} from '@friday/routing';
 import {
   choosePlanner,
   choosePlannerModel,
@@ -42,6 +48,7 @@ import {
   type ProjectRef,
   type ProviderConfig,
   pcBrainChoice,
+  pcSetupGrants,
   plannerChoice,
   plannerModelChoice,
   projectBrainChoice,
@@ -56,6 +63,7 @@ import {
 } from '@friday/sdk';
 import type { FridayState } from '@friday/state';
 import { buildBrainContext, buildIntentSources, buildRepositoryStatus } from './brain-context.js';
+import { recordOfGoal } from './conversation-record.js';
 import type { Logger } from './log.js';
 
 /** Where the user's Anthropic key may be sent: an endpoint chosen on this machine, else the default (review F03). */
@@ -633,6 +641,9 @@ export function createMasterBrain(input: {
     // The daemon's recovery preserves and fences lost attempts before reassigning them (ADR-0026).
     lostWork: 'external',
     ...(input.modelFit ? { modelFit: input.modelFit } : {}),
+    // What was said before a goal in its conversation (2026-12-05): read when the planner is asked,
+    // and sent beside the goal, whose request stays the person's own words.
+    goalNotes: (goalId) => recordOfGoal(state, project.project_id, goalId),
   });
 
   return {
@@ -644,7 +655,13 @@ export function createMasterBrain(input: {
     catalog: () => {
       const models = catalogModels();
       const options = new Map(plannerOptions().map((option) => [option.id, option]));
+      // What its person turned off in PC setup, read anew each time (2026-12-05): such a connection
+      // is not ready to plan through here either, in the words PC setup's own list uses, so it is
+      // never the brain Friday recommends. A key's switch there is `api-<service>`, a tool's its id.
+      const off = pcSetupGrants(env).disabled;
       return brainCatalog(models, (connection, model) => {
+        if (off.includes(brainConnectionMetered(connection) ? `api-${connection}` : connection))
+          return 'Enable this connection in PC setup';
         const option = options.get(connection);
         if (!option || option.found === false) return 'Connection needs setup';
         if (option.key === 'missing') return 'Add an API key in connection settings';

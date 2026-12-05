@@ -46,6 +46,7 @@ import {
   type InboxItem,
   type IntegrationView,
   isFridayError,
+  laneOf,
   negotiateProtocolVersion,
   type OperationRunView,
   type OutboundMessage,
@@ -56,6 +57,8 @@ import {
   type RunBaseline,
   type RunStatus,
   type RunView,
+  splitConversationRecord,
+  TASK_NOTE_MAX,
   TaskCreateRequest,
   type TaskRoleDecisionView,
   type TaskScope,
@@ -70,6 +73,7 @@ import {
   type WorktreeView,
 } from '@friday/protocol';
 import {
+  connectionLabel,
   normalizeDependencyLabels,
   ROLE_REGISTRY_SOURCE,
   type RoleDecision,
@@ -78,14 +82,16 @@ import {
   type TaskRoleOrigin,
   taskRoleIntentVersion,
 } from '@friday/routing';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { CommandBus, type CommandContext, type CommandMeta } from './bus.js';
+import { ConversationService, type GoalConversationLink } from './conversations.js';
 import { IntentService } from './intent.js';
 import { LearningService } from './learnings.js';
 import { MemoryService } from './memory.js';
 import { ALL_MIGRATIONS } from './migrations.js';
 import { StateProjector } from './projector.js';
 import { type HarnessRecord, Queries, sameCheckoutDir } from './queries.js';
+import { QuotaService } from './quota.js';
 import { type HostFailure, ReadinessService } from './readiness.js';
 import type { DeliveryRow, MessageRow } from './rows.js';
 
@@ -285,6 +291,11 @@ interface Recipient {
 
 /** Bodies longer than this are stored as an artifact (plan B23). */
 const MAX_BODY = 8000;
+/**
+ * The attempts one host session carries before a follow-up starts a new one from the conversation's
+ * record (docs/CHAT_PLAN.md §5: continue while the agent's conversation is small).
+ */
+export const SESSION_TURNS_MAX = 8;
 const HELD_STATUSES: TaskStatus[] = [
   'ASSIGNED',
   'RUNNING',
@@ -836,6 +847,8 @@ const OBSERVATION_TYPES = new Set([
   'scope.violation',
   'ownership.conflict',
   'recovery.performed',
+  // What Friday decided for a task whose tool reached its quota (2026-12-05): move, wait or ask.
+  'quota.decided',
   // M7c: Laya did not answer (ADR-0031 §10).
   // The daemon noticed it had been paused (a sleeping machine); it was refused before it was listed.
   'daemon.paused',
@@ -889,6 +902,11 @@ const OBSERVATION_TYPES = new Set([
 
 const PRIORITY_ORDER: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
 const TERMINAL_TASK = new Set(['COMPLETED', 'CANCELLED', 'ABANDONED']);
+/**
+ * A goal made for a message of a conversation: its request is the message as it was typed, and a
+ * message may be one character long. A goal made any other way keeps the floor of `GoalCreateRequest`.
+ */
+const TurnGoalRequest = GoalCreateRequest.extend({ request: z.string().min(1).max(4000) });
 /** The Master Brain's questions about what to do with a failed task (not `ambiguous_intent`). */
 /**
  * Friday's own questions about one task's way forward (plan M9 §5.7): answering them only records
@@ -978,8 +996,12 @@ export class FridayState {
   readonly intent: IntentService;
   /** Learnings agents propose for the project (ADR-0034 §7). */
   readonly learnings: LearningService;
+  /** Friday's own record of each chat: turns, their goals and their replies (docs/CHAT_PLAN.md §4). */
+  readonly conversations: ConversationService;
   /** Runtime readiness: what Friday has seen of each host and model here (ADR-0035). */
   readonly readiness: ReadinessService;
+  /** What a used-up quota does to a task: the failure, and what was decided for it. */
+  readonly quota: QuotaService;
   /**
    * Per project: sessions that last reported at or before `since` are not judged until `until`
    * (daemon start, after a pause), because they could not report in between.
@@ -1029,7 +1051,9 @@ export class FridayState {
     this.memory = new MemoryService(this);
     this.intent = new IntentService(this);
     this.learnings = new LearningService(this);
+    this.conversations = new ConversationService(this);
     this.readiness = new ReadinessService(this);
+    this.quota = new QuotaService(this);
     this.artifacts = deps.artifactsDir
       ? new ArtifactStore(this.db, deps.artifactsDir, { ids: this.ids, clock: this.clock, redactor: this.redactor })
       : undefined;
@@ -1125,6 +1149,10 @@ export class FridayState {
     if (tr.to === 'CANCELLED') this.settleQuestions(ctx, task.task_id, SYSTEM_QUESTIONS, 'the task was cancelled');
     if (tr.to === 'ASSIGNED' || tr.to === 'RUNNING') {
       this.settleQuestions(ctx, task.task_id, ROUTING_QUESTIONS, 'the task got a run');
+    }
+    // The message a person sent for it ends with it when no agent answered (docs/CHAT_PLAN.md).
+    if (tr.to === 'CANCELLED' || tr.to === 'FAILED') {
+      this.conversations.taskEndedWithin(ctx, ctx.project_id, task, tr.to === 'CANCELLED' ? 'cancelled' : 'failed');
     }
     const awaitsIntegration = tr.to === 'COMPLETED' && this.awaitsIntegration(task);
     if ((tr.to === 'COMPLETED' && !awaitsIntegration) || tr.to === 'CANCELLED' || tr.to === 'ABANDONED') {
@@ -1421,22 +1449,29 @@ export class FridayState {
     }
   }
 
-  /** A task can stay queued while its project or a particular editor needs preparation. */
+  /**
+   * A task can stay queued while its project or a particular editor needs preparation. Said to a
+   * person on the board ("Not started yet: …"), who never opens a terminal: each sentence names
+   * what to do inside Friday (the task's "Prepare its own copy" button, Project setup).
+   */
   worktreeBlock(task: TaskView, harness?: HarnessRecord): string | null {
     if (!this.needsIsolatedWorkspace(task)) return null;
     if (harness && harness.attach_mode !== 'spawn') {
       const tree = this.usableTaskWorktree(task);
       const sessionTree = harness.host_cwd ? this.q.worktreeAt(task.project_id, harness.host_cwd) : undefined;
       if (tree && tree.worktree_id === sessionTree?.worktree_id) return null;
-      if (tree) return `Open this task's worktree in your editor at ${tree.path}.`;
+      if (tree) {
+        return `This task has its own copy of the project at ${tree.path}. Open that folder in your editor so the agent there can take the task.`;
+      }
     }
     if (this.config.worktreeMode !== 'per_task') {
       return (
-        this.config.worktreeSetupHint ?? 'Enable per-task worktrees and restart Friday before running a write task.'
+        this.config.worktreeSetupHint ??
+        'A task that changes files works in its own copy of the project, and that is off for now. Open Project setup to see what it needs, then restart Friday.'
       );
     }
     return harness && harness.attach_mode !== 'spawn'
-      ? `Create a worktree for this task (friday task worktree ${task.task_id}) and open it in your editor.`
+      ? 'This task needs its own copy of the project before the agent in your editor can take it. Open the task, press “Prepare its own copy”, then open the folder it shows in your editor.'
       : null;
   }
 
@@ -2638,6 +2673,12 @@ export class FridayState {
    */
   /** The Master Brain found no agent whose route lets the task start (review F01). */
   noteRoutingBlocked(projectId: string, taskId: string, reason: string): void {
+    // A task kept for one connection after a quota waits for a worker there, which Friday brings;
+    // one whose person is asked about its quota, or that waits for its tool, has its own word on
+    // the board: that nobody else may take it is the point, not another question for its person.
+    if (this.quota.decisionOf(projectId, taskId)) return;
+    // Nor is one that Friday starts nothing for by itself (`heldForPerson`): the board says why.
+    if (this.heldForPerson?.(this.q.task(projectId, taskId))) return;
     this.recordRoutingBlock(projectId, {
       task_id: taskId,
       harness_id: null,
@@ -2656,6 +2697,10 @@ export class FridayState {
 
   private recordRoutingBlock(projectId: string, b: RoutingBlock): void {
     const reason = String(b.decision.reason);
+    // Refused because the task is kept for another connection after a quota, or because it is
+    // work Friday starts nothing for by itself: no question either.
+    const codes = b.decision.reason_codes ?? [];
+    if (codes.includes('quota.reserved') || codes.includes('worker.from_before')) return;
     this.exec(
       { name: 'routing.block', project_id: projectId, actor: SYSTEM, params: { task_id: b.task_id } },
       (ctx) => {
@@ -3182,8 +3227,11 @@ export class FridayState {
         const claimed = [...new Set(p.changed_paths.map(normalizePath))].sort();
         const discrepancies = claimDiscrepancies(claimed, observed);
         // The answer to a person's question: kept as an artifact (an event holds no long text),
-        // with its beginning beside the claim for lists and notices.
-        const answer = task.kind === 'research' && p.answer?.trim() ? p.answer.trim() : null;
+        // with its beginning beside the claim for lists and notices. What an agent says back for
+        // one task a person started directly is kept the same way: it is that message's reply.
+        const goal = task.goal_id ? this.q.findGoal(projectId, task.goal_id) : undefined;
+        const direct = goal !== undefined && goal.mode !== 'plan';
+        const answer = (task.kind === 'research' || direct) && p.answer?.trim() ? p.answer.trim() : null;
         const answerRef =
           answer && this.artifacts ? this.artifacts.storeText(projectId, 'answer', answer).artifact_id : null;
         this.endRun(ctx, run, 'completed_claim', {
@@ -3198,13 +3246,17 @@ export class FridayState {
             risks: p.risks,
             discrepancies,
             // The intent current when the work was claimed (ADR-0034 §8), beside the one it started under.
-            intent_version: this.intent.effectiveVersion(
-              projectId,
-              task.goal_id ? this.q.findGoal(projectId, task.goal_id) : null,
-            ),
+            intent_version: this.intent.effectiveVersion(projectId, goal ?? null),
           },
         });
         task = this.moveTask(ctx, task, 'agent.completion_claim', { reason: p.summary.slice(0, 200) });
+        // The agent's own words are the reply of the message its goal was made for, written with
+        // the claim: one reply, written again when the same task reports again after rework.
+        this.conversations.taskReportedWithin(ctx, projectId, task, run, {
+          text: answer ?? p.summary,
+          summary: p.summary,
+          artifact_ref: answerRef,
+        });
         // The host and model took the work to a claim: signed in, for seven days (ADR-0035 §1).
         this.readiness.observeCompletion(ctx, projectId, this.q.run(run.run_id), this.q.harness(caller.harness_id));
         this.releaseAgent(ctx, caller.agent_id, task.task_id);
@@ -3250,75 +3302,170 @@ export class FridayState {
     const actor: Actor = { kind: 'agent', id: caller.agent_id };
     return this.exec(
       { name: 'agent.error', project_id: projectId, actor, idempotency_key: p.idempotency_key, params: p },
+      (ctx) => this.agentErrorWithin(ctx, projectId, this.requireOwnedRun(caller, p.task_id, p.run_id), p),
+    );
+  }
+
+  /**
+   * What an attempt's error does, for the session that reports it and for Friday's quota test
+   * switch alike (`simulateQuota`): one path, so what is tried with the switch is what a real
+   * report does.
+   */
+  private agentErrorWithin(
+    ctx: CommandContext,
+    projectId: string,
+    run: RunView,
+    p: {
+      task_id: string;
+      run_id: string;
+      message: string;
+      fatal: boolean;
+      worker_stopped?: boolean | undefined;
+      failure?: HostFailure | undefined;
+      spending_cap?: { cap_usd: number; cost_usd?: number | null | undefined } | undefined;
+    },
+  ): { task_status: TaskView['status'] } {
+    let task = this.q.task(projectId, p.task_id);
+    ctx.emit({
+      type: 'agent.event',
+      payload: {
+        task_id: task.task_id,
+        run_id: run.run_id,
+        event_type: 'error',
+        message: p.message,
+        fatal: p.fatal,
+        ...(p.worker_stopped !== undefined ? { worker_stopped: p.worker_stopped } : {}),
+        ...(p.failure ? { failure: p.failure } : {}),
+        ...(p.spending_cap ? { spending_cap: p.spending_cap } : {}),
+      },
+      refs: [
+        { kind: 'task', id: task.task_id },
+        { kind: 'run', id: run.run_id },
+      ],
+    });
+    if (!p.fatal) return { task_status: task.status };
+    if (run.status === 'ENDED' || run.status === 'DECLINED' || task.current_run_id !== run.run_id) {
+      // The attempt is already over (Friday ended it at the task's spending cap once the grace
+      // had passed, or a human released it): the error is on record, and the task's state is no
+      // longer this attempt's to change.
+      return { task_status: task.status };
+    }
+    if (run.status === 'STARTING') {
+      // The work never started (Friday had not heard that the run was accepted): the harness
+      // could not take it, which is a decline, and the task is free again. The host is benched
+      // for the failure the adapter saw, else as one that could not start (ADR-0035 §3).
+      this.benchRun(ctx, projectId, run, p.failure ?? { kind: 'start' }, p.message);
+      this.declineWithin(ctx, projectId, run, `the harness could not start: ${p.message}`.slice(0, 500), {
+        kind: 'harness',
+        id: run.harness_id,
+      });
+      this.syncHarnessBusy(ctx, run.harness_id);
+      return { task_status: this.q.task(projectId, p.task_id).status };
+    }
+    const stop = this.capStopOf(projectId, run.run_id);
+    if (stop && (task.status === 'RUNNING' || task.status === 'WAITING')) {
+      // The attempt had reached the task's spending cap, and this is how it ended (a host stopped
+      // by its own cap reports its error after its usage, plan M11.5): the host's error is on
+      // record, and the attempt ends at the cap now, for a human to decide, never for the
+      // recovery sweep to retry.
+      return { task_status: this.endAtCap(ctx, run, task, stop).status };
+    }
+    if (p.spending_cap && (task.status === 'RUNNING' || task.status === 'WAITING')) {
+      // The host stopped at its own session's cap: the same reasoning, with the agent's limit
+      // in place of the task's. Nobody is benched, since neither the host nor the work failed.
+      return { task_status: this.endAtAgentCap(ctx, run, task, p.spending_cap).status };
+    }
+    if (task.status === 'RUNNING') {
+      task = this.moveTask(ctx, task, 'task.wait', {
+        waiting_reason: 'agent_error',
+        reason: p.message.slice(0, 200),
+      });
+    } else if (task.status === 'WAITING') {
+      task = this.updateTaskFields(ctx, task.task_id, { waiting_reason: 'agent_error' });
+    }
+    this.endRun(ctx, run, 'failed');
+    // The host's failure, not the work's, benches the host and model (ADR-0035 §3); an error
+    // without a kind is the work's and benches nothing.
+    if (p.failure) this.benchRun(ctx, projectId, run, p.failure, p.message);
+    this.releaseAgent(ctx, run.agent_id, task.task_id);
+    this.syncHarnessBusy(ctx, run.harness_id);
+    return { task_status: task.status };
+  }
+
+  /**
+   * The quota test switch (2026-12-05; the daemon offers it only when started with
+   * FRIDAY_DEBUG_FAULTS=1): ends the task's attempt as if its tool had reported a used-up quota,
+   * through `agentErrorWithin` like a real report, so the bench, the transfer and what the person
+   * sees are the production path. The message starts with "Simulated:", which is how everything
+   * after it knows; a worker Friday started is told to stop its turn, as when a task is taken from
+   * it. Null when the task has no attempt under way.
+   */
+  simulateQuota(
+    projectId: string,
+    p: { task_id: string; retry_after_s?: number | undefined },
+  ): { run_id: string; host: string; task_status: TaskView['status'] } | null {
+    const before = this.q.findTask(projectId, p.task_id);
+    const current = before?.current_run_id ? this.q.findRun(before.current_run_id) : undefined;
+    if (!before || !current || !['STARTING', 'ACTIVE', 'SUSPENDED'].includes(current.status)) return null;
+    const harness = this.q.harness(current.harness_id);
+    const message = `Simulated: ${connectionLabel(harness.vendor)} reached its usage limit (Friday's test switch; no real quota was used).`;
+    const failure: HostFailure = {
+      kind: 'quota',
+      ...(p.retry_after_s ? { retry_after_s: Math.min(604_800, Math.max(1, Math.round(p.retry_after_s))) } : {}),
+    };
+    return this.exec(
+      { name: 'agent.error', project_id: projectId, actor: SYSTEM, params: { ...p, simulated: true } },
       (ctx) => {
-        const run = this.requireOwnedRun(caller, p.task_id, p.run_id);
-        let task = this.q.task(projectId, p.task_id);
-        ctx.emit({
-          type: 'agent.event',
-          payload: {
-            task_id: task.task_id,
-            run_id: run.run_id,
-            event_type: 'error',
-            message: p.message,
-            fatal: p.fatal,
-            ...(p.worker_stopped !== undefined ? { worker_stopped: p.worker_stopped } : {}),
-            ...(p.failure ? { failure: p.failure } : {}),
-            ...(p.spending_cap ? { spending_cap: p.spending_cap } : {}),
-          },
-          refs: [
-            { kind: 'task', id: task.task_id },
-            { kind: 'run', id: run.run_id },
-          ],
+        const run = this.q.run(current.run_id);
+        const active = run.status === 'ACTIVE';
+        const r = this.agentErrorWithin(ctx, projectId, run, {
+          task_id: p.task_id,
+          run_id: run.run_id,
+          message,
+          fatal: true,
+          failure,
         });
-        if (!p.fatal) return { task_status: task.status };
-        if (run.status === 'ENDED' || run.status === 'DECLINED' || task.current_run_id !== run.run_id) {
-          // The attempt is already over (Friday ended it at the task's spending cap once the grace
-          // had passed, or a human released it): the error is on record, and the task's state is no
-          // longer this attempt's to change.
-          return { task_status: task.status };
+        // The worker never said it stopped, since the limit is not its own: it is told to.
+        if (active && harness.attach_mode === 'spawn' && !['DISCONNECTED', 'TERMINATED'].includes(harness.status)) {
+          this.expireOutboxForRun(ctx, run.run_id);
+          this.enqueue(
+            ctx,
+            run.harness_id,
+            'task.cancel',
+            { task_id: p.task_id, run_id: run.run_id, reason: message },
+            run.run_id,
+          );
         }
-        if (run.status === 'STARTING') {
-          // The work never started (Friday had not heard that the run was accepted): the harness
-          // could not take it, which is a decline, and the task is free again. The host is benched
-          // for the failure the adapter saw, else as one that could not start (ADR-0035 §3).
-          this.benchRun(ctx, projectId, run, p.failure ?? { kind: 'start' }, p.message);
-          this.declineWithin(ctx, projectId, run, `the harness could not start: ${p.message}`.slice(0, 500), {
-            kind: 'harness',
-            id: caller.harness_id,
-          });
-          this.syncHarnessBusy(ctx, caller.harness_id);
-          return { task_status: this.q.task(projectId, p.task_id).status };
-        }
-        const stop = this.capStopOf(projectId, run.run_id);
-        if (stop && (task.status === 'RUNNING' || task.status === 'WAITING')) {
-          // The attempt had reached the task's spending cap, and this is how it ended (a host stopped
-          // by its own cap reports its error after its usage, plan M11.5): the host's error is on
-          // record, and the attempt ends at the cap now, for a human to decide, never for the
-          // recovery sweep to retry.
-          return { task_status: this.endAtCap(ctx, run, task, stop).status };
-        }
-        if (p.spending_cap && (task.status === 'RUNNING' || task.status === 'WAITING')) {
-          // The host stopped at its own session's cap: the same reasoning, with the agent's limit
-          // in place of the task's. Nobody is benched, since neither the host nor the work failed.
-          return { task_status: this.endAtAgentCap(ctx, run, task, p.spending_cap).status };
-        }
-        if (task.status === 'RUNNING') {
-          task = this.moveTask(ctx, task, 'task.wait', {
-            waiting_reason: 'agent_error',
-            reason: p.message.slice(0, 200),
-          });
-        } else if (task.status === 'WAITING') {
-          task = this.updateTaskFields(ctx, task.task_id, { waiting_reason: 'agent_error' });
-        }
-        this.endRun(ctx, run, 'failed');
-        // The host's failure, not the work's, benches the host and model (ADR-0035 §3); an error
-        // without a kind is the work's and benches nothing.
-        if (p.failure) this.benchRun(ctx, projectId, run, p.failure, p.message);
-        this.releaseAgent(ctx, caller.agent_id, task.task_id);
-        this.syncHarnessBusy(ctx, caller.harness_id);
-        return { task_status: task.status };
+        return { run_id: run.run_id, host: harness.vendor, task_status: r.task_status };
       },
     );
+  }
+
+  /** Simulated quotas waiting for the next attempt accepted on a host (in memory: gone with the daemon). */
+  private readonly armedQuota = new Map<string, { retry_after_s?: number | undefined }>();
+
+  /** Arms the quota test switch once for the next attempt accepted on `host`; false takes it off. */
+  armQuota(host: string, opts: { retry_after_s?: number | undefined } | false): void {
+    if (opts === false) this.armedQuota.delete(host);
+    else this.armedQuota.set(host, opts);
+  }
+
+  /** The hosts the quota test switch is armed for. */
+  quotaArmed(): string[] {
+    return [...this.armedQuota.keys()];
+  }
+
+  /**
+   * How the stop of an attempt's worker stands, where Friday told it to stop (`task.cancel`):
+   * `confirmed` once the worker's own session acknowledged it, `pending` while it has not, `none`
+   * when it was never told or the message ran out.
+   */
+  cancelOf(runId: string): 'confirmed' | 'pending' | 'none' {
+    const rows = this.db
+      .prepare("SELECT status FROM outbox_messages WHERE run_id = ? AND method = 'task.cancel'")
+      .all<{ status: string }>(runId);
+    if (rows.some((r) => r.status === 'acked')) return 'confirmed';
+    return rows.some((r) => r.status === 'queued' || r.status === 'delivered') ? 'pending' : 'none';
   }
 
   /**
@@ -3771,8 +3918,40 @@ export class FridayState {
         this.syncHarnessBusy(ctx, run.harness_id);
       }
       this.releaseAgent(ctx, agentId, taskId);
+      this.endDirectGoalWithin(ctx, projectId, task, reason);
       return task;
     }
+  }
+
+  /**
+   * A goal asked or done directly is its one task (2026-12-05): once that task is cancelled nothing
+   * is left that could complete the goal, and it stayed ACTIVE for good (`completeGoalIfDone` wants
+   * a completed task). It ends cancelled with its task, in the same command, as `cancelGoal` ends
+   * it: its questions close and its message, when it never got a reply, is cancelled. A planned
+   * goal is left alone (its plan can be revised), and so is a direct goal a person asked a plan
+   * for that still waits for their decision.
+   */
+  private endDirectGoalWithin(ctx: CommandContext, projectId: string, task: TaskView, reason: string): void {
+    const goal = task.goal_id ? this.q.findGoal(projectId, task.goal_id) : undefined;
+    if (!goal || goal.mode === 'plan' || (goal.status !== 'OPEN' && goal.status !== 'ACTIVE')) return;
+    if (this.q.goalTasks(projectId, goal.goal_id).some((t) => t.status !== 'CANCELLED')) return;
+    if (goal.plan_id && this.q.latestPlanVersion(goal.plan_id, ['PROPOSED'])) return;
+    ctx.emit({
+      type: 'goal.status_changed',
+      payload: {
+        goal_id: goal.goal_id,
+        transition: {
+          from: goal.status,
+          to: 'CANCELLED',
+          trigger: 'cancelled',
+          reason: `its only task was cancelled: ${reason}`.slice(0, 500),
+        },
+        changes: {},
+      },
+      refs: [{ kind: 'goal', id: goal.goal_id }],
+    });
+    this.settleCancelledGoalQuestions(ctx, projectId, goal.goal_id);
+    this.conversations.goalCancelledWithin(ctx, projectId, goal.goal_id, reason);
   }
 
   /** FAILED → REWORK → READY, reserved for the agent that did the work. */
@@ -3908,15 +4087,28 @@ export class FridayState {
 
   // ================================================================ goals and plans (M2, ADR-0013)
 
+  /**
+   * `conversation`: the goal is made for a conversation, and for one of its messages when
+   * `turn_id` names it. The link is written with the goal and the message starts, in this command,
+   * so a goal and its message never exist apart. A message is valid from one character ("ok" is a
+   * message), so a goal made for one takes a request that short; the goal route keeps its own floor.
+   */
   createGoal(
     projectId: string,
     actor: Actor,
     input: z.input<typeof GoalCreateRequest>,
-    opts: { idempotency_key?: string } = {},
+    opts: { idempotency_key?: string; conversation?: GoalConversationLink } = {},
   ): GoalView {
-    const req = GoalCreateRequest.parse(input);
+    const link = opts.conversation;
+    const req = (link ? TurnGoalRequest : GoalCreateRequest).parse(input);
     return this.exec(
-      { name: 'goal.create', project_id: projectId, actor, idempotency_key: opts.idempotency_key, params: req },
+      {
+        name: 'goal.create',
+        project_id: projectId,
+        actor,
+        idempotency_key: opts.idempotency_key,
+        params: link ? { ...req, conversation: link } : req,
+      },
       (ctx) => {
         const goal_id = this.ids.next('goal');
         ctx.emit({
@@ -3939,6 +4131,7 @@ export class FridayState {
           },
           refs: [{ kind: 'goal', id: goal_id }],
         });
+        if (link) this.conversations.goalCreatedWithin(ctx, projectId, this.q.goal(projectId, goal_id), link);
         return this.q.goal(projectId, goal_id);
       },
     );
@@ -3968,6 +4161,8 @@ export class FridayState {
       for (const v of goal.plan_id ? this.q.planVersions(goal.plan_id) : []) {
         if (v.status === 'PROPOSED') this.movePlan(ctx, v, 'REJECTED', 'goal cancelled');
       }
+      // Its message, when it never got a reply, is cancelled with it.
+      this.conversations.goalCancelledWithin(ctx, projectId, goalId, reason);
       return this.q.goal(projectId, goalId);
     });
   }
@@ -4025,6 +4220,13 @@ export class FridayState {
    * agent is `standard` and a rework stays with the agent that did the work.
    */
   costClassOf: ((task: TaskView, agentId: string) => CostClass | null) | null = null;
+
+  /**
+   * Whether a task is held for its person: work Friday gives to no worker by itself until they act
+   * on it (the daemon sets it: tasks left from before it started workers by itself). Routing
+   * refuses such a task where Friday would push it, and no routing question is asked about it.
+   */
+  heldForPerson: ((task: TaskView) => boolean) | null = null;
 
   /**
    * The version of the project's effective policy now (review F02): a rework continues an earlier
@@ -4173,6 +4375,8 @@ export class FridayState {
             refs: [{ kind: 'goal', id: goalId }],
           });
         }
+        // A planned goal's message is answered by its plan: its line is free while the plan waits.
+        this.conversations.planProposedWithin(ctx, projectId, goal, proposal.summary);
         return this.q.planVersion(plan_id, version) as PlanVersionView;
       },
     );
@@ -5733,6 +5937,22 @@ export class FridayState {
       this.agentToBusy(ctx, agent, { current_task_id: run.task_id, current_run_id: run.run_id });
       this.syncHarnessBusy(ctx, harnessId);
     });
+    this.fireArmedQuota(projectId, harnessId, runId);
+  }
+
+  /** The quota test switch, armed for this attempt's host: it goes off once, now. */
+  private fireArmedQuota(projectId: string, harnessId: string, runId: string): void {
+    if (!this.armedQuota.size) return;
+    const run = this.q.findRun(runId);
+    const host = this.q.findHarness(harnessId)?.vendor;
+    const armed = host ? this.armedQuota.get(host) : undefined;
+    if (run?.status !== 'ACTIVE' || !host || !armed) return;
+    this.armedQuota.delete(host);
+    try {
+      this.simulateQuota(projectId, { task_id: run.task_id, retry_after_s: armed.retry_after_s });
+    } catch {
+      // The switch is a test aid: an attempt it could not end goes on as it was.
+    }
   }
 
   /** A waiting task's ACTIVE run continues in its session (plan M9 §5.6): WAITING → RUNNING. */
@@ -5863,9 +6083,10 @@ export class FridayState {
       const trouble = [first, alloc.lacking].filter(Boolean).join('\n\n') || null;
       const start = this.taskStartParams(projectId, task, ready, agent.role, trouble);
       // A refresh conflict is the immediate work: keep its report ahead of an older continuation note.
-      if (alloc.note) {
+      // The note of a follow-up is the task itself and stays whole: the report already follows it.
+      if (alloc.note && !(start.continue_session && ready.attempt <= 1)) {
         const tail = alloc.lacking ? `\n\n${alloc.lacking.slice(0, 700)}` : '';
-        start.note = `${alloc.note.slice(0, 2000 - tail.length)}${tail}`;
+        start.note = `${alloc.note.slice(0, TASK_NOTE_MAX - tail.length)}${tail}`;
       }
       this.enqueue(ctx, run.harness_id, 'task.start', start, run.run_id);
       return ready;
@@ -6471,7 +6692,10 @@ export class FridayState {
     };
   }
 
-  /** A new attempt's `task.start`: with the session it continues, when it is a rework that can (plan M13.2). */
+  /**
+   * A new attempt's `task.start`: with the session it continues, when it is a rework that can (plan
+   * M13.2) or a follow-up in a conversation whose agent answered before (2026-12-05).
+   */
   private taskStartParams(
     projectId: string,
     task: TaskView,
@@ -6482,7 +6706,7 @@ export class FridayState {
     const cont = this.continuation(projectId, task, run);
     const note = [cont?.note, extra].filter((n): n is string => Boolean(n)).join('\n\n');
     return {
-      ...this.startParams(projectId, task, run, role, note.slice(0, 2000) || null),
+      ...this.startParams(projectId, task, run, role, note.slice(0, TASK_NOTE_MAX) || null),
       continue_session: cont?.session ?? null,
     };
   }
@@ -6494,9 +6718,12 @@ export class FridayState {
    * as the session's next message, why the claim was refused. The session already holds the task,
    * the files it read and what it did, so nothing is sent or read twice (B31). Null otherwise: the
    * attempt starts a new session with its packet and the handoff summary.
+   *
+   * A task's first attempt continues a session only as a follow-up in a conversation (`followUp`).
    */
   private continuation(projectId: string, task: TaskView, run: RunView): { session: string; note: string } | null {
-    if (run.attempt <= 1 || run.session_ref) return null;
+    if (run.session_ref) return null;
+    if (run.attempt <= 1) return this.followUp(projectId, task, run);
     // The attempt whose claim was refused; attempts declined since started no session, so they are
     // passed over, while any other session in between ends the chain.
     const earlier = this.q.runs(task.task_id).filter((r) => r.attempt < run.attempt);
@@ -6506,6 +6733,16 @@ export class FridayState {
     if (!prev.session_ref || prev.agent_id !== run.agent_id || prev.harness_id !== run.harness_id) return null;
     const caps = (this.q.findHarness(run.harness_id)?.capabilities ?? {}) as { resume_session?: unknown };
     if (caps.resume_session !== true) return null;
+    // A session another task went on in since (a follow-up in a conversation) is that task's now:
+    // it may be working in it this moment, and "your completion claim" would no longer name this
+    // task's. Runs are compared in the order they were made, since two can carry one timestamp.
+    const carriedOn = this.db
+      .prepare(
+        `SELECT 1 AS one FROM task_runs WHERE project_id = ? AND harness_id = ? AND session_ref = ? AND task_id <> ?
+            AND rowid > (SELECT rowid FROM task_runs WHERE run_id = ?) LIMIT 1`,
+      )
+      .get<{ one: number }>(projectId, run.harness_id, prev.session_ref, task.task_id, prev.run_id);
+    if (carriedOn) return null;
     // Only a claim that verification refused, or one it passed whose work then did not fit the
     // goal's other work (2026-11-18): a lost or cancelled session is recovery's to judge.
     const verification = this.q.latestVerificationForRun(prev.run_id);
@@ -6515,14 +6752,7 @@ export class FridayState {
     if (!prev.claim || !verification || (verification.status !== 'FAILED' && !unfit)) return null;
     // The session holds the packet it was given and what it read: only under the policy that packet
     // was compiled under (review M7.1e R02). A changed policy starts a new session with a new packet.
-    const now = this.policyVersion?.() ?? null;
-    const then = this.db
-      .prepare(
-        `SELECT json_extract(explanation_json, '$.policy_version') AS v FROM context_packets
-          WHERE task_id = ? AND json_extract(packet_json, '$.recipient.run_id') = ? ORDER BY created_at LIMIT 1`,
-      )
-      .get<{ v: string | null }>(task.task_id, prev.run_id);
-    if (then && (then.v ?? null) !== now) return null;
+    if (!this.packetPolicyHolds(task.task_id, prev.run_id)) return null;
     const why = back?.transition?.reason;
     if (unfit) {
       const note = [
@@ -6532,7 +6762,7 @@ export class FridayState {
       ]
         .filter(Boolean)
         .join('\n');
-      return { session: prev.session_ref, note: note.slice(0, 2000) };
+      return { session: prev.session_ref, note: note.slice(0, TASK_NOTE_MAX) };
     }
     // Each failed check names its raw output, so a lesson learned from it can say where it comes from (ADR-0038 §3).
     const failed = verification.checks
@@ -6549,7 +6779,98 @@ export class FridayState {
     ]
       .filter(Boolean)
       .join('\n');
-    return { session: prev.session_ref, note: note.slice(0, 2000) };
+    return { session: prev.session_ref, note: note.slice(0, TASK_NOTE_MAX) };
+  }
+
+  /** Whether the packet a run's session was given was compiled under the policy that holds now; true when it got none. */
+  private packetPolicyHolds(taskId: string, runId: string): boolean {
+    const now = this.policyVersion?.() ?? null;
+    const then = this.db
+      .prepare(
+        `SELECT json_extract(explanation_json, '$.policy_version') AS v FROM context_packets
+          WHERE task_id = ? AND json_extract(packet_json, '$.recipient.run_id') = ? ORDER BY created_at LIMIT 1`,
+      )
+      .get<{ v: string | null }>(taskId, runId);
+    return !then || (then.v ?? null) === now;
+  }
+
+  /**
+   * A follow-up in a conversation goes on in the session that answered before (docs/CHAT_PLAN.md
+   * §5, 2026-12-05): an optimisation on top of the conversation's record, never in place of it.
+   * The first attempt of a task asked or done directly from a conversation names the session of
+   * the previous answered message of its line when all of this holds:
+   *  - that message's reply was written by the agent, on the harness, that takes this task, and
+   *    the harness declared `capabilities.resume_session`;
+   *  - the run that wrote it left a session, and this task runs in the same folder (a host does
+   *    not find a session of the project folder from a task's worktree);
+   *  - nothing was written in the conversation since that the session did not write itself: the
+   *    reply of another agent, a plan, or this agent's reply from another session is something
+   *    the session never saw, and the record is how its agent learns of it;
+   *  - every packet the session was given was compiled under the policy that holds now;
+   *  - the session has carried fewer than `SESSION_TURNS_MAX` attempts: a long session costs more
+   *    to continue than a new one costs to start from the record.
+   * The note is then the task's own instruction (the person's message under its brief) without
+   * the record, which the session holds. Null otherwise: the task starts a new session, and its
+   * instruction ends with the record. A message about an earlier turn ("Make this change") always
+   * starts that way: only the record names the turn it is about.
+   */
+  private followUp(projectId: string, task: TaskView, run: RunView): { session: string; note: string } | null {
+    const goal = task.goal_id ? this.q.findGoal(projectId, task.goal_id) : undefined;
+    if (!goal || goal.mode === 'plan') return null;
+    const message = this.db
+      .prepare(
+        `SELECT t.id, t.conversation_id, t.position, t.mode, t.from_turn FROM conversation_goals g
+           JOIN conversation_turns t ON t.id = g.turn_id
+          WHERE g.project_id = ? AND g.goal_id = ? AND t.kind = 'message'`,
+      )
+      .get<{ id: string; conversation_id: string; position: number; mode: string | null; from_turn: string | null }>(
+        projectId,
+        goal.goal_id,
+      );
+    if (!message || (message.mode !== 'ask' && message.mode !== 'do') || message.from_turn) return null;
+    const answered = this.db
+      .prepare(
+        `SELECT m.id, m.position, r.run_id, r.updated_at AS replied_at FROM conversation_turns m
+           JOIN conversation_turns r ON r.reply_to = m.id AND r.kind = 'reply'
+          WHERE m.conversation_id = ? AND m.kind = 'message' AND m.status = 'answered' AND m.position < ?
+            AND (m.mode = 'ask') = ?
+          ORDER BY m.position DESC LIMIT 1`,
+      )
+      .get<{ id: string; position: number; run_id: string | null; replied_at: string }>(
+        message.conversation_id,
+        message.position,
+        laneOf(message.mode) === 'ask' ? 1 : 0,
+      );
+    const prev = answered?.run_id ? this.q.findRun(answered.run_id) : undefined;
+    const session = prev?.session_ref;
+    if (!answered || !prev || !session) return null;
+    if (prev.agent_id !== run.agent_id || prev.harness_id !== run.harness_id) return null;
+    const caps = (this.q.findHarness(run.harness_id)?.capabilities ?? {}) as { resume_session?: unknown };
+    if (caps.resume_session !== true) return null;
+    const root = this.q.project(projectId)?.root_path ?? '.';
+    if (!sameCheckoutDir(prev.execution_root ?? root, run.execution_root ?? root)) return null;
+    // A reply written again (after rework, or a later version of a plan) keeps its place in the
+    // conversation, so what was written since is found by when it was written as well.
+    const since = this.db
+      .prepare(
+        `SELECT run_id FROM conversation_turns
+          WHERE conversation_id = ? AND kind = 'reply' AND (position > ? OR updated_at > ?)
+            AND (reply_to IS NULL OR reply_to <> ?)`,
+      )
+      .all<{ run_id: string | null }>(message.conversation_id, answered.position, answered.replied_at, answered.id);
+    const inSession = (runId: string | null): boolean => {
+      const r = runId ? this.q.findRun(runId) : undefined;
+      return r !== undefined && r.harness_id === run.harness_id && r.session_ref === session;
+    };
+    if (!since.every((r) => inSession(r.run_id))) return null;
+    const carried = this.db
+      .prepare('SELECT run_id, task_id FROM task_runs WHERE project_id = ? AND harness_id = ? AND session_ref = ?')
+      .all<{ run_id: string; task_id: string }>(projectId, run.harness_id, session);
+    if (carried.length >= SESSION_TURNS_MAX) return null;
+    if (!carried.every((r) => this.packetPolicyHolds(r.task_id, r.run_id))) return null;
+    const { brief } = splitConversationRecord(task.description);
+    const note = brief ? `${task.summary}\n\n${brief}` : task.summary;
+    return { session, note: note.slice(0, TASK_NOTE_MAX) };
   }
 
   /**
@@ -6582,7 +6903,7 @@ export class FridayState {
       ctx,
       run.harness_id,
       'task.resume',
-      this.startParams(projectId, task, run, agent.role, note.slice(0, 2000)),
+      this.startParams(projectId, task, run, agent.role, note.slice(0, TASK_NOTE_MAX)),
       run.run_id,
     );
     return true;

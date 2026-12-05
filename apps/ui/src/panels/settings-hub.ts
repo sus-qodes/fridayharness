@@ -19,6 +19,7 @@ import { keyWords, plannerWords } from '../model/planner-words.js';
 import { visible } from '../model/text.js';
 import { clearSession } from '../platform/session.js';
 import type { AppContext, Component, DesktopShortcut, NotificationAnswer } from '../shell/context.js';
+import { leaveSettings } from '../shell/context.js';
 import { builtWords, UI_API, UI_VERSION, versionWords } from '../shell/version.js';
 import type { Prefs } from '../store/state.js';
 import { button, h, replace, setText } from '../ui/dom.js';
@@ -251,7 +252,10 @@ export function mountSettingsHub(ctx: AppContext): Component {
       button(
         [icon('chevronLeft', 14), cleanText(back.label)],
         () => {
-          ctx.store.patch('ui', { settingsBack: null, activeView: 'canvas', modal: { ...back.modal } });
+          // Back to the dialog, over the work view Settings was opened from (the Chat or the
+          // Canvas): `leaveSettings` is the one rule for where that is.
+          leaveSettings(ctx);
+          ctx.store.patch('ui', { settingsBack: null, modal: { ...back.modal } });
         },
         { class: 'btn btn-ghost hub-back-btn', dataset: { action: 'settings-back' } },
       ),
@@ -847,19 +851,24 @@ export function mountSettingsHub(ctx: AppContext): Component {
         if (native && choice.restart_required) brainCard.append(restart);
         void ctx.api
           .brainCatalog()
-          .then(({ models }) => {
+          .then(({ models, recommended_brain }) => {
             if (life.done) return;
             replace(
               picker,
-              brainPicker(models, choice.saved, async (selected) => {
-                const saved = await ctx.act('Save brain choice', () => ctx.api.saveBrainChoice(selected));
-                if (!saved || life.done) return;
-                if (saved.brain_choice?.restart_required) {
-                  picker.after(note('Brain choice saved. Restart Friday to use it.'));
-                  if (native && !restart.isConnected) picker.after(restart);
-                }
-                ctx.refresh();
-              }),
+              brainPicker(
+                models,
+                choice.saved,
+                async (selected) => {
+                  const saved = await ctx.act('Save brain choice', () => ctx.api.saveBrainChoice(selected));
+                  if (!saved || life.done) return;
+                  if (saved.brain_choice?.restart_required) {
+                    picker.after(note('Brain choice saved. Restart Friday to use it.'));
+                    if (native && !restart.isConnected) picker.after(restart);
+                  }
+                  ctx.refresh();
+                },
+                { recommended: recommended_brain ?? null },
+              ),
             );
           })
           .catch(() => {
@@ -918,7 +927,10 @@ export function mountSettingsHub(ctx: AppContext): Component {
     const personal = h(
       'div',
       { class: 'hub-card' },
-      h('div', { class: 'hub-card-title' }, 'Personal worker preferences'),
+      h('div', { class: 'hub-card-title' }, 'Worker routing'),
+      note(
+        'For each kind of task: what runs it, and what continues the same task when that reaches its quota. Nothing that is charged per use is chosen for you.',
+      ),
     );
     const body = h('div');
     const life = tabTd;
@@ -929,11 +941,12 @@ export function mountSettingsHub(ctx: AppContext): Component {
         const show = (workers: typeof result.workers) =>
           replace(
             body,
+            // A refused save rejects, and the control says why beside its button (no toast: the
+            // reason belongs where the choice was made).
             workerPreferences(workers, catalog.models, async (role, preference) => {
-              const saved = await ctx.act('Save worker preference', () =>
-                ctx.api.saveWorkerPreference(role, preference),
-              );
-              if (saved && !life.done) show(saved.workers);
+              const saved = await ctx.api.saveWorkerPreference(role, preference);
+              ctx.toast({ kind: 'success', text: 'Worker preference saved' });
+              if (saved?.workers && !life.done) show(saved.workers);
             }),
           );
         show(result.workers);

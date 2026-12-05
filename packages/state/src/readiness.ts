@@ -20,7 +20,7 @@ export const AUTHENTICATED_TTL_MS = 7 * 86_400_000;
 export const DOCTOR_TTL_MS = 86_400_000;
 /** A crash, a lost connection, a failed start or a timeout benches the host and model for this long (ADR-0035 §3). */
 export const HOST_FAILURE_BENCH_MS = 10 * 60_000;
-/** A rate limit without a reset time benches the model for this long. */
+/** A rate limit without a reset time benches the model for this long; a used-up quota without one, the host. */
 export const RATE_LIMIT_BENCH_MS = 30 * 60_000;
 
 export type { HostFailure };
@@ -169,10 +169,12 @@ export class ReadinessService {
   /**
    * A host failed an attempt (ADR-0035 §3). A sign-in failure marks the host not signed in until
    * it is seen signed in again or a human clears it; a rate limit benches the model until its reset
-   * time, else 30 minutes; a failed start, a lost connection, a timeout or an unavailable runtime
-   * benches the host and model for 10 minutes. Work failures never reach here. The source names
-   * the attempt (`run:<run_id>`) and the detail starts with the kind, so the next route and the
-   * next attempt's handoff can say what happened.
+   * time, else 30 minutes; a used-up quota benches the whole host for as long (its reset may be days
+   * away), since a sign-in is one quota whatever model it runs (`quotaPool`): the host's other
+   * models would only fail the same way; a failed start, a lost connection, a timeout or an
+   * unavailable runtime benches the host and model for 10 minutes. Work failures never reach here.
+   * The source names the attempt (`run:<run_id>`) and the detail starts with the kind, so the next
+   * route and the next attempt's handoff can say what happened.
    */
   benchWithin(
     ctx: CommandContext,
@@ -195,7 +197,7 @@ export class ReadinessService {
       ]);
     }
     const ms =
-      kind === 'rate_limit'
+      kind === 'rate_limit' || kind === 'quota'
         ? f.failure.retry_after_s
           ? f.failure.retry_after_s * 1000
           : RATE_LIMIT_BENCH_MS
@@ -203,7 +205,7 @@ export class ReadinessService {
     return this.recordWithin(ctx, projectId, [
       {
         host: f.host,
-        model: f.model,
+        model: kind === 'quota' ? null : f.model,
         stage: 'benched',
         status: 'failed',
         source: f.source,
@@ -215,14 +217,15 @@ export class ReadinessService {
 
   /**
    * The host failure an earlier attempt of the task ended with, if any (ADR-0035 §4): the newest
-   * bench or sign-in failure one of its other attempts recorded.
+   * bench or sign-in failure one of its other attempts recorded. A bench of the whole host (a
+   * used-up quota) names no model: the model is the one that attempt ran.
    */
   failoverFrom(projectId: string, taskId: string, runId: string): FailoverFrom | null {
-    const earlier = new Set(
+    const earlier = new Map<string, RunView>(
       this.state.q
         .runs(taskId)
         .filter((r) => r.run_id !== runId)
-        .map((r) => `run:${r.run_id}`),
+        .map((r) => [`run:${r.run_id}`, r]),
     );
     const e = this.state.q
       .readinessEvidence(projectId, { all: true })
@@ -230,14 +233,41 @@ export class ReadinessService {
     if (!e) return null;
     const m = /^([a-z_]+): ([\s\S]*)$/.exec(e.detail ?? '');
     const kind = HostFailureKind.safeParse(m?.[1]);
+    const ran = earlier.get(e.source);
     return {
       run_id: e.source.slice('run:'.length),
       host: e.host,
-      model: e.model,
+      model:
+        e.model ??
+        (kind.success && kind.data === 'quota' ? (ran?.model_observed ?? ran?.model_requested ?? null) : null),
       kind: kind.success ? kind.data : 'transport',
       detail: m ? (m[2] ?? null) : e.detail,
       bench_until: e.expires_at,
+      // Friday's test switch, not the host: its message says so first.
+      ...(m?.[2]?.startsWith('Simulated:') ? { simulated: true } : {}),
     };
+  }
+
+  /**
+   * The host failure each of these attempts ended with, by run id (2026-12-06): the attempt's own
+   * bench or sign-in failure, newest first. An attempt that ended for any other reason (its work
+   * failed, it was stopped, it handed its work in) is not in the map. The Chat says "reached its
+   * quota" of an attempt here, where it said "failed". One query over those attempts' own evidence,
+   * however much else the project recorded since.
+   */
+  endedBy(projectId: string, runIds: readonly string[]): Map<string, HostFailureKind> {
+    const out = new Map<string, HostFailureKind>();
+    if (!runIds.length) return out;
+    for (const e of this.state.q.failedEvidenceOf(
+      projectId,
+      runIds.map((id) => `run:${id}`),
+    )) {
+      const id = e.source.slice('run:'.length);
+      if (out.has(id)) continue;
+      const kind = HostFailureKind.safeParse(/^([a-z_]+): /.exec(e.detail ?? '')?.[1]);
+      out.set(id, kind.success ? kind.data : 'transport');
+    }
+    return out;
   }
 
   /** The loose-rule verdict for one host and model now (ADR-0035 §1). */

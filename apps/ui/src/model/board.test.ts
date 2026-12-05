@@ -27,6 +27,7 @@ import {
   planBarId,
   podId,
   taskCardHeight,
+  taskCardNote,
   taskCardParts,
 } from './board.js';
 
@@ -315,6 +316,28 @@ describe('helpers', () => {
     expect(loose && taskCardParts(b, loose, false).note).toBe('delegation');
     const qa = b.tasks.get(IDS.qa);
     expect(qa && taskCardParts(b, qa, false).badges).toBe(true);
+  });
+
+  it('keeps room for the board’s note on a started task too: one held for its tool’s quota', () => {
+    const b = deriveBoard(makeScenario());
+    const base = b.tasks.get(IDS.ui);
+    if (!base) throw new Error('the scenario has no such task');
+    const quota = 'Waiting for Claude Code: back at 3:00 pm';
+    const plain = taskCardHeight(taskCardParts(b, { ...base, status: 'HARNESS_LOST', delegation_note: null }, false));
+    // Its worker's session was lost while the task waits for the tool: the card draws the note.
+    const lost = taskCardParts(b, { ...base, status: 'HARNESS_LOST', delegation_note: quota }, false);
+    expect(lost.note).toBe('delegation');
+    expect(taskCardHeight(lost)).toBe(plain + 22);
+    // Held as it stopped, with its worker's last words beside: the card draws the board's note,
+    // one line, not the worker's.
+    const held = { ...base, status: 'WAITING' as const, waiting_note: 'usage limit reached', delegation_note: quota };
+    expect(taskCardNote(held)).toBe('delegation');
+    expect(taskCardParts(b, held, false).note).toBe('delegation');
+    expect(taskCardNote({ ...held, delegation_note: null })).toBe('blocked');
+    expect(taskCardNote({ status: 'READY', waiting_note: null, delegation_note: 'next for claude-1' })).toBe(
+      'delegation',
+    );
+    expect(taskCardNote({ status: 'RUNNING', waiting_note: 'an old note', delegation_note: null })).toBeNull();
   });
 
   it('lists assignable agents: not shadows, not terminated, not the holder', () => {

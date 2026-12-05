@@ -39,6 +39,35 @@ describe('rendering rules (plan FD-20, §6)', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('takes only types from the other Friday packages', () => {
+    // A value from `@friday/protocol` brings zod into the page, and the page's script policy
+    // blocks zod's start-up check: every load then logs an error (2026-12-06). With
+    // `verbatimModuleSyntax`, `import { type A }` still loads the package, so only `import type`
+    // and `export type` pass. A module listed here is one that imports nothing at all.
+    const selfContained: Record<string, string> = { '@friday/sdk/sse': '../../../packages/sdk/src/sse.ts' };
+    for (const [name, file] of Object.entries(selfContained)) {
+      const text = readFileSync(path.join(SRC, file), 'utf8');
+      expect(/^\s*(import|export)\b[^\n]*\bfrom\s/m.test(text), `${name} imports nothing`).toBe(false);
+      expect(/\bimport\s*\(/.test(text), `${name} imports nothing`).toBe(false);
+    }
+    const statement = /\b(import|export)\s+(type\s+)?[^;'"]*?from\s*['"](@friday\/[^'"]+)['"]/g;
+    const bare = /\bimport\s*['"](@friday\/[^'"]+)['"]/g;
+    const dynamic = /\bimport\(\s*['"](@friday\/[^'"]+)['"]\s*\)(\.(?!then\b|catch\b|finally\b)[A-Za-z_$])?/g;
+    const offenders: string[] = [];
+    for (const file of sourceFiles(SRC)) {
+      const where = path.relative(SRC, file).replaceAll('\\', '/');
+      if (where.startsWith('test/') || /(^|\/)test-support\.ts$/.test(where)) continue;
+      const text = readFileSync(file, 'utf8');
+      for (const m of text.matchAll(statement)) {
+        if (!m[2] && !Object.hasOwn(selfContained, m[3] ?? '')) offenders.push(`${where}: ${m[0].split('\n')[0]}`);
+      }
+      for (const m of text.matchAll(bare)) offenders.push(`${where}: ${m[0]}`);
+      // `import('@friday/protocol').Name` in a type position is erased; a loaded module is not.
+      for (const m of text.matchAll(dynamic)) if (!m[2]) offenders.push(`${where}: ${m[0]}`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('renders hostile strings as text', () => {
     const hostile = '<img src=x onerror="alert(1)"></script><b>bold</b>';
     const el = h('div', { class: 'card' }, hostile, h('span', null, hostile));

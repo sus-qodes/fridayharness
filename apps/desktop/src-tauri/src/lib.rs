@@ -22,7 +22,7 @@ mod shortcuts;
 mod tray;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -60,6 +60,10 @@ pub struct DaemonStatus {
 
 pub struct AppState {
     project: RwLock<Option<daemon::Project>>,
+    /// The project session: counts the projects opened in this run (`open_session`), so what a
+    /// page or a slow start says about the project before is told from the one that is open.
+    /// Changed only under `project`'s write lock.
+    session: AtomicU64,
     install: Mutex<Option<daemon::Install>>,
     status: Mutex<DaemonStatus>,
     island: Arc<island::Island>,
@@ -79,6 +83,9 @@ pub struct AppState {
     choosing: AtomicBool,
     /// The running daemon is older than Friday's code on disk, and work kept it from restarting.
     outdated: AtomicBool,
+    /// What PC setup allows could not be written where Friday reads it (`pc_setup::sync_grants`):
+    /// the file there is older than the settings, until a write works.
+    grants_stale: AtomicBool,
 }
 
 fn state(app: &AppHandle) -> tauri::State<'_, AppState> {
@@ -87,6 +94,67 @@ fn state(app: &AppHandle) -> tauri::State<'_, AppState> {
 
 fn current_project(app: &AppHandle) -> Result<daemon::Project, CmdError> {
     state(app).project.read().unwrap().clone().ok_or_else(CmdError::no_project)
+}
+
+/// The open project with its session number, read together.
+fn current_session(app: &AppHandle) -> Result<(daemon::Project, u64), CmdError> {
+    let st = state(app);
+    let open = st.project.read().unwrap();
+    open.clone().map(|p| (p, st.session.load(Ordering::SeqCst))).ok_or_else(CmdError::no_project)
+}
+
+/// Whether the project opened as `session` is still the open one.
+fn session_open(app: &AppHandle, session: u64) -> bool {
+    let st = state(app);
+    let open = st.project.read().unwrap();
+    open.is_some() && st.session.load(Ordering::SeqCst) == session
+}
+
+/// Makes `project` the app's project: a new project session begins, with its Friday not ready
+/// yet. The status is written first and all of it under the project's lock, so nobody reads the
+/// new project beside the old one's "ready".
+fn open_session(app: &AppHandle, project: daemon::Project) {
+    let st = state(app);
+    let mut open = st.project.write().unwrap();
+    store_status(&st, "starting", None);
+    *open = Some(project);
+    st.session.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Decides again where the Notch is (`island::visible`) from what the shell knows now: whether a
+/// project is open, whether its Friday is ready, what its page reported, and the tray's "Show
+/// Notch". Called wherever one of them changes: a project is opened or switched to, the daemon's
+/// status changes, the page reports its first island, the tray's item, the Notch shortcut.
+/// Whether PC setup is finished is not one of them. Never call it holding one of the state's locks.
+fn refresh_notch(app: &AppHandle) {
+    let st = state(app);
+    let settle = st.island.take(|| {
+        let session = st.project.read().unwrap().as_ref().map(|_| st.session.load(Ordering::SeqCst));
+        let ready = st.status.lock().unwrap().state == "ready";
+        let wanted = st.settings.lock().unwrap().show_notch;
+        island::Inputs { session, ready, wanted }
+    });
+    if settle {
+        // The window is moved on the main thread, which owns it: at once when this is it.
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || state(&app2).island.settle(&app2));
+    }
+}
+
+/// The tray's "Show Notch", kept for the next start. The Notch follows it once it may show at all.
+fn set_show_notch(app: &AppHandle, show: bool) {
+    let st = state(app);
+    {
+        let mut s = st.settings.lock().unwrap();
+        if s.show_notch != show {
+            s.show_notch = show;
+            let _ = s.save(&st.config_dir);
+        }
+    }
+    if let Some(items) = st.tray.lock().unwrap().as_ref() {
+        let _ = items.show_notch.set_checked(show);
+    }
+    refresh_notch(app);
 }
 
 fn current_install(app: &AppHandle) -> Result<daemon::Install, CmdError> {
@@ -349,7 +417,7 @@ fn stream_close(app: AppHandle, id: u64) {
 
 #[tauri::command]
 fn project_info(app: AppHandle) -> Result<Value, CmdError> {
-    let p = current_project(&app)?;
+    let (p, session) = current_session(&app)?;
     let d = daemon::read_discovery(&p)?;
     Ok(json!({
         "project_id": p.id,
@@ -358,6 +426,8 @@ fn project_info(app: AppHandle) -> Result<Value, CmdError> {
         "port": d.port,
         "url": format!("http://127.0.0.1:{}", d.port),
         "ui_api": UI_API,
+        // The Notch page sends it back with what it drew (`notch_rect`).
+        "session": session,
     }))
 }
 
@@ -509,15 +579,33 @@ async fn open_project_file(app: AppHandle, kind: String) -> Result<(), CmdError>
 
 // ---- commands: windows ---------------------------------------------------------------------------
 
-/// The island's rectangle in the Notch window's CSS pixels (click-through, island.rs).
+/// The island's rectangle in the Notch window's CSS pixels (click-through, island.rs), with the
+/// project session the page read from `project_info`. The first one of a session says the page
+/// has drawn, which is what lets the Notch on screen; one from the page of a project that is no
+/// longer open is refused, and changes nothing.
 #[tauri::command]
-fn notch_rect(app: AppHandle, window: WebviewWindow, x: f64, y: f64, w: f64, h: f64) -> Result<(), CmdError> {
+fn notch_rect(
+    app: AppHandle,
+    window: WebviewWindow,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    session: Option<u64>,
+) -> Result<(), CmdError> {
     if window.label() != island::LABEL {
         return Err(CmdError::bad_request("only the Notch window reports its island"));
     }
-    let rect = island::Rect::from_page(x, y, w, h).ok_or_else(|| CmdError::bad_request("the rectangle is not finite"))?;
-    state(&app).island.set_rect(&app, rect);
-    Ok(())
+    let rect = island::Rect::from_page(x, y, w, h)
+        .ok_or_else(|| CmdError::bad_request("the rectangle is not finite or has no size"))?;
+    match state(&app).island.report(&app, session, rect) {
+        island::Report::Stale => Err(CmdError::bad_request("that island is not the open project's")),
+        island::Report::First => {
+            refresh_notch(&app);
+            Ok(())
+        }
+        island::Report::Again => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -588,27 +676,58 @@ impl DeepLink {
     }
 }
 
-/// A second launch of the app: open its `--project` when none is open, or say which one is.
-fn second_launch(app: &AppHandle, argv: Vec<String>) {
-    if let Some(dir) = project_arg(&argv) {
-        let open = state(app).project.read().unwrap().clone();
-        let app2 = app.clone();
-        match open {
-            None => {
-                std::thread::spawn(move || boot(app2, Some(dir), true));
-            }
-            Some(p) => {
-                let wanted = std::fs::canonicalize(&dir).unwrap_or(dir);
-                let inside = wanted.to_string_lossy().to_lowercase().starts_with(&p.root.to_string_lossy().to_lowercase());
-                if !inside {
-                    // Another project: opened here, after the same question as the tray's item.
-                    std::thread::spawn(move || switch_project(&app2, Some(wanted)));
-                    return;
-                }
+/// Whether a folder belongs to the project at `root`: the root itself or a folder inside it.
+/// Whole folder names are compared (`C:\app2` is not inside `C:\app`), without case on Windows,
+/// and whichever separators either path is written with or ends in.
+fn in_project(wanted: &std::path::Path, root: &std::path::Path) -> bool {
+    let norm = |p: &std::path::Path| {
+        let text = daemon::strip_verbatim(&p.to_string_lossy()).replace('/', "\\");
+        let text = text.trim_end_matches('\\').to_string();
+        if cfg!(windows) { text.to_lowercase() } else { text }
+    };
+    let (wanted, root) = (norm(wanted), norm(root));
+    !root.is_empty() && wanted.strip_prefix(&root).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
+/// What a second launch of the app does.
+#[derive(Debug, PartialEq)]
+enum Relaunch {
+    /// No project is open: its `--project` is opened directly, PC setup finished or not.
+    Open(PathBuf),
+    /// Another project is open: this one takes its place, after the same question as the tray's item.
+    Switch(PathBuf),
+    /// No folder was named, or one of the open project: the Studio is shown.
+    Show,
+}
+
+fn relaunch(wanted: Option<PathBuf>, open: Option<&std::path::Path>) -> Relaunch {
+    match (wanted, open) {
+        (None, _) => Relaunch::Show,
+        (Some(dir), None) => Relaunch::Open(dir),
+        (Some(dir), Some(root)) => {
+            let real = daemon::real_path(&dir);
+            if in_project(&real, root) {
+                Relaunch::Show
+            } else {
+                Relaunch::Switch(real)
             }
         }
     }
-    show_studio_window(app, None);
+}
+
+/// A second launch of the app: open its `--project` when none is open, or say which one is.
+fn second_launch(app: &AppHandle, argv: Vec<String>) {
+    let open = state(app).project.read().unwrap().as_ref().map(|p| p.root.clone());
+    let app2 = app.clone();
+    match relaunch(project_arg(&argv), open.as_deref()) {
+        Relaunch::Open(dir) => {
+            std::thread::spawn(move || boot(app2, Some(dir), true));
+        }
+        Relaunch::Switch(dir) => {
+            std::thread::spawn(move || switch_project(&app2, Some(dir)));
+        }
+        Relaunch::Show => show_studio_window(app, None),
+    }
 }
 
 /// Shows and focuses the Studio and sends it `studio-deeplink` with the target.
@@ -926,10 +1045,43 @@ fn set_autostart(enabled: bool) -> Result<bool, CmdError> {
 
 // ---- lifecycle -----------------------------------------------------------------------------------
 
-fn set_status(app: &AppHandle, state_name: &'static str, message: Option<String>) {
-    let outdated = state_name == "ready" && state(app).outdated.load(Ordering::SeqCst);
+/// Writes the daemon's status down; `tell_status` says it.
+fn store_status(st: &AppState, state_name: &'static str, message: Option<String>) -> DaemonStatus {
+    let outdated = state_name == "ready" && st.outdated.load(Ordering::SeqCst);
     let status = DaemonStatus { state: state_name, message, outdated };
-    *state(app).status.lock().unwrap() = status.clone();
+    *st.status.lock().unwrap() = status.clone();
+    status
+}
+
+fn set_status(app: &AppHandle, state_name: &'static str, message: Option<String>) {
+    let status = store_status(&state(app), state_name, message);
+    tell_status(app, status);
+}
+
+/// What a start says, as it begins and as it ends, for the project opened as `session`. A start
+/// can take half a minute, and its "Friday did not start" dialog can stay open for as long as its
+/// person likes: another project may have been opened meanwhile. Then nothing is said (false), so
+/// the project that is open now never reads as starting, ready or failed on the word of the one
+/// before. Every status a start loop writes goes through here (`a_start_speaks_only_for_its_own_session`).
+fn set_status_of(app: &AppHandle, session: u64, state_name: &'static str, message: Option<String>) -> bool {
+    let st = state(app);
+    let status = {
+        // `open_session` changes the project under this lock: it cannot come in between.
+        let _open = st.project.read().unwrap();
+        if st.session.load(Ordering::SeqCst) != session {
+            return false;
+        }
+        store_status(&st, state_name, message)
+    };
+    tell_status(app, status);
+    true
+}
+
+/// The tray's line, the Notch's place and both pages follow the status.
+fn tell_status(app: &AppHandle, status: DaemonStatus) {
+    let state_name = status.state;
+    // Before the pages hear of it: a Notch that may not show is off-screen by then.
+    refresh_notch(app);
     let line = match state_name {
         "ready" => None,
         "starting" => Some("Starting Friday…".to_string()),
@@ -1198,15 +1350,22 @@ fn ensure_install(app: &AppHandle) -> Option<daemon::Install> {
 
 /// Starts the daemon when none answers; on failure shows the CLI's output and offers checks.
 fn ensure_daemon(app: &AppHandle) {
-    let Ok(project) = current_project(app) else { return };
+    let Ok((project, session)) = current_session(app) else { return };
     let Some(install) = ensure_install(app) else {
-        set_status(app, "failed", Some("Friday's install was not found".into()));
+        set_status_of(app, session, "failed", Some("Friday's install was not found".into()));
         return;
     };
     loop {
         let result = {
             let st = state(app);
             let _one = st.lifecycle.lock().unwrap();
+            // Another project was opened since (this loop may come back from its own "Start again"
+            // long after): the open project's flags, status and Friday are not this start's to
+            // touch, and nothing is started for a project that is no longer open. A switch takes
+            // the same lock, so the answer holds until this turn of the loop is done.
+            if !session_open(app, session) {
+                return;
+            }
             st.stopping.store(false, Ordering::SeqCst);
             st.outdated.store(false, Ordering::SeqCst);
             if daemon::running(&project).is_some() {
@@ -1214,7 +1373,7 @@ fn ensure_daemon(app: &AppHandle) {
                 // be interrupted, else said, and restarted by the watchdog once the work is done.
                 if daemon::outdated(daemon::started_at(&project), daemon::code_built_at(&install)) {
                     if work_in_progress(&project) == Some(0) {
-                        restart_updated(app, &project, &install)
+                        restart_updated(app, session, &project, &install)
                     } else {
                         st.outdated.store(true, Ordering::SeqCst);
                         Ok(())
@@ -1223,18 +1382,23 @@ fn ensure_daemon(app: &AppHandle) {
                     Ok(())
                 }
             } else {
-                set_status(app, "starting", None);
+                if !set_status_of(app, session, "starting", None) {
+                    return;
+                }
                 daemon::start(&project, &install).map(|_| ())
             }
         };
         match result {
             Ok(()) => {
                 refresh_name(app, &project);
-                set_status(app, "ready", None);
+                set_status_of(app, session, "ready", None);
                 return;
             }
             Err(f) => {
-                set_status(app, "failed", Some(failure_line(&f)));
+                // Another project was opened while this one started: its own start speaks now.
+                if !set_status_of(app, session, "failed", Some(failure_line(&f))) {
+                    return;
+                }
                 let tail: Vec<String> = f.log_tail.iter().rev().take(15).rev().map(|l| visible(l)).collect();
                 let text = format!(
                     "{}\n\nThe last lines of {}:\n{}\n\nRun Friday's checks, or start it again?",
@@ -1262,15 +1426,20 @@ fn work_in_progress(project: &daemon::Project) -> Option<usize> {
         .map(|v| daemon::work_in_progress(&v))
 }
 
-/// Stops a daemon that runs older code and starts the one now on disk; called under `lifecycle`.
+/// Stops a daemon that runs older code and starts the one now on disk; called under `lifecycle`,
+/// for the project opened as `session`. When another project is open by now, nothing is said and
+/// nothing is restarted: that project's Friday keeps running as it is.
 fn restart_updated(
     app: &AppHandle,
+    session: u64,
     project: &daemon::Project,
     install: &daemon::Install,
 ) -> Result<(), daemon::StartFailure> {
     let st = state(app);
+    if !set_status_of(app, session, "starting", Some("Friday was updated: starting the new version".into())) {
+        return Ok(());
+    }
     st.stopping.store(true, Ordering::SeqCst);
-    set_status(app, "starting", Some("Friday was updated: starting the new version".into()));
     st.streams.close_all();
     let stopped = daemon::stop(project);
     st.stopping.store(false, Ordering::SeqCst);
@@ -1329,7 +1498,8 @@ fn refresh_name(app: &AppHandle, project: &daemon::Project) {
     let raw = format!("{}{}", routes::PREFIX, project.id);
     if let Ok(v) = proxy::send(project, Gate::Shell, &request("GET", &raw, None, Duration::from_secs(10))) {
         if let Some(name) = v.get("name").and_then(Value::as_str) {
-            if let Some(p) = state(app).project.write().unwrap().as_mut() {
+            // Still that project: another one opened meanwhile keeps its own name.
+            if let Some(p) = state(app).project.write().unwrap().as_mut().filter(|p| p.root == project.root) {
                 p.name = name.chars().take(200).collect();
             }
         }
@@ -1373,7 +1543,7 @@ fn spawn_watchdog(app: AppHandle) {
             if st.status.lock().unwrap().state != "ready" || st.stopping.load(Ordering::SeqCst) {
                 continue;
             }
-            let Ok(p) = current_project(&app) else { continue };
+            let Ok((p, session)) = current_session(&app) else { continue };
             let alive = daemon::read_discovery(&p).is_ok_and(|d| platform_windows::pid_alive(d.pid));
             if !alive {
                 set_status(&app, "stopped", Some("Friday stopped. Use Restart Friday in the tray to start it again.".into()));
@@ -1382,28 +1552,29 @@ fn spawn_watchdog(app: AppHandle) {
             // A daemon left on old code because work was in progress: restarted with the new one
             // as soon as nothing would be interrupted, looked at every 30 seconds (2026-11-19).
             if ticks % 10 == 0 && st.outdated.load(Ordering::SeqCst) && work_in_progress(&p) == Some(0) {
-                restart_when_idle(&app, &p);
+                restart_when_idle(&app, &p, session);
             }
         }
     });
 }
 
 /// The watchdog's restart of an outdated daemon, one lifecycle step like any other.
-fn restart_when_idle(app: &AppHandle, project: &daemon::Project) {
+fn restart_when_idle(app: &AppHandle, project: &daemon::Project, session: u64) {
     let Some(install) = state(app).install.lock().unwrap().clone() else { return };
     let result = {
         let st = state(app);
         let _one = st.lifecycle.lock().unwrap();
-        // Looked at again under the lock: a restart from the page may have been first.
-        if !st.outdated.swap(false, Ordering::SeqCst) {
+        // Looked at again under the lock: another project may have been opened while the board
+        // was read (its flags are its own), and a restart from the page may have been first.
+        if !session_open(app, session) || !st.outdated.swap(false, Ordering::SeqCst) {
             return;
         }
-        restart_updated(app, project, &install)
+        restart_updated(app, session, project, &install)
     };
     match result {
-        Ok(()) => set_status(app, "ready", None),
-        Err(f) => set_status(app, "failed", Some(failure_line(&f))),
-    }
+        Ok(()) => set_status_of(app, session, "ready", None),
+        Err(f) => set_status_of(app, session, "failed", Some(failure_line(&f))),
+    };
 }
 
 /// Opens a project from Home or a shortcut. Sign-in startup can start it in the tray.
@@ -1414,7 +1585,6 @@ fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool) {
     let chosen = choose_project(&app, initial);
     let Some(project) = chosen else {
         set_status(&app, "no_project", None);
-        state(&app).island.set_held(&app, true);
         state(&app).choosing.store(false, Ordering::SeqCst);
         if show {
             show_studio_window(&app, None);
@@ -1424,10 +1594,10 @@ fn boot(app: AppHandle, initial: Option<PathBuf>, show: bool) {
         adopt_install_quietly(&app);
         return;
     };
-    *state(&app).project.write().unwrap() = Some(project);
+    open_session(&app, project);
+    // A project is open. The Notch still waits off-screen, until this project's Friday is ready
+    // and its page has drawn (`refresh_notch`, which every status change calls).
     set_status(&app, "starting", None);
-    // A project is open: the Notch may come on screen (as the tray says), drawn once Friday is ready.
-    state(&app).island.set_held(&app, false);
     state(&app).choosing.store(false, Ordering::SeqCst);
     if show {
         show_studio_window(&app, None);
@@ -1507,16 +1677,17 @@ fn switch_project(app: &AppHandle, initial: Option<PathBuf>) {
         // again between its streams ending and the new one taking its place.
         let _one = st.lifecycle.lock().unwrap();
         st.streams.close_all();
-        *st.project.write().unwrap() = Some(new);
+        open_session(app, new);
         st.paused.store(false, Ordering::SeqCst);
         if let Some(items) = st.tray.lock().unwrap().as_ref() {
             let _ = items.pause.set_text("Pause");
         }
     }
-    set_status(app, "starting", None);
     // Both windows hold the old project's board: they load again, and find the new one. The
-    // Notch's old island is forgotten first, so neither the mouse nor the shortcut acts on it.
-    st.island.page_reloads(app);
+    // Notch's old island is forgotten first and its window goes off-screen (`refresh_notch`, on
+    // this status), so neither the mouse nor the shortcut acts on it, and whatever the old page
+    // still reports is refused: only the new project's page brings the Notch back.
+    set_status(app, "starting", None);
     let _ = app.emit("project-changed", json!({}));
     show_studio_window(app, None);
     ensure_daemon(app);
@@ -1534,15 +1705,10 @@ pub(crate) fn on_tray_menu(app: &AppHandle, id: &str) {
     let app = app.clone();
     match id {
         "show_notch" => {
-            let st = state(&app);
-            let show = st.island.is_parked();
-            st.island.set_parked(&app, !show);
-            if let Some(items) = st.tray.lock().unwrap().as_ref() {
-                let _ = items.show_notch.set_checked(show);
-            }
-            let mut s = st.settings.lock().unwrap();
-            s.show_notch = show;
-            let _ = s.save(&st.config_dir);
+            // The saved choice is what the item turns over: with no project open the Notch is
+            // off-screen either way, and the choice is kept for when one is.
+            let show = !state(&app).settings.lock().unwrap().show_notch;
+            set_show_notch(&app, show);
         }
         "studio" => show_studio_window(&app, None),
         "settings" => show_studio_window(&app, Some(DeepLink { panel: Some("settings".into()), ..Default::default() })),
@@ -1627,15 +1793,14 @@ fn on_shortcut(app: &AppHandle, id: &str) {
         "studio" => show_studio_window(app, None),
         "notch" => {
             let st = state(app);
-            // Nothing is drawn yet (no project open, Friday starting, the page loading again): the
-            // Studio shows why, instead of an empty window taking the keyboard.
-            if !st.island.has_drawn() {
+            // Not yet (no project open, Friday starting or failed, the page loading again): the
+            // Studio shows why, instead of an empty window coming up and taking the keyboard.
+            if !island::shortcut_opens(st.island.gate()) {
                 show_studio_window(app, None);
                 return;
             }
-            if st.island.is_parked() {
-                st.island.set_parked(app, false);
-            }
+            // Asking for the Notch turns the tray's "Show Notch" on, as ticking it does.
+            set_show_notch(app, true);
             st.island.set_keyboard(app, true);
             let _ = app.emit_to(island::LABEL, "notch-open", json!({ "focus": true }));
         }
@@ -1761,8 +1926,21 @@ pub fn run() {
             set_autostart,
         ])
         .setup(move |app| {
-            let config_dir = app.path().app_config_dir()?;
+            let config_dir = match settings::config_dir_override(&|name| std::env::var_os(name)) {
+                Some(dir) => dir,
+                None => app.path().app_config_dir()?,
+            };
             let settings = settings::Settings::load(&config_dir);
+            // What PC setup allows, where a project's Friday reads it: written again at each start,
+            // so the file follows desktop.json even when it was lost or the state folder is new.
+            // No page is there to tell when this fails: it is kept, and PC setup's storage check
+            // says so and writes it again (`pc_setup_checks`).
+            let grants_stale = AtomicBool::new(false);
+            let now = std::time::SystemTime::now();
+            if let Err(e) = pc_setup::sync_grants(&grants_stale, &daemon::state_dir(), &settings.pc_setup, now) {
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr(), "friday-desktop: what PC setup allows was not written: {e}");
+            }
             // An ordinary launch starts at Home. Sign-in startup may still resume a saved project.
             let startup_project = initial.clone().or_else(|| {
                 (!show).then(|| settings.last_project.clone()).flatten().filter(|p| p.is_dir())
@@ -1777,6 +1955,7 @@ pub fn run() {
             app.manage(ask::Waiting::default());
             app.manage(AppState {
                 project: RwLock::new(None),
+                session: AtomicU64::new(0),
                 install: Mutex::new(None),
                 status: Mutex::new(DaemonStatus {
                     state: if startup_project.is_some() { "starting" } else { "no_project" },
@@ -1796,6 +1975,7 @@ pub fn run() {
                 stopping: AtomicBool::new(false),
                 choosing: AtomicBool::new(false),
                 outdated: AtomicBool::new(false),
+                grants_stale,
             });
             create_windows(app)?;
             let handle = app.handle().clone();
@@ -1803,10 +1983,11 @@ pub fn run() {
                 platform_windows::keep_tool_window(platform_windows::raw_hwnd(&notch));
                 let _ = notch.set_ignore_cursor_events(true);
             }
-            // Home and PC setup have no Notch: the window waits off-screen until a project opens
-            // (a black box over the Studio before, 2026-12-04).
-            island.set_held(&handle, startup_project.is_none());
-            island.set_parked(&handle, !show_notch);
+            // No project is open yet, so the window waits off-screen whatever the tray says: it
+            // comes on screen only when a project's Friday is ready and its page has drawn (an
+            // empty window was a black box over the Studio before, 2026-12-04).
+            refresh_notch(&handle);
+            island.place(&handle);
             island.spawn_poll(handle.clone());
             let items = tray::build(&handle, show_notch)?;
             *state(&handle).tray.lock().unwrap() = Some(items);
@@ -2027,6 +2208,108 @@ mod tests {
         // A folder that exists is the same through its real path.
         let here = std::env::temp_dir();
         assert!(same_root(&here, &here.join(".")));
+    }
+
+    // The folder a second launch names was compared with the open project's as text, with no
+    // boundary between folder names: `C:\work\shop2` read as inside `C:\work\shop` (2026-12-05).
+    #[test]
+    fn a_folder_belongs_to_the_open_project_by_whole_folder_names() {
+        use std::path::Path;
+        let inside = |wanted: &str, root: &str| in_project(Path::new(wanted), Path::new(root));
+        // The root itself, and folders inside it.
+        assert!(inside(r"C:\app", r"C:\app"));
+        assert!(inside(r"C:\app\src", r"C:\app"));
+        assert!(inside(r"C:\app\src\deep\er", r"C:\app"));
+        // A neighbour whose name begins the same is another folder.
+        assert!(!inside(r"C:\app2", r"C:\app"));
+        assert!(!inside(r"C:\app-old\src", r"C:\app"));
+        assert!(!inside(r"C:\application", r"C:\app"));
+        assert!(!inside(r"C:\work\shop2", r"C:\work\shop"));
+        // The folder above, a shorter name, another drive.
+        assert!(!inside(r"C:\", r"C:\app"));
+        assert!(!inside(r"C:\ap", r"C:\app"));
+        assert!(!inside(r"D:\app", r"C:\app"));
+        // Without case, as Windows compares names.
+        assert!(inside(r"c:\APP\Src", r"C:\app"));
+        assert!(inside(r"C:\app", r"c:\APP"));
+        // A separator at the end of either changes nothing, nor do several.
+        assert!(inside(r"C:\app\", r"C:\app"));
+        assert!(inside(r"C:\app", r"C:\app\"));
+        assert!(inside(r"C:\app\src\", r"C:\app\\"));
+        assert!(!inside(r"C:\app2\", r"C:\app\"));
+        // Either separator, and the long form Windows gives a real path.
+        assert!(inside("C:/app/src", r"C:\app"));
+        assert!(inside(r"C:\app\src", "C:/app/"));
+        assert!(!inside("C:/app2", "C:/app"));
+        assert!(inside(r"\\?\C:\app\src", r"C:\app"));
+        assert!(!inside(r"\\?\C:\app2", r"C:\app"));
+        // A project that is a whole drive holds every folder of it.
+        assert!(inside(r"D:\x", r"D:\"));
+        assert!(!inside(r"C:\x", r"D:\"));
+        // No root holds nothing.
+        assert!(!inside(r"C:\app", ""));
+    }
+
+    #[test]
+    fn a_second_launch_opens_its_project_switches_to_it_or_shows_the_studio() {
+        // Folders that do not exist: they are compared as written.
+        let shop = PathBuf::from(r"Z:\friday-test\shop");
+        let wanted = |dir: &str| Some(PathBuf::from(dir));
+        // No folder named: the Studio, whatever is open.
+        assert_eq!(relaunch(None, None), Relaunch::Show);
+        assert_eq!(relaunch(None, Some(&shop)), Relaunch::Show);
+        // A project shortcut with nothing open opens its project directly. Nothing else is asked
+        // here: not whether PC setup is finished.
+        assert_eq!(relaunch(wanted(r"Z:\friday-test\shop"), None), Relaunch::Open(shop.clone()));
+        // The open project again, or a folder inside it: the Studio.
+        assert_eq!(relaunch(wanted(r"z:\Friday-Test\SHOP\"), Some(&shop)), Relaunch::Show);
+        assert_eq!(relaunch(wanted(r"Z:\friday-test\shop\src"), Some(&shop)), Relaunch::Show);
+        assert_eq!(relaunch(wanted(r"Z:\friday-test\shop\src\..\lib"), Some(&shop)), Relaunch::Show);
+        // Another project, one whose name only begins the same included: it takes the open one's place.
+        assert_eq!(
+            relaunch(wanted(r"Z:\friday-test\shop2"), Some(&shop)),
+            Relaunch::Switch(PathBuf::from(r"Z:\friday-test\shop2"))
+        );
+        assert_eq!(
+            relaunch(wanted(r"Z:\friday-test\shop\..\other"), Some(&shop)),
+            Relaunch::Switch(PathBuf::from(r"Z:\friday-test\other"))
+        );
+        let above = PathBuf::from(r"Z:\friday-test");
+        assert_eq!(relaunch(Some(above.clone()), Some(&shop)), Relaunch::Switch(above));
+        // A folder that exists is compared through its real path.
+        let here = daemon::real_path(&std::env::temp_dir());
+        assert_eq!(relaunch(Some(here.join(".")), Some(&here)), Relaunch::Show);
+    }
+
+    // A start loop outlives a project switch (its dialog stays open, its start takes half a
+    // minute). An unchecked `set_status` in one of them wrote "starting" over the open project's
+    // "ready", and nothing put it back: the watchdog only watches "ready". The functions take the
+    // app's handle, so the rule is checked in their source: every status they write names its session.
+    #[test]
+    fn a_start_speaks_only_for_its_own_session() {
+        let source = include_str!("lib.rs");
+        for name in ["ensure_daemon", "restart_updated", "restart_when_idle"] {
+            let start = source.find(&format!("\nfn {name}(")).unwrap_or_else(|| panic!("{name} is gone"));
+            let body = &source[start..];
+            let body = &body[..body.find("\n}\n").expect("the end of the function")];
+            assert!(!body.contains("set_status("), "{name} writes a status without its session");
+            assert!(body.contains("set_status_of(app, session,"), "{name} no longer says how it went");
+            assert!(body.contains("session"), "{name} no longer knows its session");
+        }
+        // The two loops look at the session under the lifecycle lock before they touch anything.
+        for name in ["ensure_daemon", "restart_when_idle"] {
+            let start = source.find(&format!("\nfn {name}(")).unwrap();
+            let body = &source[start..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let locked = body.find("lifecycle.lock()").expect("the lifecycle lock");
+            let checked = body.find("session_open(app, session)").expect("the session check");
+            assert!(locked < checked, "{name} checks its session before it holds the lock");
+            for flag in ["st.stopping.store", "st.outdated.s"] {
+                if let Some(at) = body.find(flag) {
+                    assert!(checked < at, "{name} touches {flag} before it checked its session");
+                }
+            }
+        }
     }
 
     #[test]

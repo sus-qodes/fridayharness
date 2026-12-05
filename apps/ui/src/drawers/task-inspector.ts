@@ -17,15 +17,17 @@ import type {
   TaskView,
   VerificationView,
 } from '@friday/protocol';
-import { modelName } from '../model/models.js';
+import { openGoalConversation } from '../chat/index.js';
+import { hostLabel, modelName } from '../model/models.js';
 import {
   CHECK_WORDS,
+  hasStarted,
   MERGE_WORDS,
-  notStartedText,
   PRIORITY,
   RISK,
   TASK_KIND,
   WAITING_REASON,
+  waitNoteText,
   wordsFor,
 } from '../model/status.js';
 import { visible } from '../model/text.js';
@@ -88,7 +90,7 @@ export function inspectorActions(
 }
 
 type InspectedTask = TaskView &
-  Partial<Pick<SnapshotTask, 'agent_key' | 'waiting_note' | 'delegation_note' | 'waits_for' | 'why'>>;
+  Partial<Pick<SnapshotTask, 'agent_key' | 'waiting_note' | 'delegation_note' | 'waits_for' | 'why' | 'tool_calls'>>;
 
 /**
  * Why the task went to its agent and runs on its model (2026-11-18): "Why claude-1: the best fit of
@@ -101,6 +103,88 @@ export function whyLine(why: SnapshotTask['why']): string | null {
   if (why.agent && why.agent_key) parts.push(`Why ${cleanText(why.agent_key)}: ${why.agent}.`);
   if (why.model && why.model_reason) parts.push(`Why ${modelName(why.model)}: ${why.model_reason}.`);
   return parts.length ? parts.join(' ') : null;
+}
+
+/**
+ * What continues a task when its worker reaches its quota, as frozen on its routing decision
+ * (2026-12-05, docs/ONBOARDING.md "When a worker reaches its quota"). Absent from a decision made
+ * before the pair was recorded.
+ */
+export type QuotaFallback =
+  | { kind: 'route'; model: string; connection: string; effort?: string | null; metered?: boolean }
+  | { kind: 'wait' }
+  | { kind: 'none'; reason?: string | null };
+
+/** The part of a routing decision the inspector reads (`GET routing/explain/:tid`). */
+interface RoutedDecision {
+  run_id?: string | null;
+  model?: string | null;
+  selected_harness?: string | null;
+  effort?: string | null;
+  /** A `QuotaFallback`; read as unknown, since a decision of an older Friday carries none. */
+  quota_fallback?: unknown;
+}
+
+interface RoutingExplain {
+  dry_run?: RoutedDecision | null;
+  decisions?: RoutedDecision[] | null;
+}
+
+/** The frozen pair of a task, in words; null when its decision names none. */
+export interface RoutingPair {
+  primary: string | null;
+  fallback: string;
+  /** Why there is no fallback, in the resolver's words; empty otherwise. */
+  reason: string;
+  /** Work on the fallback is charged per use (a route its person named). */
+  charged: boolean;
+  /** True while no attempt has been routed: the pair is what would be frozen now. */
+  preview: boolean;
+}
+
+function routeWords(
+  model: string | null | undefined,
+  connection: string | null | undefined,
+  effort: unknown,
+): string | null {
+  if (!model && !connection) return null;
+  const parts = [model ? modelName(model) : null, connection ? hostLabel(connection) : null];
+  parts.push(typeof effort === 'string' && effort ? `${effort} effort` : null);
+  return parts.filter((x): x is string => !!x).join(' · ');
+}
+
+function isFallback(value: unknown): value is QuotaFallback {
+  const kind = (value as { kind?: unknown } | null | undefined)?.kind;
+  return kind === 'route' || kind === 'wait' || kind === 'none';
+}
+
+/**
+ * The pair the inspector shows: the one frozen on the decision of the task's current attempt (else
+ * of its newest decision), else the one routing would freeze now. Null when none carries a pair,
+ * which is every answer of a Friday that does not record it yet.
+ */
+export function routingPair(explain: RoutingExplain | null | undefined, runId: string | null): RoutingPair | null {
+  const decisions = Array.isArray(explain?.decisions) ? explain.decisions : [];
+  const frozen = (runId ? decisions.find((d) => d?.run_id === runId) : undefined) ?? decisions[0] ?? null;
+  const preview = !frozen;
+  const decision = frozen ?? explain?.dry_run ?? null;
+  const fallback = decision?.quota_fallback;
+  if (!decision || !isFallback(fallback)) return null;
+  const primary = routeWords(decision.model, decision.selected_harness, decision.effort);
+  if (fallback.kind === 'wait') {
+    return { primary, fallback: 'Wait for primary', reason: '', charged: false, preview };
+  }
+  if (fallback.kind === 'none') {
+    const reason = typeof fallback.reason === 'string' ? fallback.reason : '';
+    return { primary, fallback: 'No fallback available', reason, charged: false, preview };
+  }
+  return {
+    primary,
+    fallback: routeWords(fallback.model, fallback.connection, fallback.effort) ?? 'No fallback available',
+    reason: '',
+    charged: fallback.metered === true,
+    preview,
+  };
 }
 
 interface View {
@@ -289,7 +373,70 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
           break;
       }
     }
+    // The conversation its goal belongs to (2026-12-05): every goal has one, made on first use.
+    const goalId = v.task.goal_id;
+    if (goalId) {
+      buttons.push(
+        button('Open conversation', () => void openGoalConversation(ctx, goalId), {
+          class: 'btn btn-ghost',
+          dataset: { action: 'open-conversation' },
+        }),
+      );
+    }
     return h('div', { class: 'dr-actions row-wrap' }, buttons);
+  }
+
+  /**
+   * The task's frozen pair: what runs it and what continues on a quota. Read once per attempt (a
+   * new attempt freezes a new decision); the heading shows only when a decision names a pair.
+   */
+  const routingBox = section('Worker routing');
+  routingBox.hidden = true;
+  routingBox.dataset.role = 'routing-pair';
+  let routingFor: string | null = null;
+  function routingSection(v: View): HTMLElement {
+    const runId = v.run?.run_id ?? null;
+    const key = runId ?? 'none';
+    if (routingFor === key) return routingBox;
+    routingFor = key;
+    ctx.api.get<RoutingExplain>(`/routing/explain/${encodeURIComponent(id)}`).then(
+      (r) => {
+        if (destroyed || routingFor !== key) return;
+        const pair = routingPair(r, runId);
+        routingBox.hidden = !pair;
+        if (!pair) return;
+        const title = routingBox.firstElementChild;
+        routingBox.replaceChildren(
+          ...(title ? [title] : []),
+          facts([
+            ['Primary', pair.primary ?? '—'],
+            [
+              'Fallback on quota',
+              h(
+                'span',
+                { dataset: { role: 'quota-fallback' } },
+                pair.fallback,
+                pair.charged ? [' ', badge('Charged per use', 'warn')] : null,
+                pair.reason ? h('span', { class: 'muted' }, ` · ${cleanText(pair.reason)}`) : null,
+              ),
+            ],
+          ]),
+          h(
+            'p',
+            { class: 'dr-text muted' },
+            pair.preview
+              ? 'What Friday would use if this task started now.'
+              : 'Fixed when this attempt started: a later change in Settings applies to the next task.',
+          ),
+        );
+      },
+      () => {
+        // Routing did not answer: the pair is a detail, and the heading stays away. Asked again
+        // with the next attempt, or when the drawer opens again.
+        if (routingFor === key) routingFor = null;
+      },
+    );
+    return routingBox;
   }
 
   async function cancel(v: View): Promise<void> {
@@ -452,7 +599,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                   'Copy folder path',
                   () => {
                     void ctx.platform.copy(prepared.path).then((copied) => {
-                      if (copied) ctx.toast({ kind: 'success', text: 'Worktree path copied' });
+                      if (copied) ctx.toast({ kind: 'success', text: 'Folder path copied' });
                     });
                   },
                   { class: 'btn' },
@@ -461,10 +608,19 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                 ? prepareWorktreeButton()
                 : button('Project setup', () => openDrawer(ctx, { kind: 'project-setup' }), { class: 'btn' }),
           )
-        : (t.status === 'READY' || t.status === 'PROPOSED') && t.delegation_note
-          ? h('div', { class: 'dr-banner', role: 'note' }, truncate(notStartedText(cleanText(t.delegation_note)), 400))
+        : t.delegation_note
+          ? h(
+              'div',
+              { class: 'dr-banner', role: 'note', dataset: { waits: t.waits_for ?? 'other' } },
+              // "Not started yet" is said of a task that never ran. One held for its tool's quota
+              // ("Waiting for Claude Code: back at 3:00 pm"), or free again with work behind it
+              // (on its way to the worker that continues it), says its note by itself, as its
+              // card does (`waitNoteText`).
+              truncate(waitNoteText(t, cleanText(t.delegation_note), hasStarted(t, v.run)), 400),
+            )
           : null,
       whyLine(t.why) ? h('p', { class: 'dr-why muted', dataset: { role: 'why' } }, whyLine(t.why)) : null,
+      routingSection(v),
       section(
         'Description',
         t.description ? h('p', { class: 'dr-text dr-prewrap' }, cleanText(t.description)) : empty('No description.'),
@@ -531,11 +687,12 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
 
   function prepareWorktreeButton(): HTMLButtonElement {
     const prepare = button(
-      'Prepare worktree',
+      // The name the board's note gives it ("press “Prepare its own copy”", `worktreeBlock`).
+      'Prepare its own copy',
       () => {
         prepare.disabled = true;
         void ctx
-          .act('Prepare worktree', () => ctx.api.createWorktree(id), 'Task worktree is ready')
+          .act('Prepare its own copy', () => ctx.api.createWorktree(id), 'The task’s own copy of the project is ready')
           .then((result) => {
             if (result) preparedWorktree = { ...result.worktree, warnings: result.warnings };
             const current = view();

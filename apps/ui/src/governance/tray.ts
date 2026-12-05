@@ -13,6 +13,7 @@
  * The one difference is an approval whose decision is in flight, which leaves the rail at once.
  */
 import type { SnapshotInboxItem, UiSnapshot } from '@friday/protocol';
+import { conversationLink, goalOfWaiting } from '../chat/links.js';
 import { capabilityWords } from '../model/capability-words.js';
 import { classifyEscalation } from '../model/escalations.js';
 import { visible } from '../model/text.js';
@@ -295,10 +296,14 @@ export function mountDecisionsTray(
           })
         : null;
     const slot = h('div', { class: 'gv-tray-slot', id: slotId, hidden: true });
+    // What belongs to a goal links into that goal's conversation, where the same decision waits
+    // under its message (2026-12-05). The row itself does what it did before.
+    const goalId = goalOfWaiting(ctx.store.select('board'), item);
     const el = h(
       'li',
       { class: ['gv-tray-item', `gv-tray-${item.kind}`], dataset: { key: item.key } },
       h('div', { class: 'gv-tray-line' }, toggle, extra),
+      goalId ? conversationLink(ctx, goalId) : null,
       slot,
     );
     const row: Row = { item, el, toggle, label, sub, slot, card: null };

@@ -1031,6 +1031,45 @@ describe('Dispatcher (plan §7.2)', () => {
     ).not.toThrow();
   });
 
+  it('sends nobody to Agents for a worker Friday starts again by itself, and says why when it gave up (2026-12-05)', () => {
+    const d = new Dispatcher(boardStore());
+    const said: { kind: string; text: string; detail?: string; timeoutMs?: number; key?: string }[] = [];
+    d.notice = (t) => said.push(t);
+    const exit = { agent_key: 'codex-1', exit_code: 1, requested: false };
+    d.handle(event(11, 'agent.process_exited', { ...exit, restarting: true, gave_up: null }));
+    // Said once, and it leaves by itself: there is nothing for the person to do.
+    expect(said).toEqual([
+      {
+        kind: 'info',
+        text: 'codex-1 stopped on its own',
+        detail: 'Friday is starting it again.',
+        key: 'agent-exit:codex-1',
+      },
+    ]);
+    const why = 'codex-1 stopped 4 times in a row with this task in hand, so Friday no longer starts it again.';
+    d.handle(event(12, 'agent.process_exited', { ...exit, restarting: false, gave_up: why }));
+    expect(said[1]).toEqual({
+      kind: 'warn',
+      text: 'codex-1 stopped on its own',
+      detail: why,
+      timeoutMs: 0,
+      key: 'agent-exit:codex-1',
+    });
+    expect(said.map((t) => t.detail).join(' ')).not.toMatch(/Agents/);
+    // One Friday started for a task that ended with nothing in hand: still nobody is sent to Agents.
+    d.handle(event(13, 'agent.process_exited', { ...exit, restarting: false, gave_up: null, by_friday: true }));
+    expect(said[2]).toEqual({
+      kind: 'warn',
+      text: 'codex-1 stopped on its own',
+      detail: 'Nobody asked it to stop. Friday starts a worker again by itself when a task needs one.',
+      timeoutMs: 0,
+      key: 'agent-exit:codex-1',
+    });
+    // An agent a person started in Agents is theirs to start again there.
+    d.handle(event(14, 'agent.process_exited', { ...exit, restarting: false, gave_up: null, by_friday: false }));
+    expect(said[3]?.detail).toBe('Nobody asked it to stop. Open Agents to see what it printed and to start it again.');
+  });
+
   it('says when a remembered agent did not start with Friday, with why, as text', () => {
     const d = new Dispatcher(boardStore());
     const said: { text: string; detail?: string }[] = [];
@@ -1049,6 +1088,20 @@ describe('Dispatcher (plan §7.2)', () => {
     );
     d.handle(event(12, 'agent.autostart_failed', { host: 'codex' }));
     expect(said).toHaveLength(1);
+    // A tool turned off in this computer's setup: where to turn it on, and no way round the switch.
+    d.handle(
+      event(13, 'agent.autostart_failed', {
+        agent_key: 'codex-2',
+        host: 'codex',
+        code: 'setup_disabled',
+        message:
+          "Codex is turned off in Friday's setup on this computer. Turn it on there and it starts with Friday again.",
+      }),
+    );
+    expect(said[1]?.detail).toBe(
+      "Codex is turned off in Friday's setup on this computer. Turn it on there and it starts with Friday again.",
+    );
+    expect(said[1]?.detail).not.toMatch(/Agents/);
   });
 
   it('maps the remaining reactions', () => {

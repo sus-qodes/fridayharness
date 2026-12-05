@@ -161,14 +161,16 @@ export function registerReadinessCommands(program: Command, g: () => GlobalOptio
     .option('--model <model>', 'only this model of the host')
     .action(async (host: string, o: { model?: string }) => {
       const { client } = operator(g());
-      const r = await client.post<{ ended: ReadinessEvidenceView[] }>(client.projectPath('/readiness/clear'), {
-        host,
-        model: o.model ?? null,
-      });
+      const r = await client.post<{ ended: ReadinessEvidenceView[]; pc_quota_lifted?: boolean }>(
+        client.projectPath('/readiness/clear'),
+        { host, model: o.model ?? null },
+      );
+      // A quota that ran out in another project on this PC leaves no record here, and is lifted too.
+      const pc = r.pc_quota_lifted ? `The quota stop this PC kept for ${host} is lifted.` : '';
       out(g(), r, () =>
         r.ended.length
-          ? `Cleared ${r.ended.length} record(s) for ${host}${o.model ? `/${o.model}` : ''}:\n${renderEvidence(r.ended)}`
-          : `Nothing kept ${host}${o.model ? `/${o.model}` : ''} out.`,
+          ? `Cleared ${r.ended.length} record(s) for ${host}${o.model ? `/${o.model}` : ''}:\n${renderEvidence(r.ended)}${pc ? `\n${pc}` : ''}`
+          : pc || `Nothing kept ${host}${o.model ? `/${o.model}` : ''} out.`,
       );
     });
 }

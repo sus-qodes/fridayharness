@@ -58,6 +58,9 @@ export const ID_PREFIXES = [
   'lrn',
   // ADR-0035: readiness evidence.
   'rdy',
+  // 2026-12-05: conversations and their turns.
+  'conv',
+  'turn',
 ] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 export type Id<P extends IdPrefix = IdPrefix> = `${P}_${string}`;

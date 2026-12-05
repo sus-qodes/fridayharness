@@ -502,7 +502,7 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
       text = hiddenFinished ? 'Only finished goals, and they are hidden' : 'Nothing on the board yet';
       hint = hiddenFinished
         ? 'Turn on "Finished goals" in the toolbar at the bottom right to see them.'
-        : 'Create a goal with New goal, or start an agent from Agents.';
+        : 'Create a goal with New goal, or ask in Chat. Friday starts the worker a task needs by itself.';
     }
     empty.hidden = text === null;
     if (text !== null)

@@ -55,6 +55,7 @@ export { costOf, DEFAULT_PRICES, type ModelPrice, type PriceTable, priceEntry, w
 export {
   type GoalForPrompt,
   goalBlock,
+  notesBlock,
   PLAN_INSTRUCTIONS,
   PLANNER_SYSTEM,
   PROMPT_VERSIONS,

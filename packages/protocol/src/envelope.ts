@@ -42,6 +42,8 @@ export const RefKind = z.enum([
   // ADR-0034: project intent versions and learning proposals.
   'intent',
   'learning',
+  // 2026-12-05: conversations (a turn's events name its conversation).
+  'conversation',
 ]);
 export type RefKind = z.infer<typeof RefKind>;
 

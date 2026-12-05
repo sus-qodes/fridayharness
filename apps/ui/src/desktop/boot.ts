@@ -48,6 +48,11 @@ export interface ProjectInfo {
   port: number;
   url: string;
   ui_api: number;
+  /**
+   * Which opening of a project this is: the shell counts them. The Notch sends it back with what it
+   * drew, so the shell can tell this page's island from one of the project that was open before.
+   */
+  session?: number;
 }
 
 export type DaemonState = 'starting' | 'ready' | 'stopping' | 'stopped' | 'failed' | 'no_project';
@@ -449,6 +454,8 @@ export async function bootDesktopStudio(root: HTMLElement, injected?: DesktopEnv
     },
     stopped: { message: STOPPED_HERE, action: 'Start Friday' },
     reload: () => location.reload(),
+    // A project opens into its conversations; the board is one click away (2026-12-05).
+    initialView: 'chat',
   });
   await followDaemon(env, run);
   await followProject(env);
@@ -532,11 +539,14 @@ export async function bootDesktopNotch(root: HTMLElement, injected?: DesktopEnv)
   );
 
   // What takes the mouse: the island, or the whole window while a confirmation is open in it.
+  // The first of these tells the shell the Notch has drawn: until then its window waits off the
+  // screen (an empty one was a black box over the Studio). Each carries the project session this
+  // page read, and the shell drops one from the page of a project that is no longer open.
   let island: { x: number; y: number; w: number; h: number } | null = null;
   let confirming = false;
   const sendRect = () => {
     const r = confirming ? { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight } : island;
-    if (r) void env.core.invoke('notch_rect', r).catch(() => undefined);
+    if (r) void env.core.invoke('notch_rect', { ...r, session: info.session }).catch(() => undefined);
   };
   const handle: NotchHandle = mountNotch(ctx, root, notchSlots, {
     mode: 'window',

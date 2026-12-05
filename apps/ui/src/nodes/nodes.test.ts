@@ -1,6 +1,6 @@
 import type { GoalSummary, SnapshotTask, UiSnapshot } from '@friday/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deriveBoard, type GoalGroup, type PodModel } from '../model/board.js';
+import { deriveBoard, type GoalGroup, type PodModel, taskCardNote } from '../model/board.js';
 import { enforcementWords } from '../model/status.js';
 import type { AgentActivity } from '../store/state.js';
 import { makeContext } from '../test/context.js';
@@ -141,6 +141,111 @@ describe('task card', () => {
     expect(el.tabIndex).toBe(0);
     node.destroy();
     expect(el.isConnected).toBe(false);
+  });
+
+  it('says a started task held for its tool’s quota in the board’s words, before the error it stopped with', () => {
+    const ctx = makeContext();
+    // Held as it stopped (WAITING), with the board's note beside the worker's own last words.
+    const held = createTaskNode(
+      ctx,
+      taskModel({
+        status: 'WAITING',
+        waiting_reason: 'agent_error',
+        waiting_note: 'usage limit reached',
+        waits_for: 'quota_wait',
+        delegation_note: 'Waiting for Claude Code: back at 3:00 pm',
+      }),
+    );
+    const note = held.el.querySelector('.nd-note');
+    expect(note?.textContent).toBe('Waiting for Claude Code: back at 3:00 pm');
+    expect(held.el.textContent).not.toContain('Not started yet');
+    held.destroy();
+    // A task that never started keeps "Not started yet".
+    const ready = createTaskNode(
+      ctx,
+      taskModel({ status: 'READY', waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' }),
+    );
+    expect(ready.el.querySelector('.nd-note')?.textContent).toBe('Not started yet: Friday is starting Codex for it');
+    ready.destroy();
+  });
+
+  it('says a note of whole sentences after "Not started yet." with one colon, and keeps all of it on hover', () => {
+    const ctx = makeContext();
+    const why =
+      "Friday has no tool it may start for this: Claude Code, Codex and Antigravity are turned off in Friday's setup on this computer. Turn one on in Friday's setup and the task starts by itself.";
+    const node = createTaskNode(ctx, taskModel({ status: 'READY', waits_for: 'worker_blocked', delegation_note: why }));
+    const note = node.el.querySelector<HTMLElement>('.nd-note');
+    expect(
+      note?.textContent?.startsWith('Not started yet. Friday has no tool it may start for this: Claude Code'),
+    ).toBe(true);
+    expect(note?.textContent?.match(/:/g)).toHaveLength(1);
+    // The card shortens it; what to do, at its end, is still there on hover.
+    expect(note?.textContent?.length).toBeLessThanOrEqual(160);
+    expect(note?.title).toBe(`Not started yet. ${why}`);
+    node.destroy();
+  });
+
+  it('never says "Not started yet" of a task that ran and is free again after a quota', () => {
+    const ctx = makeContext();
+    const noteOf = (task: Partial<SnapshotTask>, extra: Partial<TaskCardModel> = {}) => {
+      const node = createTaskNode(ctx, taskModel(task, extra));
+      const text = node.el.querySelector('.nd-note')?.textContent;
+      node.destroy();
+      return text;
+    };
+    // The person answered "Wait" after the task was released: READY, held for its tool.
+    expect(
+      noteOf({ status: 'READY', waits_for: 'quota_wait', delegation_note: 'Waiting for Claude Code: back at 3:00 pm' }),
+    ).toBe('Waiting for Claude Code: back at 3:00 pm');
+    // Kept READY for the worker that continues it, with an attempt an agent took up behind it.
+    const moving = {
+      status: 'READY' as const,
+      waits_for: 'worker_starting' as const,
+      delegation_note: 'Claude Code reached its quota. Codex is taking it over',
+    };
+    const ran = makeRun({ status: 'ENDED', outcome: 'failed', ended_at: '2026-10-17T10:04:00.000Z' });
+    expect(noteOf(moving, { run: ran })).toBe('Claude Code reached its quota. Codex is taking it over');
+    expect(noteOf({ ...moving, tool_calls: 4 })).toBe('Claude Code reached its quota. Codex is taking it over');
+    // Its tool ran out before any worker took the task up: it has not started.
+    expect(noteOf(moving, { run: makeRun({ status: 'DECLINED', outcome: 'declined', accepted_at: null }) })).toBe(
+      'Not started yet: Claude Code reached its quota. Codex is taking it over',
+    );
+  });
+
+  it('draws the note the card’s height is kept for, whatever state the task stopped in', () => {
+    const ctx = makeContext();
+    const quota = 'Waiting for Claude Code: back at 3:00 pm';
+    const cases: Partial<SnapshotTask>[] = [
+      { status: 'HARNESS_LOST', waits_for: 'quota_wait', delegation_note: quota },
+      { status: 'WAITING', waiting_reason: 'agent_error', waiting_note: 'usage limit reached', delegation_note: quota },
+      { status: 'WAITING', waiting_reason: 'blocked', waiting_note: 'Which database?' },
+      { status: 'READY', delegation_note: 'next for claude-1' },
+      { status: 'PROPOSED', delegation_note: 'waits for “Wizard”' },
+      { status: 'HARNESS_LOST' },
+      { status: 'RUNNING', waiting_note: 'an old note' },
+    ];
+    const drawn = cases.map((task) => {
+      const model = taskModel(task);
+      const node = createTaskNode(ctx, model);
+      const note = node.el.querySelector('.nd-note');
+      const kind = !note ? null : note.classList.contains('nd-note-quiet') ? 'delegation' : 'blocked';
+      node.destroy();
+      return [kind, taskCardNote(model.task)];
+    });
+    expect(drawn.map(([kind]) => kind)).toEqual([
+      'delegation',
+      'delegation',
+      'blocked',
+      'delegation',
+      'delegation',
+      null,
+      null,
+    ]);
+    for (const [kind, kept] of drawn) expect(kind).toBe(kept);
+    // The quota line of a task whose worker's session was lost is on the card, whole.
+    const lost = createTaskNode(ctx, taskModel(cases[0]));
+    expect(lost.el.querySelector('.nd-note')?.textContent).toBe(quota);
+    lost.destroy();
   });
 
   it('shows kind, priority, risk, checks, conflicts, duration and line counts', () => {
@@ -476,6 +581,26 @@ describe('goal card', () => {
     expect(node.el.textContent).toContain('v2 proposed');
     click(node.el.querySelector('[data-action="land"]'));
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'land', id: g.goal.goal_id });
+  });
+
+  it('opens the goal’s conversation from the card, and closes the panel that is open beside the board', async () => {
+    const goal = makeGoal({ status: 'ACTIVE' });
+    const ctx = makeContext({
+      answers: { [`POST /goals/${goal.goal_id}/conversation`]: { conversation_id: 'conv_1' } },
+    });
+    // A task's inspector is open while its goal's link is pressed.
+    ctx.store.patch('ui', { drawer: { kind: 'inspector', id: 'task_0000000000000000000000aa01' } });
+    const node = createGoalNode(ctx, { group: group({ goal }) });
+    const link = actionOf(node.el, 'open-conversation') as HTMLButtonElement;
+    expect(link.getAttribute('aria-label')).toBe('Open conversation');
+    click(link);
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    expect(ctx.transport.to('POST', `/goals/${goal.goal_id}/conversation`)).toHaveLength(1);
+    expect(ctx.store.select('ui')).toMatchObject({
+      activeView: 'chat',
+      drawer: null,
+      conversation: { id: 'conv_1', goal: goal.goal_id },
+    });
   });
 
   it('cancels an open or running goal from the card, after asking; a finished one has nothing to cancel', async () => {

@@ -63,8 +63,44 @@ describe('a task that has not started says why', () => {
     // Nobody is connected: the two that can start say so; the third names what it waits for.
     await runOnce(td);
     let b = await board();
+    // Nothing here starts a worker by itself (the agent launcher is the CLI's): it says so, and
+    // sends nobody to the Agents panel for one.
     expect(b.wizard).toMatchObject({ status: 'READY', code: 'no_agent' });
-    expect(b.wizard.why).toBe('no agent is connected. Start one under Agents');
+    expect(b.wizard.why).toBe('no agent is connected, and this Friday starts none by itself');
+    expect(await td.daemon.workers.ensureWorker({ taskId: b.wizard.id ?? '' })).toEqual({
+      started: false,
+      agent_key: null,
+      blocked: { code: 'no_launcher', text: 'this Friday does not start workers by itself' },
+    });
+
+    // Where workers are started by Friday itself, the task says a worker is on its way, then what
+    // the launcher notes for it: which one it is starting, or why it could not and what to do.
+    const asked: string[] = [];
+    const leave = td.daemon.workers.register(async ({ taskId }) => {
+      asked.push(taskId);
+      return { started: false, agent_key: null, blocked: null };
+    });
+    b = await board();
+    expect(b.wizard).toMatchObject({ code: 'worker_starting', why: 'Friday is getting a worker ready for it' });
+    td.daemon.workers.note(b.wizard.id ?? '', { code: 'worker_starting', text: 'Friday is starting Codex for it' });
+    td.daemon.workers.note(b.settings.id ?? '', {
+      code: 'worker_blocked',
+      text: "Codex is turned off in Friday's setup on this computer. Turn it on again there",
+    });
+    b = await board();
+    expect(b.wizard).toMatchObject({ code: 'worker_starting', why: 'Friday is starting Codex for it' });
+    expect(b.settings).toMatchObject({ status: 'READY', code: 'worker_blocked' });
+    expect(b.settings.why).toContain('Codex is turned off');
+    // A task that waits for other tasks says that, whatever is noted for it.
+    td.daemon.workers.note(b.documents.id ?? '', { code: 'worker_blocked', text: 'not this' });
+    expect((await board()).documents.code).toBe('dependencies');
+    // Anything in the daemon may ask for a worker: the launcher answers.
+    expect((await td.daemon.workers.ensureWorker({ taskId: 'task_x' })).blocked).toBeNull();
+    expect(asked).toEqual(['task_x']);
+    for (const id of td.daemon.workers.noted()) td.daemon.workers.note(id, null);
+    leave();
+    b = await board();
+    expect(b.wizard.why).toBe('no agent is connected, and this Friday starts none by itself');
     expect(b.documents).toMatchObject({ status: 'PROPOSED', code: 'dependencies' });
     expect(b.documents.why).toMatch(/^waits for “The (wizard|settings) screens” \(not started\), “The /);
     expect(b.documents.why).toContain('“The wizard screens” (not started)');
@@ -116,7 +152,9 @@ describe('a task that has not started says why', () => {
     await editor.close();
     b = await board();
     expect(b[waiting].code).toBe('agent_away');
-    expect(b[waiting].why).toContain('kept for antigravity-1, which is not connected');
+    expect(b[waiting].why).toBe(
+      'kept for antigravity-1, which is not connected. Open its window again, or give the task to another agent',
+    );
     await claude.close();
   }, 90_000);
 });

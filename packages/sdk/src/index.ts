@@ -96,11 +96,13 @@ export {
   KEYED_PLANNERS,
   type KeyedPlanner,
   keyedPlanner,
+  type PcSetupGrants,
   PLANNER_CHOICES,
   type PlannerChoice,
   type ProviderApproval,
   parseBrainChoice,
   pcBrainChoice,
+  pcSetupGrants,
   plannerChoice,
   plannerModelChoice,
   projectBrainChoice,
@@ -124,4 +126,11 @@ export {
   storeSecret,
 } from './secrets.js';
 export { formatSse, type SseMessage, SseParser } from './sse.js';
-export { setWorkerPreference, WorkerPreference, workerPreference } from './worker-preferences.js';
+export {
+  formatWorkerFallback,
+  parseWorkerFallback,
+  setWorkerPreference,
+  WorkerFallbackChoice,
+  WorkerPreference,
+  workerPreference,
+} from './worker-preferences.js';

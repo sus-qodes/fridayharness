@@ -10,6 +10,7 @@
  * fact, is the line's tooltip and the landing dialog's "What Friday did".
  */
 import type { AnswerView, GoalSummary, UiSnapshot } from '@friday/protocol';
+import { openGoalConversation } from '../chat/links.js';
 import type { GoalGroup } from '../model/board.js';
 import { GOAL_WORDS, wordsFor } from '../model/status.js';
 import { type StoryLine, storyOfGoal } from '../model/story.js';
@@ -473,6 +474,14 @@ export function createGoalNode(ctx: AppContext, initial: GoalCardModel): NodeVie
           )
         : null,
       h('span', { class: 'spacer' }),
+      // Every goal has a conversation (2026-12-05): the card leads to it, at this goal's message.
+      // A small button with its words in the tooltip, like Cancel: the foot has no room for words.
+      button(nodeIcon('message', 13), () => void openGoalConversation(ctx, goal.goal_id), {
+        class: 'btn btn-ghost btn-icon nd-open-conversation',
+        title: 'Open conversation: the chat this goal belongs to, with its messages and decisions',
+        ariaLabel: 'Open conversation',
+        dataset: { action: 'open-conversation' },
+      }),
       // A goal whose plan runs can be changed (2026-11-17): the planner is asked from a note, or
       // the change is written in the editor; before, nothing on the card led to either.
       goal.status === 'ACTIVE' && g.active && !asked

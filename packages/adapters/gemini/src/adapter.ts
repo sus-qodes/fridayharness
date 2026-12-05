@@ -11,6 +11,7 @@ import {
   type Registration,
   relayedMessage,
   SpawnLink,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
 import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
@@ -389,9 +390,12 @@ export class GeminiSpawnAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // Whatever refused the start may name the session it was asked for: the run's decline
+        // reason is shown on the board, so the handle is taken out of it and of the log line.
+        const said = withoutSession((e as Error).message, this.#attempts.get(p.run_id)?.sessionId, p.session_ref);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Gemini CLI could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Gemini CLI could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -583,7 +587,7 @@ export class GeminiSpawnAdapter {
     try {
       m = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      this.#log(`gemini: ${line.slice(0, 300)}`);
+      this.#log(`gemini: ${withoutSession(line, a.sessionId).slice(0, 300)}`);
       return;
     }
     if (m.type === 'init') {
@@ -765,7 +769,9 @@ export class GeminiSpawnAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Gemini CLI stopped: ${why}`.slice(0, 2000),
+        // The host names the session it could not reopen: the message is stored, shown beside the
+        // tool and handed to the next agent, so the handle is taken out of it first.
+        message: `Gemini CLI stopped: ${withoutSession(why, a.sessionId)}`.slice(0, 2000),
         fatal: true,
       },
       { stop: () => stopped },

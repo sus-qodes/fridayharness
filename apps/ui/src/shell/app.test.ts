@@ -437,6 +437,41 @@ describe('bootBrowser (plan §4.2, §7.1)', () => {
     expect(log).toContain('stop');
   });
 
+  it('opens the project into the Chat, or into the view it was left in on this computer (2026-12-05)', async () => {
+    const boot = async (over: Partial<BootEnv> = {}, before?: (local: Storage) => void) => {
+      const order: string[] = [];
+      const { fetchImpl } = fakeDaemon(order);
+      const { env: e, session, local } = env(order, fetchImpl as unknown as typeof fetch, over);
+      session.setItem(SESSION_KEY, JSON.stringify({ token: 't', expires_at: '2099-01-01T00:00:00Z', project_id: PID }));
+      before?.(local);
+      const root = h('div');
+      document.body.append(root);
+      const out = await bootBrowserWith(root, fakeAreas([]), e);
+      if (out.kind !== 'running') throw new Error(`not running: ${out.reason}`);
+      return { out, root, local };
+    };
+    const key = `friday.chat.${PID}`;
+
+    const first = await boot();
+    expect(first.out.ctx.store.select('ui').activeView).toBe('chat');
+    expect(first.root.querySelector('.sh-app')?.classList.contains('sh-view-chat')).toBe(true);
+    expect((first.root.querySelector('.sh-chat') as HTMLElement).hidden).toBe(false);
+    expect((first.root.querySelector('.sh-studio') as HTMLElement).hidden).toBe(true);
+    // The Chat the shell mounts itself, with its memory in the page's own storage.
+    expect(first.root.querySelector('.sh-chat .ch-composer')).not.toBeNull();
+    expect(JSON.parse(first.local.getItem(key) ?? '{}')).toMatchObject({ view: 'chat' });
+    first.out.stop();
+
+    const asked = await boot({ initialView: 'canvas' });
+    expect(asked.out.ctx.store.select('ui').activeView).toBe('canvas');
+    asked.out.stop();
+
+    const left = await boot({}, (local) => local.setItem(key, JSON.stringify({ view: 'canvas' })));
+    expect(left.out.ctx.store.select('ui').activeView).toBe('canvas');
+    expect((left.root.querySelector('.sh-studio') as HTMLElement).hidden).toBe(false);
+    left.out.stop();
+  });
+
   it('says a used or expired link cannot be used', async () => {
     const order: string[] = [];
     const { fetchImpl } = fakeDaemon(order, { exchange: 401 });

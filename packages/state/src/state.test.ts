@@ -244,10 +244,28 @@ describe('idempotency and replay', () => {
       justification: 'need it',
       ttl_s: 60,
     });
+    // A conversation too (2026-12-05): a message with its goal and its reply, what was seen of
+    // it, and a message still waiting in line.
+    const { conversation, turn } = state.conversations.create(PROJECT, human, {
+      first: { text: 'How are prices rounded?', mode: 'ask' },
+    });
+    state.createGoal(
+      PROJECT,
+      human,
+      { request: 'How are prices rounded?', mode: 'ask' },
+      { conversation: { conversation_id: conversation.id, turn_id: turn?.id } },
+    );
+    state.conversations.reply(PROJECT, human, turn?.id as string, { text: 'Half up.' });
+    state.conversations.markRead(PROJECT, human, conversation.id);
+    state.conversations.reply(PROJECT, human, turn?.id as string, { text: 'Half up, to two decimals.' });
+    state.conversations.addTurn(PROJECT, human, conversation.id, { text: 'ok', mode: 'do' });
     clock.advance(31_000);
     state.tick(PROJECT);
     const before = dumpDomain();
     expect(before.tasks?.length).toBe(2);
+    expect(before.conversations?.length).toBe(1);
+    expect(before.conversation_goals?.length).toBe(1);
+    expect(before.conversation_turns?.length).toBe(3);
     replay(db, state.store, PROJECT, state.projector);
     expect(dumpDomain()).toEqual(before);
   });

@@ -3,26 +3,34 @@ import type { TauriCore } from '../platform/tauri-transport.js';
 import { errorDetail } from '../shell/act.js';
 import type { RecentProject } from '../shell/context.js';
 import { productMark } from '../shell/mark.js';
-import { button, h, replace } from '../ui/dom.js';
-import { icon } from '../ui/svg.js';
+import { button, type Child, h, replace } from '../ui/dom.js';
+import { type IconName, icon } from '../ui/svg.js';
 import {
   desktopSetup,
   downloadButton,
   isSetupStep,
   type PcChecks,
   type PcPreferences,
-  type SetupStep,
+  type SetupStart,
   type SetupView,
 } from './setup.js';
+import { setupArt } from './setup-art.js';
 
 /**
  * The desktop's project-free screen: PC setup until it is finished (setup.ts), then Home with Open
  * Folder and Recent Projects. The shell still owns folder picking and starting Friday. A project
  * shortcut opens its project without passing here, finished setup or not.
+ *
+ * Two looks (docs/ONBOARDING.md "Visual references"). Setup is a light, rounded surface in two
+ * halves: the words and the one main action on the left, Friday's own picture on the right, which
+ * gives way on a narrow window. Home is dark like the Studio it opens into: a top bar where the
+ * Studio's header sits, a sidebar, and the projects in the main area.
  */
 export function desktopHome(core: TauriCore): HTMLElement {
   const content = h('section', { class: 'dt-home-content', aria: { labelledby: 'dt-home-title' } });
   const el = h('main', { class: 'dt-home' }, content);
+  // Drawn once: the picture is the same on the summary and on every screen of setup.
+  const art = h('aside', { class: 'dt-setup-art', aria: { hidden: true } }, setupArt());
   let view: 'loading' | 'setup' | 'home' = 'loading';
   let prefs: PcPreferences = { complete: false, disabled_connections: [] };
   let setup: SetupView | null = null;
@@ -33,7 +41,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
   let opening = false;
   let error = '';
 
-  function showSetup(start: SetupStep, focus = false): void {
+  function showSetup(start: SetupStart, focus = false): void {
     setup?.destroy();
     setup = desktopSetup(core, {
       prefs,
@@ -134,51 +142,114 @@ export function desktopHome(core: TauriCore): HTMLElement {
     );
   }
 
-  function home(): HTMLElement {
+  /** One entry of the sidebar: a quiet button with its icon, never the main action. */
+  function sideItem(name: IconName, label: string, run: () => void, current = false): HTMLButtonElement {
+    return button([icon(name), label], run, {
+      class: ['dt-home-item', current && 'on'],
+      disabled: opening,
+      ...(current ? { aria: { current: 'page' } } : {}),
+    });
+  }
+
+  function sideGroup(label: string, ...items: HTMLElement[]): HTMLElement {
     return h(
       'div',
-      { class: 'dt-home-projects' },
-      h(
-        'div',
-        { class: 'dt-home-actions' },
-        button('Open Folder', () => void open(), { class: 'btn btn-primary', disabled: opening }),
-        button('Review setup', () => showSetup('checks', true), { disabled: opening }),
-      ),
-      checks ? fixes(checks) : null,
-      h(
-        'section',
-        { class: 'dt-home-panel' },
-        h('h2', null, 'Recent Projects'),
-        !recents
-          ? h('p', { role: 'status' }, error ? 'Recent projects are unavailable.' : 'Loading recent projects…')
-          : recents.length === 0
-            ? h('p', null, 'Folders you open will appear here.')
-            : h(
-                'ul',
-                { class: 'dt-home-list' },
-                recents.map((project) =>
-                  h(
-                    'li',
-                    null,
-                    button(
-                      [
-                        icon('file'),
-                        h(
-                          'span',
-                          { class: 'dt-home-project-name' },
-                          h('strong', null, visible(project.name || project.root)),
-                          h('small', null, visible(project.root)),
-                        ),
-                        project.missing ? 'Folder unavailable' : project.running ? 'Running' : null,
-                      ],
-                      () => void open(project.root),
-                      { class: 'dt-home-recent', disabled: opening || project.missing },
-                    ),
-                  ),
-                ),
+      { class: 'dt-home-group', role: 'group', aria: { label } },
+      h('p', { class: 'dt-home-group-name', aria: { hidden: true } }, label),
+      ...items,
+    );
+  }
+
+  function recentList(): HTMLElement {
+    if (!recents)
+      return h('p', { role: 'status' }, error ? 'Recent projects are unavailable.' : 'Loading recent projects…');
+    if (!recents.length) return h('p', null, 'Folders you open will appear here.');
+    return h(
+      'ul',
+      { class: 'dt-home-list' },
+      recents.map((project) =>
+        h(
+          'li',
+          null,
+          button(
+            [
+              icon('file'),
+              h(
+                'span',
+                { class: 'dt-home-project-name' },
+                h('strong', null, visible(project.name || project.root)),
+                h('small', null, visible(project.root)),
               ),
+              project.missing
+                ? h('span', { class: 'dt-home-project-state' }, 'Folder unavailable')
+                : project.running
+                  ? h('span', { class: 'dt-home-project-state', dataset: { state: 'running' } }, 'Running')
+                  : null,
+            ],
+            () => void open(project.root),
+            { class: 'dt-home-recent', disabled: opening || project.missing },
+          ),
+        ),
       ),
     );
+  }
+
+  /** Home: the top bar where the Studio's header sits, the sidebar, and the projects. */
+  function home(): Child[] {
+    return [
+      h(
+        'header',
+        { class: 'dt-home-bar' },
+        h('div', { class: 'dt-home-brand' }, productMark(22), h('h1', { id: 'dt-home-title', tabIndex: -1 }, 'Friday')),
+        h('span', { class: 'dt-home-bar-note' }, 'No project open'),
+      ),
+      h(
+        'div',
+        { class: 'dt-home-frame' },
+        h(
+          'nav',
+          { class: 'dt-home-side', aria: { label: 'Home' } },
+          sideGroup(
+            'Projects',
+            sideItem(
+              'file',
+              'Recent Projects',
+              () => content.querySelector<HTMLElement>('#dt-home-recents')?.focus(),
+              true,
+            ),
+          ),
+          sideGroup(
+            'Setup',
+            sideItem('gear', 'Review setup', () => showSetup('summary', true)),
+            sideItem('rework', 'Rescan tools', () => showSetup('connections', true)),
+          ),
+        ),
+        h(
+          'div',
+          { class: 'dt-home-main' },
+          h(
+            'section',
+            { class: 'dt-home-hero', aria: { labelledby: 'dt-home-open-title' } },
+            h(
+              'div',
+              null,
+              h('h2', { id: 'dt-home-open-title' }, 'Open a project'),
+              h('p', null, 'Choose the folder of a project. Friday prepares it and opens its chat.'),
+            ),
+            button('Open Folder', () => void open(), { class: 'btn btn-primary dt-home-open', disabled: opening }),
+          ),
+          // Beside the action that failed: opening a folder, a recent project, a download.
+          error ? h('p', { class: 'dt-home-error', role: 'alert' }, error) : null,
+          checks ? fixes(checks) : null,
+          h(
+            'section',
+            { class: 'dt-home-panel', aria: { labelledby: 'dt-home-recents' } },
+            h('h2', { id: 'dt-home-recents', tabIndex: -1 }, 'Recent Projects'),
+            recentList(),
+          ),
+        ),
+      ),
+    ];
   }
 
   function render(): void {
@@ -188,27 +259,41 @@ export function desktopHome(core: TauriCore): HTMLElement {
         : null;
     const label = active ? (active.getAttribute('aria-label') ?? active.textContent) : null;
     el.dataset.view = view;
-    replace(
-      content,
-      h(
-        'header',
-        { class: 'dt-home-header' },
-        productMark(38),
+    if (view === 'setup' && setup) {
+      // Setup draws its own heading and actions; this only frames it beside the picture.
+      replace(
+        content,
         h(
-          'h1',
-          { id: 'dt-home-title', tabIndex: -1 },
-          view === 'setup' ? (prefs.complete ? 'Review Friday’s setup' : 'Set up Friday on this PC') : 'Friday',
+          'div',
+          { class: 'dt-setup-pane' },
+          error ? h('p', { class: 'dt-home-error', role: 'alert' }, error) : null,
+          setup.el,
         ),
-      ),
-      view === 'setup' && setup ? setup.el : view === 'home' ? home() : h('p', { role: 'status' }, 'Loading Friday…'),
-      error ? h('p', { class: 'dt-home-error', role: 'alert' }, error) : null,
-    );
+        art,
+      );
+    } else if (view === 'home') {
+      replace(content, home());
+    } else {
+      replace(
+        content,
+        h(
+          'div',
+          { class: 'dt-home-loading' },
+          productMark(38),
+          h('h1', { id: 'dt-home-title', tabIndex: -1 }, 'Friday'),
+          h('p', { role: 'status' }, 'Loading Friday…'),
+        ),
+      );
+    }
     // An element kept across the redraw (setup's) takes the keyboard back; Home's buttons are drawn
     // again, so the one with the same name takes it.
     if (active && content.contains(active)) active.focus();
     else if (label) {
-      const target = [...content.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), h1')].find(
-        (item) => (item.getAttribute('aria-label') ?? item.textContent) === label,
+      // The same kind of element: a sidebar entry and the heading it leads to can share their words.
+      const target = [
+        ...content.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), h1, h2[tabindex]'),
+      ].find(
+        (item) => item.tagName === active?.tagName && (item.getAttribute('aria-label') ?? item.textContent) === label,
       );
       target?.focus();
     }
@@ -219,10 +304,11 @@ export function desktopHome(core: TauriCore): HTMLElement {
     (stored) => {
       prefs = stored ?? prefs;
       if (prefs.complete) showHome();
-      else showSetup(isSetupStep(prefs.step) ? prefs.step : 'checks');
+      // An unfinished setup resumes at the screen it reached; one that reached none opens the summary.
+      else showSetup(isSetupStep(prefs.step) ? prefs.step : 'summary');
     },
     (e: unknown) => {
-      showSetup('checks');
+      showSetup('summary');
       error = errorDetail(e);
       render();
     },

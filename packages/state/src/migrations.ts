@@ -1091,6 +1091,70 @@ ALTER TABLE task_runs ADD COLUMN baseline_json TEXT;
   },
 ];
 
+/**
+ * Conversations (2026-12-05, docs/CHAT_PLAN.md): Friday's own record of a chat, so any agent can
+ * continue it. A conversation is a line of turns in a fixed order; a message is one goal and has at
+ * most one reply; a goal belongs to exactly one conversation. Attempts, checks, changed files and
+ * decisions are not copied here: they are read through the goal. A host's session handle is never
+ * stored here either: it stays with the run.
+ */
+export const CONVERSATION_MIGRATIONS: Migration[] = [
+  {
+    version: 31,
+    name: 'conversations',
+    up: `
+CREATE TABLE conversations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_position INTEGER NOT NULL DEFAULT 0,
+  read_position INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX ix_conversations_project ON conversations(project_id, updated_at);
+CREATE TABLE conversation_goals (
+  goal_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  turn_id TEXT,
+  linked_at TEXT NOT NULL
+);
+CREATE INDEX ix_conversation_goals ON conversation_goals(conversation_id);
+CREATE TABLE conversation_turns (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('message', 'reply')),
+  author TEXT NOT NULL CHECK (author IN ('human', 'agent', 'system')),
+  mode TEXT CHECK (mode IN ('ask', 'do', 'plan')),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'answered', 'failed', 'cancelled')),
+  text TEXT NOT NULL,
+  text_artifact_ref TEXT,
+  reply_to TEXT,
+  from_turn TEXT,
+  goal_id TEXT,
+  task_id TEXT,
+  run_id TEXT,
+  agent_key TEXT,
+  connection TEXT,
+  model TEXT,
+  effort TEXT,
+  pick_json TEXT,
+  note_json TEXT,
+  revision TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ux_conversation_turns_position ON conversation_turns(conversation_id, position);
+CREATE UNIQUE INDEX ux_conversation_turns_reply ON conversation_turns(reply_to) WHERE kind = 'reply';
+CREATE INDEX ix_conversation_turns_line ON conversation_turns(project_id, kind, status, conversation_id, position);
+CREATE INDEX ix_conversation_turns_goal ON conversation_turns(goal_id);
+`,
+  },
+];
+
 /** Every migration for a Friday project database, in order. */
 export const ALL_MIGRATIONS: Migration[] = [
   ...EVENT_MIGRATIONS,
@@ -1119,10 +1183,14 @@ export const ALL_MIGRATIONS: Migration[] = [
   ...PLAN_ASSIGNMENT_MIGRATIONS,
   ...GOAL_MODE_MIGRATIONS,
   ...RUN_BASELINE_MIGRATIONS,
+  ...CONVERSATION_MIGRATIONS,
 ];
 
 /** Domain tables cleared by a replay, children first. */
 export const DOMAIN_TABLES = [
+  'conversation_turns',
+  'conversation_goals',
+  'conversations',
   'readiness_evidence',
   'learning_proposals',
   'project_intents',

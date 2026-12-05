@@ -27,6 +27,7 @@ const INFO = {
   port: 1,
   url: 'http://127.0.0.1:1',
   ui_api: 1,
+  session: 3,
 };
 
 /** A shell that answers `daemon_status` from a list, and the board snapshot for any read. */
@@ -235,7 +236,7 @@ describe('a confirmation in the Notch', () => {
     host.append(box);
     await settle();
     // Every report while it is open, the island's own included, is the whole window.
-    const whole = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+    const whole = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight, session: INFO.session };
     expect(rects().length).toBeGreaterThan(before);
     for (const r of rects().slice(before)) expect(r).toEqual(whole);
     expect(keyboard().at(-1)).toBe(true);
@@ -245,6 +246,88 @@ describe('a confirmation in the Notch', () => {
     await settle();
     expect(keyboard().at(-1)).toBe(false);
     expect(rects().at(-1)).not.toEqual(whole);
+  });
+});
+
+/**
+ * The Notch window waits off the screen until its page says it has drawn (2026-12-05): an empty
+ * window over the Studio was a black box. The page says so with its island's rectangle and the
+ * project session it read, and the shell drops what the page of another project reports.
+ */
+describe('the Notch tells the shell it has drawn', () => {
+  const rects = (calls: { cmd: string; args?: Record<string, unknown> }[]) =>
+    calls.filter((c) => c.cmd === 'notch_rect').map((c) => c.args);
+
+  it('reports nothing while no project is open, then its island with the project session it read', async () => {
+    const waiting: DaemonStatus[] = Array.from({ length: 200 }, () => ({ state: 'no_project' as const }));
+    const shell = fakeShell([...waiting, { state: 'starting' }, { state: 'ready' }]);
+    const root = document.createElement('div');
+    document.body.append(root);
+    const done = bootDesktopNotch(root, shell.env);
+    await settle();
+    // Home, PC setup, the folder picker, a Friday that is starting: nothing is drawn, nothing said.
+    expect(root.childElementCount).toBe(0);
+    expect(rects(shell.calls)).toEqual([]);
+    await done;
+    await settle();
+    const sent = rects(shell.calls);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const r of sent) {
+      expect(r?.session).toBe(INFO.session);
+      // An island with a size: the shell takes no other as drawn.
+      expect(r?.w as number).toBeGreaterThan(0);
+      expect(r?.h as number).toBeGreaterThan(0);
+    }
+    // Only after Friday was ready and the project was read: the session comes from that answer.
+    const order = shell.calls.map((c) => c.cmd);
+    expect(order.indexOf('notch_rect')).toBeGreaterThan(order.indexOf('project_info'));
+    expect(shell.calls.filter((c) => c.cmd === 'project_info')).toHaveLength(1);
+  });
+
+  it('keeps the session it read, so it never passes for the page of a project opened later', async () => {
+    const shell = fakeShell([{ state: 'ready' }]);
+    // The shell counts on: another project was opened, and this page has not loaded again yet.
+    let session = INFO.session;
+    const invoke = shell.env.core.invoke;
+    shell.env.core.invoke = (async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === 'project_info' ? { ...INFO, session } : invoke(cmd, args)) as DesktopEnv['core']['invoke'];
+    const root = document.createElement('div');
+    document.body.append(root);
+    await bootDesktopNotch(root, shell.env);
+    await settle();
+    const before = rects(shell.calls).length;
+    expect(before).toBeGreaterThan(0);
+    session = INFO.session + 1;
+    // It reports once more (a confirmation opens in it): still as the project it was loaded for.
+    const host = root.querySelector('.sh-confirm-host') as HTMLElement;
+    host.append(document.createElement('div'));
+    await settle();
+    const late = rects(shell.calls).slice(before);
+    expect(late.length).toBeGreaterThan(0);
+    for (const r of late) expect(r?.session).toBe(INFO.session);
+  });
+
+  it('goes on when the shell refuses a report', async () => {
+    const shell = fakeShell([{ state: 'ready' }]);
+    const invoke = shell.env.core.invoke;
+    shell.env.core.invoke = (async (cmd: string, args?: Record<string, unknown>) => {
+      const answer = await invoke(cmd, args);
+      if (cmd === 'notch_rect') throw new Error("that island is not the open project's");
+      return answer;
+    }) as DesktopEnv['core']['invoke'];
+    let reloads = 0;
+    shell.env.reload = () => {
+      reloads += 1;
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await bootDesktopNotch(root, shell.env);
+    await settle();
+    expect(rects(shell.calls).length).toBeGreaterThan(0);
+    // The page is whole: it follows the project, and loads again when another one is opened.
+    expect(root.querySelector('.sh-confirm-host')).not.toBeNull();
+    shell.emit('project-changed', {});
+    expect(reloads).toBe(1);
   });
 });
 

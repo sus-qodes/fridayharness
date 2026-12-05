@@ -6,7 +6,9 @@ import {
   AttemptStops,
   answerOf,
   classifyHostFailure,
+  continuesAsFollowUp,
   FINAL_SCHEMA,
+  followUpMessage,
   type GenericHarnessClient,
   type HarnessDescriptor,
   type HostFailureSite,
@@ -14,6 +16,7 @@ import {
   type Registration,
   relayedMessage,
   SpawnLink,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
 import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
@@ -112,6 +115,11 @@ interface Attempt {
   shared: boolean;
   baseline: ContentBaseline | null;
   sessionId: string;
+  /**
+   * Every id the attempt's session has had (a replacement may get a new one). Each reopens an
+   * agent's whole conversation, so each is taken out of the host's words before they leave here.
+   */
+  handles: Set<string>;
   group: ProcessGroup;
   /** The session's process; a continued session that could not resume is replaced by a new one. */
   proc: InteractiveProcess;
@@ -283,6 +291,14 @@ export class ClaudeSpawnAdapter {
     this.opts.log?.(msg);
   }
 
+  /**
+   * The host's own words, fit to leave this adapter (a log line, a report Friday stores): the ids
+   * of the attempt's session are taken out, with any other handle the words could name.
+   */
+  #said(a: Attempt | undefined, text: string, ...handles: (string | null | undefined)[]): string {
+    return withoutSession(text, ...(a?.handles ?? []), ...handles);
+  }
+
   /** Registers, keeps the lease, and serves Friday's instructions until stopped. */
   start(): Promise<Registration> {
     return this.#link.start();
@@ -334,9 +350,12 @@ export class ClaudeSpawnAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // Whatever refused the start may name the session it was asked for: the run's decline
+        // reason is shown on the board, so the handle is taken out of it and of the log line.
+        const said = this.#said(this.#attempts.get(p.run_id), (e as Error).message, p.session_ref, p.continue_session);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Claude Code could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Claude Code could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -355,9 +374,12 @@ export class ClaudeSpawnAdapter {
   ): Promise<{ sessionId: string; go: () => void }> {
     await this.#end(p.run_id);
     // `resume`: the same run after a restart or a human's decision; `continue`: a rework in the
-    // session of the attempt that failed (plan M13.2); `start`: a new session.
+    // session of the attempt that failed (plan M13.2), or a follow-up in the session that answered
+    // the conversation before (2026-12-05); `start`: a new session.
     const ref = how === 'resume' ? p.session_ref : how === 'continue' ? p.continue_session : null;
     const mode = ref ? how : 'start';
+    // A follow-up is another task than the one the session worked on.
+    const followUp = mode === 'continue' && continuesAsFollowUp(p);
     const sessionId = ref ?? randomUUID();
     // The session's hooks find this harness by the session id (the hooks route, ADR-0032 §11).
     await this.opts.bootstrap.post(this.opts.bootstrap.projectPath('/harness-sessions/bind'), {
@@ -375,9 +397,11 @@ export class ClaudeSpawnAdapter {
       runId: p.run_id,
     });
     const promptFile = path.join(dir, 'instructions.md');
-    // A continued session keeps the instructions it started with, byte for byte, so the host's
-    // prompt cache still holds its conversation (plan M13.2); a new one gets the attempt's packet.
-    const kept = mode === 'continue' ? this.#kept.get(sessionId) : undefined;
+    // A session continued for a rework keeps the instructions it started with, byte for byte, so
+    // the host's prompt cache still holds its conversation (plan M13.2); a new one gets the
+    // attempt's packet, and so does one continued for a follow-up: what it kept is the contract,
+    // the scope and the task id of the task before.
+    const kept = mode === 'continue' && !followUp ? this.#kept.get(sessionId) : undefined;
     let instructions = kept ?? (await this.#instructions(p, tools));
     this.#keep(sessionId, instructions);
     writeFileSync(promptFile, instructions.text);
@@ -450,6 +474,7 @@ export class ClaudeSpawnAdapter {
       shared: !p.git_ref,
       baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       sessionId,
+      handles: new Set([sessionId]),
       group,
       proc: launch(mode !== 'start', group),
       requestedEffort: effort ?? null,
@@ -473,9 +498,12 @@ export class ClaudeSpawnAdapter {
     /** The text that starts the turn, for the session as it now is. */
     const opening = () =>
       attempt.continuing
-        ? // A rework continues the session that did the work: why its claim was refused (plan M13.2).
-          (p.note ??
-          "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
+        ? followUp
+          ? // A follow-up continues the session that answered before: the new task's own instruction.
+            followUpMessage(p)
+          : // A rework continues the session that did the work: why its claim was refused (plan M13.2).
+            (p.note ??
+            "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
         : mode === 'resume'
           ? // A human's decision says why the run continues (plan M9 §5.6); otherwise it restarted.
             (p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.')
@@ -495,7 +523,7 @@ export class ClaudeSpawnAdapter {
           return true;
         }
         // The session cannot be given its task: the attempt is over, and Friday's recovery decides.
-        this.#log(`the turn of ${attempt.taskId} could not start: ${(e as Error).message}`);
+        this.#log(`the turn of ${attempt.taskId} could not start: ${this.#said(attempt, (e as Error).message)}`);
         void this.#lost(attempt, (e as Error).message);
         return false;
       }
@@ -509,7 +537,9 @@ export class ClaudeSpawnAdapter {
           // with): the attempt starts in a new session with its packet and the handoff summary, as
           // any other rework starts (plan M13.2): under the same id, which Friday knows the run by,
           // and when the host refuses that id too, under a new one bound to this harness.
-          this.#log(`${attempt.taskId}: the session could not be continued (${why.slice(0, 200)}); starting a new one`);
+          // The host names the session it refuses: its handle stays out of the log.
+          const said = this.#said(attempt, why).slice(0, 200);
+          this.#log(`${attempt.taskId}: the session could not be continued (${said}); starting a new one`);
           const fresh = !attempt.continuing;
           attempt.continuing = false;
           attempt.replaced += 1;
@@ -518,6 +548,7 @@ export class ClaudeSpawnAdapter {
           attempt.relayed.clear();
           if (fresh) {
             attempt.sessionId = randomUUID();
+            attempt.handles.add(attempt.sessionId);
             try {
               await this.opts.bootstrap.post(this.opts.bootstrap.projectPath('/harness-sessions/bind'), {
                 vendor: 'claude-code',
@@ -646,7 +677,7 @@ export class ClaudeSpawnAdapter {
     try {
       m = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      this.#log(`claude: ${line.slice(0, 300)}`);
+      this.#log(`claude: ${this.#said(a, line).slice(0, 300)}`);
       return;
     }
     if (m.type === 'system' && m.subtype === 'init') {
@@ -844,7 +875,7 @@ export class ClaudeSpawnAdapter {
         'error',
         {
           ...ids,
-          message: message.slice(0, 2000),
+          message: this.#said(a, message).slice(0, 2000),
           // The attempt is over (its session ends below): Friday's recovery decides what follows.
           fatal: true,
           ...(failure ? { failure } : {}),
@@ -871,7 +902,9 @@ export class ClaudeSpawnAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Claude Code stopped: ${why}`.slice(0, 2000),
+        // The host names the session it could not reopen: the message is stored, shown beside the
+        // tool and handed to the next agent, so the handle is taken out of it first.
+        message: `Claude Code stopped: ${this.#said(a, why)}`.slice(0, 2000),
         fatal: true,
         ...(failure ? { failure } : {}),
       },

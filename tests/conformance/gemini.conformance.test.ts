@@ -9,7 +9,7 @@
  * agents and the messages relayed in a turn of their own, the usage row, a worktree without
  * Friday's hooks refused).
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundledHookSource, claudeCodeHooks } from '@friday/adapter-claude';
@@ -406,6 +406,48 @@ describe('harness conformance: Gemini CLI in spawn mode, what is particular to i
     // Both turns counted in the attempt's row.
     const report = await s.td.operator.get<UsageReport>(s.td.operator.projectPath(`/usage?task=${t.task_id}`));
     expect(report.rows[0]?.host).toMatchObject({ turns: 2, input_tokens: 24_000, output_tokens: 600 });
+  });
+
+  it("keeps the session's id out of what it says when the session of a resumed run is gone (review of 2026-12-05)", async () => {
+    const s = await subject(SCRIPT);
+    const h = await s.attach({ key: 'gemini-resuming', agentKey: 'gm-9' });
+    const pid = s.td.project.project_id;
+    const state = s.td.daemon.state;
+    const t = await s.td.operator.post<TaskView>(s.td.operator.projectPath('/tasks'), {
+      role: GEMINI_ROLE,
+      summary: 'resumed without its session',
+      scope: { write: ['src/**'], read: [] },
+      ready: true,
+    });
+    await s.td.operator.post(s.td.operator.projectPath(`/tasks/${t.task_id}/assign`), { agent_key: 'gm-9' });
+    await eventually(
+      () => h.workDone(t.task_id),
+      (n) => n > 0,
+      'the long command to work',
+    );
+    const run = state.q.findRun(state.q.task(pid, t.task_id).current_run_id as string);
+    const ref = run?.session_ref as string;
+    expect(ref).toMatch(/^[0-9a-f-]{36}$/);
+    await h.crash();
+    s.clock.advance(31_000);
+    s.td.daemon.tick();
+    expect(state.q.task(pid, t.task_id).status).toBe('HARNESS_LOST');
+    // The host lost the session meanwhile: `--resume` finds nothing, and says which session.
+    rmSync(path.join(ws().root, 'gemini', 'work', `session-${ref}.json`));
+    await h.reconnect();
+    const error = await eventually(
+      () =>
+        state.store
+          .readByRef(pid, 'run', run?.run_id as string)
+          .find((e) => e.type === 'agent.event' && (e.payload as { event_type: string }).event_type === 'error'),
+      Boolean,
+      'the error of the run whose session is gone',
+    );
+    // The host's words are kept, without the handle that reopens the agent's conversation: the
+    // message is stored, shown beside the tool and handed to the next agent.
+    const message = String((error?.payload as { message?: string } | undefined)?.message);
+    expect(message).toContain('Error resuming session: no session found with ID (its session)');
+    expect(message).not.toContain(ref);
   });
 
   it('refuses a run whose worktree lacks Friday’s hooks: a session there would run every call unjudged', async () => {

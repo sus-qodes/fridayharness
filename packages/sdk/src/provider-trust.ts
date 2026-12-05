@@ -256,6 +256,40 @@ export function setPcBrainChoice(choice: SavedBrainChoice | null, env: NodeJS.Pr
   else rmSync(path.join(stateDir(env), PC_BRAIN), { force: true });
 }
 
+/** What PC setup allows, as every project's Friday reads it. */
+export interface PcSetupGrants {
+  /** The desktop's setup has written its file here; false on a PC that only ever used the command line. */
+  known: boolean;
+  /** The person finished setup. */
+  complete: boolean;
+  /** The connections they turned off, by the ids `friday hosts scan` gives its rows. */
+  disabled: string[];
+}
+
+const PC_SETUP = 'pc-setup.json';
+
+/**
+ * What the person allowed in PC setup (2026-12-05), from `pc-setup.json` in the state folder. Only
+ * the desktop app writes that file; this reads it anew at every call, so a switch turned off there
+ * holds for the next decision of a Friday that is already running. No file, or one that cannot be
+ * read as version 1, is `known: false` with nothing turned off: on a PC without the desktop's setup
+ * every ready connection that is found may be used.
+ */
+export function pcSetupGrants(env: NodeJS.ProcessEnv = process.env): PcSetupGrants {
+  try {
+    // A byte-order mark is not a reason to forget what the person turned off.
+    const text = readFileSync(path.join(stateDir(env), PC_SETUP), 'utf8').replace(/^\uFEFF/, '');
+    const v = JSON.parse(text) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+    const { version, complete, disabled_connections: disabled } = v as Record<string, unknown>;
+    if (version !== 1 || typeof complete !== 'boolean' || !Array.isArray(disabled)) throw new Error('not version 1');
+    if (!disabled.every((id): id is string => typeof id === 'string')) throw new Error('not connection ids');
+    return { known: true, complete, disabled: [...new Set(disabled)] };
+  } catch {
+    return { known: false, complete: false, disabled: [] };
+  }
+}
+
 export function projectBrainChoice(
   ref: Pick<ProjectRef, 'project_key'>,
   env: NodeJS.ProcessEnv,
