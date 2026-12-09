@@ -277,7 +277,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
             if (policy.deny.write.length && matchesAny(p, policy.deny.write)) {
               return {
                 rule: 'diff.denied_by_policy',
-                message: "changed what the project's policy keeps agents from changing",
+                message: 'changed what the project’s permissions keep agents from changing',
               };
             }
             const team = teams.find((t) => t.write.length > 0 && !matchesAny(p, t.write));
@@ -346,8 +346,8 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         // folder as it is; in a task worktree it commits the verified work itself.
         message:
           shared && task.goal_id
-            ? `the project folder has ${before.files} uncommitted change(s); Friday keeps this task's own files for the goal and leaves the rest as it is`
-            : `the verified code includes ${before.files} uncommitted change(s); integration needs them committed`,
+            ? `the project folder has ${before.files} uncommitted change(s). Friday keeps this task’s own files for the goal and leaves the rest as it is`
+            : `the checked code includes ${before.files} uncommitted change(s), and merging needs them committed`,
         paths: before.paths.slice(0, 20),
       });
     }
@@ -360,7 +360,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         findings.push({
           rule: 'diff.unfinished_merge',
           severity: 'fail',
-          message: `${unfinished.length} file(s) still hold two versions from the merge with the goal's other work: ${unfinished.slice(0, 20).join(', ')}. In each, keep what both meant and remove the lines that start with "<<<<<<<", "=======" and ">>>>>>>"`,
+          message: `${unfinished.length} file(s) still hold two versions from the merge with the goal’s other changes: ${unfinished.slice(0, 20).join(', ')}. In each, keep what both meant and remove the lines that start with "<<<<<<<", "=======" and ">>>>>>>"`,
           paths: unfinished.slice(0, 20),
         });
       }
@@ -554,7 +554,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
       logger.info('clean install checked', { task_id: taskId, lockfile: where, verdict: judged.verdict });
     }
 
-    // 4. The configured checks for this kind of task, in the checkout it worked in.
+    // 4. The configured checks for this type of task, in the checkout it worked in.
     for (const check of fitted.run) {
       const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
       if (check.targeted_args?.length && related.length) {
@@ -598,13 +598,13 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         const after = await git.identity();
         const afterContent = await git.contentTree();
         if (after.version !== before.version || afterContent.head !== content.head) {
-          reason = 'the code changed while it was being checked; check it again';
+          reason = 'the code changed while the checks were running. Run the checks again';
         } else if (afterContent.tree !== content.tree) {
           const paths = await changedBetween(git.root, content.tree, afterContent.tree).catch(() => []);
-          reason = `the code changed while it was being checked (${paths.slice(0, 5).join(', ') || 'its files'} changed); check it again`;
+          reason = `the code changed while the checks were running (${paths.slice(0, 5).join(', ') || 'its files'} changed). Run the checks again`;
         }
       } catch (e) {
-        reason = `git could not read the task's files after the checks: ${(e as Error).message}; check it again`;
+        reason = `Git couldn’t read the task’s files after the checks (${(e as Error).message}). Run the checks again`;
       }
       if (reason) {
         logger.warn('verification interrupted', { task_id: taskId, reason });
@@ -660,8 +660,8 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
     const now = ctx.policy().version;
     const reason =
       now !== policy.version
-        ? 'the project’s rules changed while the work was being checked; check it again under the new ones'
-        : 'something you allowed, which these checks relied on, changed while the work was being checked; check it again';
+        ? 'the project’s permissions changed while the checks were running. Run the checks again under the new ones'
+        : 'something you allowed, which these checks relied on, changed while the checks were running. Run the checks again';
     logger.warn('verification interrupted', { task_id: taskId, reason });
     const interrupted = state.interruptVerification(pid, actor, verification_id, reason);
     return { task: interrupted, verification: state.q.verification(verification_id) };
@@ -680,11 +680,11 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
     `${requiredRan - requiredFailed}/${requiredRan} required checks passed`,
     ...(notInstalled
       ? [
-          `the project's dependencies were not installed in this task's folder (${notInstalled}), so a failing check may be the setup and not the work`,
+          `the project’s dependencies weren’t installed in this task’s worktree (${notInstalled}), so a failing check may be the setup and not the changes`,
         ]
       : []),
     ...(fitted.why === 'nothing_changed'
-      ? [`nothing was changed, so the project's checks were not run (${fitted.skipped.map((c) => c.name).join(', ')})`]
+      ? [`nothing was changed, so the project checks weren’t run (${fitted.skipped.map((c) => c.name).join(', ')})`]
       : fitted.why === 'documents_only'
         ? [
             `only documents were changed, so ${fitted.skipped.map((c) => c.name).join(', ')} ${fitted.skipped.length === 1 ? 'was' : 'were'} not run`,
@@ -694,7 +694,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
     ...(warnings ? [`${warnings} warning(s)`] : []),
     ...(configured.length === 0
       ? [
-          "your project has no checks of its own set; Friday checked that only the task's files changed and that no passwords or keys were added",
+          'no project checks are set up. Friday’s built-in checks confirmed that only the task’s files changed and that no passwords or keys were added',
         ]
       : checks.length === 0
         ? [`none of your project's checks is for ${task.kind} tasks`]

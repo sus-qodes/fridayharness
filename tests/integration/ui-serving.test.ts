@@ -25,7 +25,7 @@ describe('serving the bundle', () => {
     }
     const index = await raw(td, 'GET', base);
     expect(index.status).toBe(200);
-    expect(index.text).toContain('Friday Studio');
+    expect(index.text).toContain('<title>Friday</title>');
     const csp = index.headers.get('content-security-policy') ?? '';
     for (const directive of [
       "script-src 'self'",

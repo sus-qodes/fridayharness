@@ -64,7 +64,7 @@ export interface RunningWork {
   agent_key?: string | null;
 }
 
-/** The kinds of task a cheaper agent may take when small and low-risk. */
+/** The types of task a cheaper agent may take when small and low-risk. */
 const SMALL_KINDS = new Set(['implementation', 'docs', 'chore', 'verification']);
 
 /** At least this model fit makes a cheaper agent capable of a task; a fit routing does not know (0) does not rule it out. */

@@ -548,7 +548,7 @@ export function decideRoute(input: RouteInput): RoutingDecision {
     // a dry run any host the registry says runs the model. A model no host runs is not checked.
     if (personalPin && input.vendor !== null && !binding && observed !== wanted) {
       codes.push('pin.unavailable');
-      return blocked(`Set ${wanted} in the editor or choose a managed worker that can apply it`, { pin_id });
+      return blocked(`Set ${wanted} in the editor or choose a managed agent that can apply it`, { pin_id });
     }
     // The hosts that may run it: the harness that runs the work, or on a dry run every host the
     // registry says runs the model, less the ones this decision must not use.

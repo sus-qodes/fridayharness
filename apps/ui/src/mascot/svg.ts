@@ -53,7 +53,7 @@ export function renderFridaySvgString(options: FridaySvgOptions = {}): string {
   const shadowScale = pose.shadowScale ?? 1.0;
 
   // Accessibility labels
-  const titleText = options.title ?? `Friday Mascot - ${state}`;
+  const titleText = options.title ?? `Friday mascot (${state})`;
   const descText = options.description ?? 'Yellow duck companion mascot, head and shoulders, standing straight';
   const titleId = `${prefix}title`;
   const descId = `${prefix}desc`;

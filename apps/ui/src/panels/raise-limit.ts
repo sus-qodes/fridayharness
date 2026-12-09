@@ -9,11 +9,10 @@
  * offers only to let the task continue, once the person has started the agent with a higher limit.
  */
 import type { AgentProfile, EscalationView } from '@friday/protocol';
-import { visible } from '../model/text.js';
 import type { AppContext, Component, ModalRequest } from '../shell/context.js';
 import { button, h } from '../ui/dom.js';
 import { cleanText, truncate } from '../ui/format.js';
-import { actWithError, field, input, note, panel, select, Teardown } from './common.js';
+import { actWithError, agentLabel, field, input, note, panel, select, Teardown } from './common.js';
 import { BUDGET } from './start-agent.js';
 
 /** A stop at an agent's own spending limit, as the question's details describe it. */
@@ -56,10 +55,10 @@ export function proposedLimit(stop: Pick<CapStop, 'capUsd' | 'costUsd'>): number
 export function limitError(text: string, stop: Pick<CapStop, 'capUsd'>): string | null {
   const n = Number(text);
   if (!text.trim() || !Number.isFinite(n) || n < BUDGET.min || n > BUDGET.max) {
-    return `between ${BUDGET.min} and ${BUDGET.max} dollars`;
+    return `Enter an amount between ${BUDGET.min} and ${BUDGET.max} dollars.`;
   }
   // The same limit, or a lower one, stops the next attempt at the same place.
-  if (stop.capUsd !== null && n <= stop.capUsd) return `more than ${dollars(stop.capUsd)}, the limit it reached`;
+  if (stop.capUsd !== null && n <= stop.capUsd) return `Enter more than ${dollars(stop.capUsd)}, the limit it reached.`;
   return null;
 }
 
@@ -75,10 +74,14 @@ export function raiseLimitModal(
   );
   const stop = question ? capStopOf(question) : null;
   if (!stop) {
-    const el = panel('pn-raise-limit', h('p', { class: 'empty' }, 'This task no longer waits at a spending limit.'));
-    return { el, title: 'Raise the limit', size: 'md', destroy: () => el.remove() };
+    const el = panel(
+      'pn-raise-limit',
+      h('p', { class: 'empty' }, 'This task is no longer stopped at a spending limit.'),
+    );
+    return { el, title: 'Raise spending limit', size: 'md', destroy: () => el.remove() };
   }
-  const who = stop.agentKey ? visible(stop.agentKey) : 'The agent';
+  // The agent as every screen names it; by its key when the board knows no session of it.
+  const who = agentLabel(ctx.store.select('board'), stop.agentKey, 'The agent');
   const task = ctx.store.select('board')?.tasks.find((t) => t.task_id === taskId);
 
   let profile: AgentProfile | null = null;
@@ -93,9 +96,9 @@ export function raiseLimitModal(
     { class: 'pn-raise-what' },
     `${who} stopped`,
     task ? [' “', truncate(cleanText(task.summary), 120), '”'] : ' the task',
-    stop.capUsd === null ? ' at its spending limit.' : ` at its spending limit of ${dollars(stop.capUsd)} per try.`,
-    stop.costUsd === null ? '' : ` This try had cost ${dollars(stop.costUsd)}.`,
-    ' The work so far is kept: the next try goes on from it.',
+    stop.capUsd === null ? ' at its spending limit.' : ` at its spending limit of ${dollars(stop.capUsd)} per attempt.`,
+    stop.costUsd === null ? '' : ` This attempt cost ${dollars(stop.costUsd)}.`,
+    ' The changes so far are kept, and the next attempt continues from them.',
   );
   const amountInput = input({
     type: 'number',
@@ -111,7 +114,7 @@ export function raiseLimitModal(
   });
   const limit = select<'set' | 'none'>(
     [
-      { value: 'set', label: 'Stop a try at (USD)' },
+      { value: 'set', label: 'Stop an attempt at (USD)' },
       { value: 'none', label: 'No limit' },
     ],
     choice,
@@ -120,13 +123,13 @@ export function raiseLimitModal(
       update();
     },
   );
-  const limitField = field('New spending limit per try', limit, {
-    hint: 'It applies from the agent’s next try; the agent keeps running. You can change it again under Agents → Edit.',
+  const limitField = field('New spending limit per attempt', limit, {
+    hint: 'It applies from the agent’s next attempt. The agent keeps running. You can change it again under Agents > Edit.',
   });
   limitField.el.append(h('div', { class: 'pn-limit-amount' }, amountInput));
   const body = h('div', { class: 'pn-raise-body' });
   const serverError = h('div', { class: 'field-error pn-server-error', role: 'alert', hidden: true });
-  const go = button('Raise the limit and continue', () => void run(), { class: 'btn btn-primary' });
+  const go = button('Raise limit and continue', () => void run(), { class: 'btn btn-primary' });
   const cancel = button('Not now', () => close(), { class: 'btn btn-ghost' });
 
   const errorNow = (): string | null => (choice === 'none' ? null : limitError(text, stop));
@@ -135,23 +138,23 @@ export function raiseLimitModal(
     amountInput.disabled = choice === 'none' || busy;
     limit.disabled = busy;
     limitField.setError(state === 'known' ? errorNow() : null);
-    go.textContent = state === 'unknown' ? 'Continue the task' : 'Raise the limit and continue';
+    go.textContent = state === 'unknown' ? 'Continue task' : 'Raise limit and continue';
     go.disabled = busy || state === 'loading' || state === 'failed' || (state === 'known' && errorNow() !== null);
   }
 
   function render() {
     if (state === 'loading') {
-      body.replaceChildren(h('p', { class: 'muted' }, `Reading what Friday remembers of ${who}…`));
+      body.replaceChildren(h('p', { class: 'muted' }, `Loading saved settings for ${who}…`));
     } else if (state === 'failed') {
       body.replaceChildren(
-        note('Friday could not read its agents. Nothing was changed.'),
-        button('Try again', () => load(), { class: 'btn' }),
+        note('Friday couldn’t load its agents. Nothing was changed.'),
+        button('Retry', () => load(), { class: 'btn' }),
       );
     } else if (state === 'unknown') {
       body.replaceChildren(
         note(
-          `${who} was not started from Friday (or Friday no longer remembers it), so its limit cannot be changed here. `,
-          'Start it again with a higher limit, then let the task continue.',
+          `${who} wasn’t started from Friday (or Friday no longer has it saved), so its limit can’t be changed here. `,
+          'Start it again with a higher limit, then continue the task.',
         ),
       );
     } else {
@@ -190,7 +193,7 @@ export function raiseLimitModal(
     const said = value === null ? 'no limit' : `a limit of ${dollars(value)}`;
     const done = await actWithError(
       ctx,
-      was ? 'Raise the limit' : 'Continue the task',
+      was ? 'Couldn’t raise the spending limit' : 'Couldn’t continue the task',
       async () => {
         if (was && stop?.agentKey) {
           // Everything else the agent was made with is kept; only the limit changes.
@@ -201,7 +204,7 @@ export function raiseLimitModal(
           taskId,
           'reassign',
           was
-            ? `the agent's spending limit per try was raised: ${said}`
+            ? `the agent's spending limit per attempt was raised: ${said}`
             : 'continued after a stop at the spending limit',
         );
       },
@@ -210,10 +213,10 @@ export function raiseLimitModal(
         serverError.hidden = false;
         // Said apart: a saved limit stays saved, and the task can still be continued from Recover.
         serverError.textContent = saved
-          ? `The new limit is saved, but the task could not continue: ${e.message}`
+          ? `The new limit is saved, but the task couldn’t continue. ${e.message}`
           : e.message;
       },
-      was ? `${who} now runs with ${said}; the task continues` : 'The task continues',
+      was ? `${who} now runs with ${said}. The task continues.` : 'The task continues.',
     );
     busy = false;
     if (td.done) return;
@@ -234,7 +237,7 @@ export function raiseLimitModal(
 
   return {
     el,
-    title: 'Raise the limit',
+    title: 'Raise spending limit',
     size: 'md',
     destroy() {
       td.run();

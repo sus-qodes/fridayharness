@@ -13,14 +13,14 @@ import type { VerificationCheckView, VerificationFinding } from '@friday/protoco
 import { visible } from '../model/text.js';
 import type { AppContext } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
-import { agentText, errorOf, plain } from './common.js';
+import { agentText, errorOf, failureText, plain } from './common.js';
 
 /** Friday's own checks, by what they check. */
 const FRIDAY_CHECKS: Record<string, string> = {
-  'friday.diff': 'Changes stay where the task may work',
-  'friday.secrets': 'No credentials in the changes',
-  'friday.evidence': 'The work was run',
-  manual: 'Recorded by a person',
+  'friday.diff': 'Only allowed files changed',
+  'friday.secrets': 'No secrets added',
+  'friday.evidence': 'Changes were run',
+  manual: 'Recorded manually',
 };
 
 /** A check's name as a person reads it: Friday's by what it checks, a project's own as it is named. */
@@ -63,7 +63,7 @@ export function findingsList(check: Pick<VerificationCheckView, 'details'>): HTM
       h(
         'li',
         { class: ['pn-finding', `pn-finding-${f.severity}`], title: plain(f.rule, 80) },
-        h('span', { class: 'pn-finding-mark' }, f.severity === 'fail' ? 'Failed: ' : 'Worth a look: '),
+        h('span', { class: 'pn-finding-mark' }, f.severity === 'fail' ? 'Failed: ' : 'Warning: '),
         h('span', null, plain(f.message, 800)),
         f.paths.length
           ? h(
@@ -100,7 +100,7 @@ export function checkOutput(ctx: AppContext, artifactRef: string | null): HTMLEl
       }
       loading = true;
       box.hidden = false;
-      replace(box, h('div', { class: 'muted' }, 'Reading what the check printed…'));
+      replace(box, h('div', { class: 'muted' }, 'Loading output…'));
       ctx.api.artifactText(artifactRef).then(
         (r) => {
           loading = false;
@@ -110,17 +110,18 @@ export function checkOutput(ctx: AppContext, artifactRef: string | null): HTMLEl
           replace(
             box,
             r?.truncated
-              ? h('div', { class: 'muted' }, `The end of the output: lines ${r.from_line} to ${r.lines} of ${r.lines}.`)
+              ? h(
+                  'div',
+                  { class: 'muted' },
+                  `Showing the end of the output, lines ${r.from_line} to ${r.lines} of ${r.lines}.`,
+                )
               : null,
-            text.trim() ? agentText(text, 'pre') : h('div', { class: 'muted' }, 'The check printed nothing.'),
+            text.trim() ? agentText(text, 'pre') : h('div', { class: 'muted' }, 'The check produced no output.'),
           );
         },
         (e: unknown) => {
           loading = false;
-          replace(
-            box,
-            h('div', { class: 'field-error' }, `The output could not be read: ${plain(errorOf(e).message, 300)}`),
-          );
+          replace(box, h('div', { class: 'field-error' }, `Couldn’t load the output. ${failureText(errorOf(e))}`));
         },
       );
     },

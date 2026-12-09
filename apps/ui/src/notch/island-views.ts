@@ -9,7 +9,8 @@
  * parts are doors instead: the task's tag opens its inspector, the file ticker the diff, the
  * waiting chip the rail.
  */
-import type { ApprovalRow, EscalationView, SnapshotTask } from '@friday/protocol';
+import type { ApprovalRow, EscalationView, SnapshotTask, UiSnapshot } from '@friday/protocol';
+import { agentKeyTitle, agentLabel, senderName } from '../model/agent-names.js';
 import { visible } from '../model/text.js';
 import type { AppContext, Component } from '../shell/context.js';
 import { button, h, replace, setText, setVar, toggleClass } from '../ui/dom.js';
@@ -19,6 +20,7 @@ import {
   attentionWords,
   itemSignature,
   type NotchModel,
+  needsInputWords,
   statsText,
   turnHost,
   turnPrompt,
@@ -42,9 +44,9 @@ export interface ViewHandlers {
   open(): void;
   /** The ticker's file: the diff drawer. */
   openDiff(taskId: string, path: string): void;
-  /** "Open this in Studio" (header) or `Space` on the card: the current item, else the active task. */
+  /** "Open in Friday" (header) or `Space` on the card: the current item, else the active task. */
   openStudio(): void;
-  /** The footer's "Open Studio" button. */
+  /** The footer's "Open Friday" button. */
   openStudioGeneral(): void;
   /** A notice's button: where this item is decided in the Studio. */
   openItem(item: WaitingItem): void;
@@ -54,7 +56,7 @@ export interface ViewHandlers {
   focusWaiting(): void;
   /** "Later" and `Esc`: fold the card. */
   later(): void;
-  /** "Let another agent take it": the task kept for an agent its person runs is free again. */
+  /** "Unassign": the task kept for an agent its person runs is free again. */
   release(taskId: string): void;
   settings(): void;
   toggleMute(): void;
@@ -106,7 +108,7 @@ function chevronLeft(): SVGSVGElement {
 // ---- hidden ---------------------------------------------------------------------------------
 
 export function hiddenView(handlers: ViewHandlers): NotchView {
-  const strip = button('', () => handlers.open(), { class: 'nt-strip', ariaLabel: 'Show the Notch' });
+  const strip = button('', () => handlers.open(), { class: 'nt-strip', ariaLabel: 'Show Notch' });
   const el = h('div', { class: 'nt-view nt-view-hidden', hidden: true }, strip);
   return {
     el,
@@ -135,7 +137,7 @@ export function compactView(handlers: ViewHandlers, opts: CompactOptions = { car
       if (opts.card) handlers.open();
       else if (activeTask) handlers.inspect(activeTask);
     },
-    { class: 'nt-compact-open', ariaLabel: opts.card ? 'Open the Notch' : 'Friday' },
+    { class: 'nt-compact-open', ariaLabel: opts.card ? 'Open Notch' : 'Friday' },
   );
   const file = h('span', { class: 'nt-ticker-file mono' });
   const add = h('span', { class: 'nt-add mono' });
@@ -152,7 +154,7 @@ export function compactView(handlers: ViewHandlers, opts: CompactOptions = { car
   const chip = button('', () => (opts.card ? handlers.open() : handlers.focusWaiting()), {
     class: 'nt-chip',
     hidden: true,
-    title: opts.card ? 'Open the Notch' : 'Show what waits for you',
+    title: opts.card ? 'Open Notch' : 'Show the Needs input list',
   });
   const el = h('div', { class: 'nt-view nt-compact', hidden: true }, open, ticker, chip);
 
@@ -168,7 +170,7 @@ export function compactView(handlers: ViewHandlers, opts: CompactOptions = { car
       setVar(tag, '--nt-tag-color', a ? a.status.color : 'var(--color-slate-400)');
       tag.title = a ? `${a.status.label}: ${a.summary}` : m.project;
       if (opts.card) {
-        open.setAttribute('aria-label', a ? `Open the Notch: ${a.tag}, ${a.status.label}` : 'Open the Notch');
+        open.setAttribute('aria-label', a ? `Open Notch: ${a.tag}, ${a.status.label}` : 'Open Notch');
       } else {
         // Without an active task the tag names the project and opens nothing. Said with
         // `aria-disabled`, not `disabled`: a disabled button is drawn faded, and an idle board is
@@ -181,8 +183,8 @@ export function compactView(handlers: ViewHandlers, opts: CompactOptions = { car
 
       const waiting = m.items.length;
       chip.hidden = waiting === 0;
-      setText(chip, `${waiting} waiting`);
-      chip.setAttribute('aria-label', `${waiting} waiting for you${opts.card ? '' : ': show the list'}`);
+      setText(chip, needsInputWords(waiting));
+      chip.setAttribute('aria-label', `${needsInputWords(waiting)}${opts.card ? '' : '. Show the list.'}`);
 
       const f = a?.file ?? null;
       const show = !!(a && f) && waiting === 0;
@@ -198,7 +200,7 @@ export function compactView(handlers: ViewHandlers, opts: CompactOptions = { car
           setText(del, '');
         }
         ticker.title = visible(f.path);
-        ticker.setAttribute('aria-label', `Open the diff of ${f.name} (${statsText(a.stats)})`);
+        ticker.setAttribute('aria-label', `View diff of ${f.name} (${statsText(a.stats)})`);
       } else {
         target = null;
       }
@@ -218,61 +220,74 @@ export interface ExpandedView extends NotchView {
 }
 
 /**
+ * Who a notice names, as it is written on it: the agent by the name every screen gives it (the
+ * Needs input list says the same), a message's sender. A name changes when a second agent of the
+ * same product joins, so it is part of what the card shows of the item.
+ */
+function noticeWho(item: WaitingItem, board: UiSnapshot | null): string {
+  if (item.kind === 'verify') return agentLabel(board, item.task.agent_key, 'An agent');
+  if (item.kind === 'quiet') return agentLabel(board, item.agentKey, 'an agent');
+  if (item.kind === 'turn') return agentLabel(board, item.agentKey, 'The agent');
+  if (item.kind === 'message') return senderName(board, item.message.from);
+  return '';
+}
+
+/**
  * The card's own notice for an item no area builds a card for: a proposed plan, a message that
  * waits for a reply, memories to review, an untrusted policy. One line each, and the door to where
  * it is decided.
  */
-function noticeItem(item: WaitingItem, handlers: ViewHandlers): HTMLElement | null {
+function noticeItem(item: WaitingItem, handlers: ViewHandlers, board: UiSnapshot | null): HTMLElement | null {
+  const who = noticeWho(item, board);
   let title: string;
   let line: string;
   let door: string;
   if (item.kind === 'plan') {
     title = `Proposed plan v${item.version}`;
     line = truncate(cleanText(item.request), 120);
-    door = 'Open the plan review';
+    door = 'Review plan';
   } else if (item.kind === 'verify') {
-    title = 'Work is ready for you to verify';
-    line = `${visible(item.task.agent_key ?? 'An agent')} · ${truncate(cleanText(item.task.summary), 120)}`;
-    door = 'Open the verification';
+    title = 'A task is ready for review';
+    line = `${who} · ${truncate(cleanText(item.task.summary), 120)}`;
+    door = 'Review changes';
   } else if (item.kind === 'land') {
-    title = 'A goal is ready to land';
+    title = 'A goal is ready to merge';
     line = truncate(cleanText(item.request), 120);
-    door = 'Open the landing';
+    door = 'Merge…';
   } else if (item.kind === 'answer') {
     // The beginning of the answer is read right here; the rest is one step away.
     title = item.failed ? 'A question got no answer' : 'Your answer is ready';
     line = item.failed
       ? truncate(cleanText(item.question), 160)
       : truncate(cleanText(item.preview ?? item.question), 320);
-    door = item.failed ? 'See what happened' : 'Read the whole answer';
+    door = item.failed ? 'View details' : 'Read full answer';
   } else if (item.kind === 'stopped' || item.kind === 'asking') {
     const w = attentionWords(item, turnHost(item.host));
     title = w.title;
     line = `${truncate(cleanText(w.line), 200)} · ${truncate(cleanText(item.task.summary), 80)}`;
-    door = 'Open the task';
+    door = 'Open task';
   } else if (item.kind === 'quiet') {
-    title = `${visible(item.agentKey)} has gone quiet`;
-    line = `Nothing was reported on this task for a while. Look at ${turnHost(item.host)}: it may be closed, or waiting for you there · ${truncate(cleanText(item.task.summary), 90)}`;
-    door = 'Open the task';
+    title = `No recent activity from ${who}`;
+    line = `Nothing was reported on this task for a while. Check ${turnHost(item.host)}. It may be closed, or waiting for you there. · ${truncate(cleanText(item.task.summary), 90)}`;
+    door = 'Open task';
   } else if (item.kind === 'turn') {
-    title = `Your turn in ${turnHost(item.host)}`;
-    line = `${visible(item.agentKey)} takes this task when you type ${turnPrompt(item.host)} there · ${truncate(cleanText(item.task.summary), 100)}`;
-    door = 'Open the task';
+    title = `Start this task in ${turnHost(item.host)}`;
+    line = `${who} starts this task when you type ${turnPrompt(item.host)} there · ${truncate(cleanText(item.task.summary), 100)}`;
+    door = 'Open task';
   } else if (item.kind === 'message') {
     const m = item.message;
-    const from = m.from.kind === 'agent' ? (m.from.agent_key ?? m.from.id) : m.from.kind;
-    title = 'A message waits for your reply';
-    line = `${visible(from)} · ${truncate(cleanText(m.subject ?? m.preview), 120)}`;
+    title = 'A message needs your reply';
+    line = `${visible(who)} · ${truncate(cleanText(m.subject ?? m.preview), 120)}`;
     door = 'Open Messages';
   } else if (item.kind === 'memory') {
     title = `${plural(item.count, 'memory', 'memories')} ${item.count === 1 ? 'needs' : 'need'} review`;
-    line = 'Agents recorded them; approve or retract each.';
-    door = 'Open Project memory';
+    line = 'Agents recorded them. Approve or retract each one.';
+    door = 'Open Memory';
   } else if (item.kind === 'policy') {
-    title = 'Project settings wait for your trust';
+    title = 'Project settings need your approval';
     line =
-      'This project’s files ask to let Friday or its agents do more than the defaults. None of it applies on this computer until you trust it.';
-    door = 'Open Settings → Permissions';
+      'This project’s files ask to let Friday or its agents do more than the defaults. None of it applies on this computer until you allow it.';
+    door = 'Open Settings > Permissions';
   } else return null;
   return h(
     'div',
@@ -281,24 +296,24 @@ function noticeItem(item: WaitingItem, handlers: ViewHandlers): HTMLElement | nu
     h('p', { class: 'nt-notice-line muted' }, line),
     button(door, () => handlers.openItem(item), { class: 'btn btn-ghost nt-notice-door' }),
     item.kind === 'turn'
-      ? button('Let another agent take it', () => handlers.release(item.taskId), {
+      ? button('Unassign', () => handlers.release(item.taskId), {
           class: 'btn btn-ghost nt-notice-door nt-notice-release',
-          title: 'The task is free again for an agent that starts by itself',
+          title: 'Put the task back in the queue for an agent that Friday starts',
         })
       : null,
   );
 }
 
 export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewHandlers): ExpandedView {
-  // Header: mascot, project and connection, Open this in Studio.
+  // Header: mascot, project and connection, Open in Friday.
   const mascot = h('span', { class: 'nt-mascot nt-mascot-36', aria: { hidden: 'true' } });
   const project = h('span', { class: 'nt-project' });
   const dot = h('span', { class: 'nt-dot', aria: { hidden: 'true' } });
   const connLabel = h('span', { class: 'nt-conn' });
   const studio = button(icon('expand', 16), () => handlers.openStudio(), {
     class: 'btn btn-icon btn-ghost nt-studio',
-    ariaLabel: 'Open this in Studio (Space)',
-    title: 'Open this in Studio (Space)',
+    ariaLabel: 'Open in Friday (Space)',
+    title: 'Open in Friday (Space)',
   });
   const header = h(
     'header',
@@ -318,7 +333,7 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
     () => {
       if (bTask) handlers.inspect(bTask);
     },
-    { class: 'nt-banner-summary', title: 'Inspect this task' },
+    { class: 'nt-banner-summary', title: 'View task details' },
   );
   const bAgent = h('span', { class: 'nt-meta-agent' });
   const bBranch = h('span', { class: 'nt-meta-branch mono' });
@@ -335,23 +350,23 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
   const pagerLabel = h('span', { class: 'nt-pager-label' });
   const prev = button(chevronLeft(), () => handlers.page(-1), {
     class: 'btn btn-icon btn-ghost nt-pager-btn',
-    ariaLabel: 'Previous waiting item',
+    ariaLabel: 'Previous item',
   });
   const next = button(icon('chevronRight', 14), () => handlers.page(1), {
     class: 'btn btn-icon btn-ghost nt-pager-btn',
-    ariaLabel: 'Next waiting item',
+    ariaLabel: 'Next item',
   });
   const pager = h('div', { class: 'nt-pager', hidden: true }, pagerLabel, h('span', { class: 'spacer' }), prev, next);
   const itemHolder = h('div', { class: 'nt-item' });
   const arriving = h('p', { class: 'nt-arriving', hidden: true }, 'A request just arrived…');
-  const empty = h('p', { class: 'nt-empty muted', hidden: true }, 'Nothing needs you right now.');
+  const empty = h('p', { class: 'nt-empty muted', hidden: true }, 'You’re all caught up.');
   const body = h('div', { class: 'nt-body scroll' }, banner, pager, itemHolder, arriving, empty);
 
   // The goal line lives as long as the card, so typed text survives a fold.
   const prompt = slots.quickPrompt(ctx, { onDone: () => handlers.promptDone() });
   const promptHolder = h('div', { class: 'nt-prompt' }, prompt.el);
 
-  // Footer: settings, mute, the fold, Open Studio.
+  // Footer: settings, mute, the fold, Open Friday.
   const settings = button([icon('gear', 14), 'Settings'], () => handlers.settings(), {
     class: 'btn btn-ghost nt-foot-btn',
   });
@@ -360,11 +375,11 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
   // while the card showed a notice or nothing at all.
   const fold = button(icon('chevronUp', 16), () => handlers.later(), {
     class: 'btn nt-fold',
-    ariaLabel: 'Fold back up (Esc)',
-    title: 'Fold back up (Esc)',
+    ariaLabel: 'Collapse (Esc)',
+    title: 'Collapse (Esc)',
   });
   const mute = button('', () => handlers.toggleMute(), { class: 'btn btn-ghost nt-foot-btn nt-mute' });
-  const studioFoot = button([icon('expand', 14), 'Open Studio'], () => handlers.openStudioGeneral(), {
+  const studioFoot = button([icon('expand', 14), 'Open Friday'], () => handlers.openStudioGeneral(), {
     class: 'btn btn-ghost nt-foot-btn',
   });
   const footer = h('footer', { class: 'nt-foot' }, settings, mute, h('span', { class: 'spacer' }), fold, studioFoot);
@@ -382,7 +397,9 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
   let lastMuted: boolean | null = null;
 
   function mountItem(item: WaitingItem | null): void {
-    const sig = item ? itemSignature(item) : '';
+    const board = ctx.store.select('board');
+    // The name a notice gives its agent is part of what it shows: a changed name builds it again.
+    const sig = item ? `${itemSignature(item)}\u0000${noticeWho(item, board)}` : '';
     if ((current?.sig ?? '') === sig) return;
     current?.comp?.destroy();
     current = null;
@@ -397,14 +414,12 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
       else if (item.kind === 'waiting') comp = slots.waiting(ctx, item.task, { compact: true });
       if (comp) itemHolder.append(comp.el);
       else {
-        const notice = noticeItem(item, handlers);
+        const notice = noticeItem(item, handlers, board);
         if (notice) itemHolder.append(notice);
       }
     } catch {
       comp = null;
-      itemHolder.append(
-        h('p', { class: 'nt-item-error' }, 'This item could not be shown here; open it in the Studio.'),
-      );
+      itemHolder.append(h('p', { class: 'nt-item-error' }, 'Couldn’t show this item here. Open it in Friday.'));
     }
     current = { sig, comp };
   }
@@ -435,7 +450,9 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
         setText(bTag, a.tag);
         setText(bSummary, a.summary);
         bSummary.setAttribute('aria-label', `Inspect ${a.tag}: ${a.summary}`);
-        setText(bAgent, a.agentKey ?? 'no agent');
+        setText(bAgent, a.agentName ?? 'Unassigned');
+        // The key Friday knows the agent by, for whoever looks for it.
+        bAgent.title = agentKeyTitle(ctx.store.select('board'), a.task.agent_key);
         setText(bBranch, a.branch ?? '');
         bBranch.hidden = !a.branch;
         setText(bChecks, a.checks.text);
@@ -447,7 +464,7 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
       const n = m.items.length;
       const i = n === 0 ? 0 : Math.min(n - 1, Math.max(0, index));
       pager.hidden = n <= 1;
-      setText(pagerLabel, `Waiting for you · ${i + 1} of ${n}`);
+      setText(pagerLabel, `Needs input · ${i + 1} of ${n}`);
       prev.disabled = i <= 0;
       next.disabled = i >= n - 1;
       mountItem(m.items[i] ?? null);
@@ -458,7 +475,7 @@ export function expandedView(ctx: AppContext, slots: NotchSlots, handlers: ViewH
         lastMuted = m.muted;
         replace(mute, icon(m.muted ? 'mute' : 'sound', 14), m.muted ? 'Muted' : 'Sound');
         mute.setAttribute('aria-pressed', String(m.muted));
-        mute.title = m.muted ? 'Sound is off: turn it on' : 'Sound is on: mute it';
+        mute.title = m.muted ? 'Sound is off. Turn it on.' : 'Sound is on. Mute it.';
       }
     },
     focusTarget: () => el,
@@ -512,7 +529,7 @@ export function greetingView(): NotchView {
       } else {
         setText(title, 'Welcome to Friday');
         const waiting = m.items.length;
-        setText(sub, `${m.project} · ${m.running} running${waiting ? ` · ${waiting} waiting for you` : ''}`);
+        setText(sub, `${m.project} · ${m.running} running${waiting ? ` · ${needsInputWords(waiting)}` : ''}`);
       }
     },
     focusTarget: () => null,

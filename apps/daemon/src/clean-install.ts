@@ -92,16 +92,16 @@ export function judgeCleanInstall(
       .slice(0, 4);
     return {
       verdict: 'out_of_step',
-      summary: `${where} does not match package.json, so a clean install (npm ci) fails${said.length ? `: ${said.join('; ')}` : ''}. Run "npm install" in ${at.dir || 'the project folder'} so the lockfile is written again, and keep the rewritten ${at.lockfile} in the work`,
+      summary: `${where} doesn’t match package.json, so a clean install (npm ci) fails${said.length ? `: ${said.join('; ')}` : ''}. Run "npm install" in ${at.dir || 'the project folder'} so the lockfile is written again, and keep the rewritten ${at.lockfile} in the work`,
     };
   }
   const why = o.spawn_error
-    ? `npm could not start: ${o.spawn_error}`
+    ? `npm couldn’t start: ${o.spawn_error}`
     : o.timed_out
-      ? `npm did not answer within ${Math.round(CLEAN_INSTALL_TIMEOUT_MS / 1000)} s`
+      ? `npm didn’t answer within ${Math.round(CLEAN_INSTALL_TIMEOUT_MS / 1000)} s`
       : `npm exited with ${o.exit_code ?? 'an unknown status'}`;
   return {
     verdict: 'unknown',
-    summary: `could not tell whether a clean install works with ${where} (${why}); the work is not failed for it`,
+    summary: `couldn’t tell whether a clean install works with ${where} (${why}), so the work isn’t failed for it`,
   };
 }

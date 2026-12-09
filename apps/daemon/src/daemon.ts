@@ -531,9 +531,9 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       const done =
         e.type === 'task.completed'
           ? integration.completed(taskId)
-          : quiesce(taskId, 'the task was cancelled')
+          : quiesce(taskId, 'the task was canceled')
               .catch(() => undefined)
-              .then(() => workspaces.release(taskId, 'the task was cancelled'));
+              .then(() => workspaces.release(taskId, 'the task was canceled'));
       void Promise.resolve(done).catch((err) =>
         logger.warn('finishing a task worktree failed', { task_id: taskId, message: (err as Error).message }),
       );
@@ -816,7 +816,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       const task = state.q.task(project.project_id, taskId);
       const tree = state.q.worktreeForTask(taskId);
       if (!tree || !existsSync(tree.path)) {
-        throw new FridayError('invalid_request', `${taskId} has no folder of its own to install into`);
+        throw new FridayError('invalid_request', `${taskId} has no worktree to install into.`);
       }
       if (!worktreeSetup)
         throw new FridayError('capability_unsupported', 'this daemon installs no worktree dependencies');
@@ -824,7 +824,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       if (task.status === 'ASSIGNED' || task.status === 'RUNNING') {
         throw new FridayError(
           'invalid_state_transition',
-          `an agent is working in the folder of ${taskId} now; run the install once it has stopped`,
+          `An agent is working in the worktree of ${taskId} now. Run the install once it has stopped.`,
         );
       }
       const run_id = state.q.runs(taskId).at(-1)?.run_id ?? null;

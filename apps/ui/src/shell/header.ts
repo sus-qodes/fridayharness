@@ -72,7 +72,7 @@ function chatIcon(size: number): SVGSVGElement {
 }
 
 export interface HeaderOptions {
-  /** "Waiting for you" was clicked: show the decisions (the shell focuses its tray). */
+  /** "Needs input" was clicked: show the decisions (the shell focuses its tray). */
   onShowWaiting?: () => void;
 }
 
@@ -89,7 +89,7 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
         '',
         () => {
           if (projectMenu && shell.recentProjects) projectMenu.toggle();
-          else void ctx.act('Open another project', () => shell.openProject());
+          else void ctx.act('Couldn’t open another project', () => shell.openProject());
         },
         { class: 'sh-project-name sh-project-switch' },
       )
@@ -108,11 +108,12 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
   );
   const waiting = h('span', { class: 'sh-metric-value' }, '0');
   const waitingBtn = button(
-    [h('span', { class: 'sh-metric-label' }, 'Waiting for you'), waiting],
+    [h('span', { class: 'sh-metric-label' }, 'Needs input'), waiting],
     () => opts.onShowWaiting?.(),
     {
       class: 'btn btn-ghost sh-metric sh-metric-waiting',
-      title: 'Everything that waits for you: approvals, questions, blocked agents, plans, messages, memories, policy',
+      title:
+        'Everything that needs your input: approvals, questions, blocked agents, plans, messages, memories and permissions changes',
     },
   );
   const metrics = h(
@@ -143,25 +144,25 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
       {
         id: 'project-setup',
         label: 'Project setup',
-        title: 'Indexing, workspace and project intent',
+        title: 'Git repository, indexing and project intent',
         run: () => openDrawer(ctx, { kind: 'project-setup' }),
       },
       {
         id: 'memory',
-        label: 'Project memory',
-        title: "The project's memory: decisions, conventions, lessons",
+        label: 'Memory',
+        title: 'What Friday keeps about the project: decisions, conventions and lessons',
         run: () => openDrawer(ctx, { kind: 'memory' }),
       },
       {
         id: 'graph',
         label: 'Code graph',
-        title: "The main checkout's code graph",
+        title: 'Friday’s map of the code in your project folder',
         run: () => openDrawer(ctx, { kind: 'graph' }),
       },
       {
         id: 'about',
         label: 'About',
-        title: 'The address, the folder and the versions',
+        title: 'Address, project folder and versions',
         run: () => openDrawer(ctx, { kind: 'settings', tab: 'about' }),
       },
     ],
@@ -174,8 +175,8 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     },
     {
       class: 'sh-view-btn sh-view-canvas',
-      ariaLabel: 'Spatial Canvas',
-      title: 'Switch to Spatial Canvas',
+      ariaLabel: 'Canvas',
+      title: 'Switch to Canvas',
     },
   );
 
@@ -189,7 +190,7 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     {
       class: 'sh-view-btn sh-view-chat',
       ariaLabel: 'Chat',
-      title: 'Switch to Chat: the conversations of this project',
+      title: 'Switch to Chat',
     },
   );
 
@@ -201,13 +202,13 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     {
       class: 'sh-view-btn sh-view-settings sh-settings',
       ariaLabel: 'Settings',
-      title: 'Switch to Settings Hub',
+      title: 'Switch to Settings',
     },
   );
 
   const viewSwitcher = h(
     'div',
-    { class: 'sh-views', role: 'tablist', aria: { label: 'Studio Views' } },
+    { class: 'sh-views', role: 'tablist', aria: { label: 'Views' } },
     canvasBtn,
     chatBtn,
     settingsBtn,
@@ -225,7 +226,7 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     'div',
     { class: 'sh-right-zone' },
     metrics,
-    h('nav', { class: 'sh-actions', aria: { label: 'Studio' } }, search, messages, more.el),
+    h('nav', { class: 'sh-actions', aria: { label: 'Friday' } }, search, messages, more.el),
   );
 
   // In the desktop app the Notch sits at the top centre of the screen, over the centre of a
@@ -284,11 +285,11 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     // The folder path is read once in a while, never typed: the tooltip is its place.
     const rootText = board?.project.root ?? '';
     name.title = shell
-      ? `${rootText ? `${visible(rootText)}. ` : ''}Click for your projects.`
+      ? `${rootText ? `${visible(rootText)}. ` : ''}Select to switch projects.`
       : rootText
         ? visible(rootText)
         : '';
-    if (shell) name.setAttribute('aria-label', `${projectName}: your projects`);
+    if (shell) name.setAttribute('aria-label', `${projectName}, switch projects`);
     renderDaemonTitle();
 
     const counts = headerCounts(board, now);
@@ -296,7 +297,7 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
     runningMetric.title = statusSentence(board, now);
     setText(waiting, String(counts.waiting));
     waitingBtn.classList.toggle('sh-metric-hot', counts.waiting > 0);
-    waitingBtn.setAttribute('aria-label', `${plural(counts.waiting, 'item')} waiting for you`);
+    waitingBtn.setAttribute('aria-label', `Needs input, ${plural(counts.waiting, 'item')}`);
     setText(messagesCount, counts.messages ? String(counts.messages) : '');
     messagesCount.hidden = counts.messages === 0;
     messages.setAttribute('aria-label', counts.messages ? `Messages, ${counts.messages}` : 'Messages');
@@ -308,10 +309,15 @@ export function mountHeader(ctx: AppContext, opts: HeaderOptions = {}): Componen
       const reason = control.reason ? truncate(cleanText(control.reason), 300) : null;
       replace(
         pauseText,
-        h('strong', null, control.halted_at ? 'Friday was halted and is paused' : 'Friday is paused'),
+        h('strong', null, control.halted_at ? 'All agents were stopped and Friday is paused' : 'Friday is paused'),
         since ? ` since ${since}` : '',
         reason ? h('span', { class: 'sh-pause-reason' }, ` — ${reason}`) : '',
-        h('span', { class: 'sh-pause-note muted' }, ": nothing new starts and agents' changes are refused."),
+        // Its own sentence: the full stop before it is left out after a reason that ends in one.
+        h(
+          'span',
+          { class: 'sh-pause-note muted' },
+          `${reason && /[.!?…]$/.test(reason) ? '' : '.'} Nothing new starts and agents’ changes are denied.`,
+        ),
       );
     }
 

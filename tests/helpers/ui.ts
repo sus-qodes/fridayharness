@@ -14,7 +14,7 @@ import { decisionOf, postHook, toolHook } from './hooks.js';
 export function fakeBundle(ws: TestWorkspace): string {
   const dir = path.join(ws.root, 'ui-dist');
   mkdirSync(path.join(dir, 'assets'), { recursive: true });
-  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Friday Studio</title>');
+  writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>Friday</title>');
   writeFileSync(path.join(dir, 'notch.html'), '<!doctype html><title>Friday Notch</title>');
   writeFileSync(path.join(dir, 'assets', 'index-abc123.js'), 'console.log(1)');
   return dir;

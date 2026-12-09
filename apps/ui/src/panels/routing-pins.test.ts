@@ -40,19 +40,19 @@ function open(answers: Record<string, unknown>, tasks = [makeTask()]) {
   panel.load();
   return { ctx, td, el: panel.el };
 }
-const one = (el: HTMLElement) => controlBy<HTMLSelectElement>(el, 'Which model does the work?');
+const one = (el: HTMLElement) => controlBy<HTMLSelectElement>(el, 'Model for all tasks');
 const posts = (ctx: ReturnType<typeof makeContext>) =>
   ctx.transport.calls.filter((c) => c.method === 'POST').map((c) => [c.path.split('/routing/')[1], c.body]);
 
 describe('which model does the work', () => {
   it('opens on "Let Friday choose", with models by name, the everyday one first, and none no agent here runs', async () => {
     const { el, td } = open({ 'GET /models': MODELS, 'GET /routing/pins': { pins: [] } });
-    expect(el.textContent).toContain('Reading the model choice');
+    expect(el.textContent).toContain('Loading the model choice');
     await flush();
     const choice = one(el);
     expect(choice.value).toBe(FRIDAY_CHOOSES);
     expect([...choice.options].map((o) => o.textContent)).toEqual([
-      'Let Friday choose for each task (recommended)',
+      'Auto (recommended)',
       'Always use Claude Sonnet 5.5 (Claude Code)',
       'Always use Claude Fable 5.1 (Claude Code)',
       'Always use GPT-6.1 Sol (Codex)',
@@ -66,7 +66,7 @@ describe('which model does the work', () => {
     expect(el.textContent).not.toContain('static role registry');
     const more = el.querySelector('details.pn-pins-more') as HTMLDetailsElement;
     expect(more.open).toBe(false);
-    expect(more.textContent).toContain('None: the choice above covers every task.');
+    expect(more.textContent).toContain('None. The choice above covers every task.');
     td.run();
   });
 
@@ -97,12 +97,12 @@ describe('which model does the work', () => {
     expect(posts(ctx)).toEqual([
       ['pins', { scope: 'project', model: 'claude-sonnet-5-5', note: 'one model for every task, chosen in Settings' }],
     ]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Every task now runs on Claude Sonnet 5.5' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Every task now runs on Claude Sonnet 5.5.' });
     expect(one(el).value).toBe('claude-sonnet-5-5');
-    expect(el.textContent).toContain('Every task runs on this model, so only agents that can run it take work.');
+    expect(el.textContent).toContain('Every task runs on this model, so only agents that can run it take tasks.');
     // The project-wide choice is the control itself, not a row of the finer choices.
     expect(el.querySelector('details.pn-pins-more')?.textContent).toContain(
-      'None: the choice above covers every task.',
+      'None. The choice above covers every task.',
     );
 
     // Another model: the old choice goes first, so two project-wide models never stand together.
@@ -118,7 +118,7 @@ describe('which model does the work', () => {
     choose(one(el), FRIDAY_CHOOSES);
     await flush();
     expect(posts(ctx).at(-1)?.[0]).toBe('pins/pin-2/revoke');
-    expect(ctx.toasts.at(-1)?.text).toBe('Friday chooses the model for each task again');
+    expect(ctx.toasts.at(-1)?.text).toBe('Friday picks the model for each task again.');
     expect(one(el).value).toBe(FRIDAY_CHOOSES);
     td.run();
   });
@@ -134,9 +134,9 @@ describe('which model does the work', () => {
     });
     await flush();
     const cost = el.querySelector('[data-role="pin-cost"]')?.textContent ?? '';
-    expect(cost).toContain('Claude Fable 5.1 costs $10 to read and $50 to write a million tokens');
-    expect(cost).toContain('Claude Sonnet 5.5 costs $2 to read and $10 to write a million tokens');
-    expect(cost).toContain('Simple questions run on it too');
+    expect(cost).toContain('Claude Fable 5.1 costs $10 per 1M input tokens and $50 per 1M output tokens');
+    expect(cost).toContain('Claude Sonnet 5.5 costs $2 per 1M input tokens and $10 per 1M output tokens');
+    expect(cost).toContain('Simple questions run on Claude Fable 5.1 too');
     td.run();
     // Without a price (a daemon from before, or a model Friday has none for), nothing is guessed.
     const bare = open({
@@ -193,14 +193,14 @@ describe('which model does the work', () => {
     const more = el.querySelector('details.pn-pins-more') as HTMLDetailsElement;
     expect(more.open).toBe(true);
     const rows = [...more.querySelectorAll('.pn-pins li')].map((li) => li.textContent);
-    expect(rows[0]).toContain('Every documentation task→ GPT-6.1 Sol');
+    expect(rows[0]).toContain('Every docs task→ GPT-6.1 Sol');
     expect(rows[1]).toContain('Frontend and UI→ Claude Sonnet 5.5');
     expect(rows[2]).toContain(`The task “Fix ${HOSTILE}”→ Claude Fable 5.1`);
-    expect(rows[3]).toContain('Work of the role invoice⟨U+202E⟩txt.exe');
+    expect(rows[3]).toContain('Tasks for the role invoice⟨U+202E⟩txt.exe');
     expect(rows).toHaveLength(4);
     expect(el.querySelector('img')).toBeNull();
     expect(more.textContent).not.toContain('‮');
-    buttonBy(el, 'Remove the model choice for every documentation task').click();
+    buttonBy(el, 'Remove model choice for every docs task').click();
     await flush();
     expect(ctx.transport.to('POST', '/routing/pins/pin1/revoke')).toHaveLength(1);
     expect([...more.querySelectorAll('.pn-pins li')]).toHaveLength(3);
@@ -228,7 +228,7 @@ describe('which model does the work', () => {
       target: 'frontend_engineer',
       model: 'openai/gpt-6.1-sol',
     });
-    expect(ctx.toasts.at(-1)?.text).toBe('GPT-6.1 Sol is used for it from its next start');
+    expect(ctx.toasts.at(-1)?.text).toBe('GPT-6.1 Sol is used for it from its next start.');
     choose(controlBy<HTMLSelectElement>(el, 'For'), 'task');
     expect(controlBy<HTMLSelectElement>(el, 'Which').value).toBe('task_0000000000000000000000aa01');
     buttonBy(el, 'Use this model').click();
@@ -248,14 +248,12 @@ describe('which model does the work', () => {
       },
     });
     await flush();
-    expect(failing.el.textContent).toContain('Could not read the model choices: offline');
+    expect(failing.el.textContent).toContain('Couldn’t load the model choices. Offline.');
     failing.td.run();
     const bare = open({ 'GET /models': { models: [] }, 'GET /routing/pins': { pins: [] } });
     await flush();
-    expect([...one(bare.el).options].map((o) => o.textContent)).toEqual([
-      'Let Friday choose for each task (recommended)',
-    ]);
-    expect(bare.el.textContent).toContain('No model an agent here can run');
+    expect([...one(bare.el).options].map((o) => o.textContent)).toEqual(['Auto (recommended)']);
+    expect(bare.el.textContent).toContain('No models an agent here can run');
     expect(buttonBy(bare.el, 'Use this model').disabled).toBe(true);
     bare.td.run();
   });

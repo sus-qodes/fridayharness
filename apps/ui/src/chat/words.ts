@@ -4,6 +4,7 @@
  * place of the Chat says the same thing for the same state. No token count is ever part of them.
  */
 import type { ConversationSummary, ConversationTurn, TurnAttempt, TurnWork } from '@friday/protocol';
+import { agentLabel } from '../model/agent-names.js';
 import { hostName } from '../model/host-blocks.js';
 import { modelName } from '../model/models.js';
 import { CHECK_WORDS, statusLook, wordsFor } from '../model/status.js';
@@ -15,10 +16,10 @@ export type ConversationTone = ConversationSummary['state'];
 
 /**
  * A conversation's state, for its row in the list and for the line under its title: one rule for
- * both. `text` is empty for one that only rests. "Working" is said only while its work goes on:
- * work that waits for the person (a decision, handed-in work to check, a goal to land) is "Waiting
- * for you", the words of the list of that name, and work no worker could be started for is "Not
- * started" (the daemon says which, `ConversationSummary.state`).
+ * both. `text` is empty for one that only rests. "Running" is said only while its work goes on:
+ * work that waits for the person (a decision, handed-in work to check, a goal to land) is "Needs
+ * input", the words of the list of that name, and work no worker could be started for is
+ * "Blocked" (the daemon says which, `ConversationSummary.state`).
  */
 export function conversationState(c: Pick<ConversationSummary, 'state' | 'waiting'>): {
   tone: ConversationTone;
@@ -26,11 +27,11 @@ export function conversationState(c: Pick<ConversationSummary, 'state' | 'waitin
 } {
   switch (c.state) {
     case 'waiting':
-      return { tone: 'waiting', text: c.waiting > 1 ? `Waiting for you · ${c.waiting}` : 'Waiting for you' };
+      return { tone: 'waiting', text: c.waiting > 1 ? `Needs input · ${c.waiting}` : 'Needs input' };
     case 'working':
-      return { tone: 'working', text: 'Working' };
+      return { tone: 'working', text: 'Running' };
     case 'blocked':
-      return { tone: 'blocked', text: 'Not started' };
+      return { tone: 'blocked', text: 'Blocked' };
     case 'queued':
       return { tone: 'queued', text: 'Queued' };
     case 'failed':
@@ -57,20 +58,29 @@ export function clockTime(iso: string | null | undefined, now: number): string {
   return `${t.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }
 
-/** An agent by the name a person knows: the daemon's label, else its app's name, else its key. */
-export function agentName(agent: ConversationTurn['agent'] | null | undefined): string | null {
+/** What of the board names an agent the chat's record has only a key for. */
+type NamesBoard = Parameters<typeof agentLabel>[0];
+
+/**
+ * An agent by the name a person knows: the daemon's label, else its app's name. A record that has
+ * only its key is named as the board names that agent ("Claude Code"); the key is the last resort.
+ */
+export function agentName(agent: ConversationTurn['agent'] | null | undefined, board?: NamesBoard): string | null {
   if (!agent) return null;
   if (agent.label) return visible(agent.label);
   if (agent.host) return hostName(agent.host);
-  return agent.key ? visible(agent.key) : null;
+  return agent.key ? agentLabel(board, agent.key, '') : null;
 }
 
 /** Who wrote a reply: the agent and its model when known. Never how much it read or wrote. */
-export function authorWords(turn: Pick<ConversationTurn, 'author' | 'agent'>): { name: string; model: string | null } {
+export function authorWords(
+  turn: Pick<ConversationTurn, 'author' | 'agent'>,
+  board?: NamesBoard,
+): { name: string; model: string | null } {
   if (turn.author === 'human') return { name: 'You', model: null };
   if (turn.author === 'system') return { name: 'Friday', model: null };
   return {
-    name: agentName(turn.agent) ?? 'An agent',
+    name: agentName(turn.agent, board) ?? 'An agent',
     model: turn.agent?.model ? truncate(visible(modelName(turn.agent.model)), 60) : null,
   };
 }
@@ -113,6 +123,12 @@ function withFullStop(text: string): string {
   return !text || /[.!?…]$/.test(text) ? text : `${text}.`;
 }
 
+/** A reason as a sentence of its own, after another sentence: first letter raised, one full stop. */
+export function asSentence(text: string): string {
+  const line = text.trim();
+  return withFullStop(line.charAt(0).toUpperCase() + line.slice(1));
+}
+
 /** The daemon's reason as a line of its own: it is written to follow other words, so it starts small. */
 function asLine(text: string, max = 400): string {
   const line = truncate(cleanText(text), max).trim();
@@ -127,17 +143,17 @@ function waitHeadline(code: string, work: Pick<TurnWork, 'attempts'>): string {
   switch (code) {
     // The work began and its tool ran out: it goes on when the tool is back, in the same folder.
     case 'quota_wait':
-      return `${attemptHost(work) ?? 'The worker'} reached its quota`;
+      return `${attemptHost(work) ?? 'The agent'} reached its usage limit`;
     case 'worker_starting':
-      return 'Starting a worker';
+      return 'Starting an agent…';
     case 'worker_blocked':
-      return 'No worker could be started';
+      return 'Couldn’t start an agent';
     default:
       return 'Waiting to start';
   }
 }
 
-/** A task Friday is still busy with: what the list of conversations calls "Working" (the daemon's own set). */
+/** A task Friday is still busy with: what the list of conversations calls "Running" (the daemon's own set). */
 const LIVE_TASK: ReadonlySet<string> = new Set([
   'READY',
   'ASSIGNED',
@@ -197,34 +213,34 @@ export function runningWords(
     const busy = goalTasks.filter((s) => LIVE_TASK.has(s)).length;
     if (plan && check && busy > checks) {
       return {
-        headline: 'The plan is being worked on',
-        detail: `${planDone(goalTasks)} Some of the work waits for your check below.`,
+        headline: 'The plan is in progress',
+        detail: `${planDone(goalTasks)} Some changes are ready for review below.`,
         tone: 'working',
       };
     }
     // Handed-in work the person is the one to check: nothing goes on until they do.
     return {
-      headline: 'Waiting for you',
+      headline: 'Needs input',
       detail: !check
-        ? 'Decide below, and the work goes on.'
+        ? 'Respond below to continue.'
         : plan
-          ? 'The work was handed in. Check it below.'
-          : `${who} handed in the work. Check it below.`,
+          ? 'The agents finished. Review the changes.'
+          : `${who} finished. Review the changes.`,
       tone: 'waiting',
     };
   }
   if (plan) {
-    return { headline: 'The plan is being worked on', detail: planDone(goalTasks), tone: 'working' };
+    return { headline: 'The plan is in progress', detail: planDone(goalTasks), tone: 'working' };
   }
   if (!status) {
     return turn.mode === 'plan'
-      ? { headline: 'Friday is writing a plan', detail: 'You approve it before anything starts.', tone: 'working' }
-      : { headline: 'Getting ready', detail: null, tone: 'working' };
+      ? { headline: 'Planning…', detail: 'Nothing starts until you approve the plan.', tone: 'working' }
+      : { headline: 'Preparing…', detail: null, tone: 'working' };
   }
   switch (status) {
     case 'PROPOSED':
     case 'READY':
-      return { headline: 'Waiting for a worker', detail: null, tone: 'waiting' };
+      return { headline: 'Waiting for an agent', detail: null, tone: 'waiting' };
     case 'ASSIGNED':
       return { headline: `${who} is starting`, detail: null, tone: 'working' };
     case 'RUNNING':
@@ -232,13 +248,13 @@ export function runningWords(
     case 'WAITING':
       return { headline: `${who} is waiting`, detail: null, tone: 'waiting' };
     case 'READY_FOR_VERIFICATION':
-      return { headline: 'Done, waiting to be checked', detail: null, tone: 'working' };
+      return { headline: 'Finished, waiting for checks', detail: null, tone: 'working' };
     case 'VERIFYING':
-      return { headline: 'Checking the work', detail: null, tone: 'working' };
+      return { headline: 'Running checks…', detail: null, tone: 'working' };
     case 'REWORK':
-      return { headline: `${who} is redoing the work`, detail: 'The checks did not pass.', tone: 'working' };
+      return { headline: `${who} is retrying`, detail: 'The checks didn’t pass.', tone: 'working' };
     case 'HARNESS_LOST':
-      return { headline: `${who} stopped`, detail: 'Friday is picking the work up again.', tone: 'waiting' };
+      return { headline: `${who} was interrupted`, detail: 'Friday is resuming the task.', tone: 'waiting' };
     default:
       return { headline: statusLook(status).label, detail: null, tone: 'working' };
   }
@@ -285,11 +301,11 @@ export function quietAnswer(turn: Pick<ConversationTurn, 'mode' | 'status' | 'wo
 export function endedWords(turn: Pick<ConversationTurn, 'status' | 'work'>): string {
   const why = turn.work?.wait?.text ? ` ${asLine(turn.work.wait.text, 300)}` : '';
   if (turn.status === 'cancelled') return 'This was stopped before it got an answer.';
-  return `This did not get an answer.${why}`;
+  return `This didn’t get an answer.${why}`;
 }
 
 /** What a queued message says. */
-export const QUEUED_WORDS = 'Queued: it starts when the message before it is done.';
+export const QUEUED_WORDS = 'Queued. It starts when the previous message is done.';
 
 /**
  * The one line of a quota transfer, from an attempt that took over after its predecessor's host
@@ -303,8 +319,8 @@ export function quotaLine(attempt: Pick<TurnAttempt, 'host' | 'host_label' | 'fa
     ? visible(attempt.host_label)
     : attempt.host
       ? hostName(attempt.host)
-      : 'Another worker';
-  return `${primary} reached its quota. ${fallback} is continuing from the last check.`;
+      : 'Another agent';
+  return `${primary} reached its usage limit. ${fallback} is continuing this task from the last checkpoint.`;
 }
 
 /**
@@ -330,48 +346,51 @@ export function quotaLines(attempts: readonly TurnAttempt[]): string[] {
 
 /**
  * How an attempt ended, in plain words. The daemon's own values (`completed_claim`, `released`,
- * `declined`) are Friday's, and were printed as they are: "ended: completed claim" (2026-12-05).
+ * `declined`) are Friday's, and were printed as they are: "completed claim" (2026-12-05).
  */
 const ATTEMPT_ENDED: Record<string, string> = {
-  completed_claim: 'handed in its work',
-  failed: 'failed',
-  cancelled: 'stopped',
-  released: 'handed over',
-  declined: 'did not start',
+  completed_claim: 'Finished',
+  failed: 'Failed',
+  cancelled: 'Canceled',
+  released: 'Unassigned',
+  declined: 'Didn’t start',
 };
 
 /**
  * How an attempt ended when its tool could not go on (2026-12-06), by the host failure the daemon
  * found for that attempt (`ended_by`). Its `outcome` says `failed`, but the work did not fail: an
- * attempt whose tool reached its quota, with another taking over, read "ended: failed".
+ * attempt whose tool reached its usage limit, with another taking over, read "Failed".
  */
 const ATTEMPT_ENDED_BY: Record<string, string> = {
-  quota: 'reached its quota',
-  rate_limit: 'reached a rate limit',
-  auth: 'was not signed in',
-  start: 'could not start',
-  transport: 'lost its connection',
-  timeout: 'stopped answering',
-  runtime_unavailable: 'its tool was not available',
+  quota: 'Reached its usage limit',
+  rate_limit: 'Reached a rate limit',
+  auth: 'Wasn’t signed in',
+  start: 'Couldn’t start',
+  transport: 'Lost its connection',
+  timeout: 'Stopped responding',
+  runtime_unavailable: 'Wasn’t available',
 };
 
-/** One attempt in a line: "Attempt 2 · Codex · GPT-6 Astra · ended: failed". */
-export function attemptLine(a: TurnAttempt): string {
+/**
+ * One attempt in a line: "Attempt 2 · Codex · GPT-6 Astra · Failed". An attempt whose record names
+ * no app is named as the board names its agent; its key is the last resort.
+ */
+export function attemptLine(a: TurnAttempt, board?: NamesBoard): string {
   const who = a.host_label
     ? visible(a.host_label)
     : a.host
       ? hostName(a.host)
       : a.agent_key
-        ? visible(a.agent_key)
+        ? agentLabel(board, a.agent_key, '')
         : null;
   const model = a.model ? truncate(visible(modelName(a.model)), 60) : null;
   // A value this page does not know yet is still said in words, never with its underscores.
   const ended = a.ended_by
-    ? wordsFor(ATTEMPT_ENDED_BY, a.ended_by.toLowerCase()).toLowerCase()
+    ? wordsFor(ATTEMPT_ENDED_BY, a.ended_by.toLowerCase())
     : a.outcome
-      ? wordsFor(ATTEMPT_ENDED, a.outcome.toLowerCase()).toLowerCase()
+      ? wordsFor(ATTEMPT_ENDED, a.outcome.toLowerCase())
       : null;
-  const how = a.ended_at ? `ended${ended ? `: ${ended}` : ''}` : 'working now';
+  const how = a.ended_at ? (ended ?? 'Ended') : 'Running';
   return [`Attempt ${a.number}`, who, model, how].filter(Boolean).join(' · ');
 }
 
@@ -383,15 +402,15 @@ export function verificationWords(v: TurnWork['verification']): { text: string; 
     case 'failed':
       return { text: 'Checks failed', tone: 'bad' };
     case 'pending':
-      return { text: 'Waiting to be checked', tone: 'warn' };
+      return { text: 'Checks pending', tone: 'warn' };
     case 'skipped':
-      return { text: 'Checks were skipped', tone: 'warn' };
+      return { text: 'Checks skipped', tone: 'warn' };
     default:
       return null;
   }
 }
 
-/** A check's outcome in words ("Passed", "Could not run"). */
+/** A check's outcome in words ("Passed", "Error"). */
 export function checkOutcome(outcome: string): string {
   return wordsFor(CHECK_WORDS, outcome.toUpperCase());
 }
@@ -408,7 +427,7 @@ const ACTING: Record<string, string> = {
   command: 'Running a command',
   network: 'Fetching from the web',
   mcp: 'Using a tool',
-  capability: 'Asking for something',
+  capability: 'Making a request',
 };
 
 /** What a worker does right now, in a few words: "Reading menu.service.ts". */
@@ -420,9 +439,9 @@ export function stepWords(current: Pick<ToolActivity, 'kind' | 'target' | 'decis
       : '';
   const how =
     current.decision === 'ask'
-      ? ' (waits for you)'
+      ? ' (needs your approval)'
       : current.decision === 'deny'
-        ? ' (stopped by Friday)'
+        ? ' (denied by Friday)'
         : current.decision === 'failed'
           ? ' (failed)'
           : '';

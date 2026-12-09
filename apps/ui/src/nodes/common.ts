@@ -2,6 +2,9 @@
  * What every canvas card shares: the view contract the stage drives, pills and badges, action
  * buttons that show their call is running, and the few icons `ui/svg.ts` does not have.
  */
+import type { UiSnapshot } from '@friday/protocol';
+import { agentKeyTip, agentName } from '../model/agent-names.js';
+import { visible } from '../model/text.js';
 import { button, type Child, h } from '../ui/dom.js';
 import { type IconName, icon, s } from '../ui/svg.js';
 
@@ -12,6 +15,15 @@ export interface NodeView<M> {
   /** The card moved: decision controls arm again (plan FD-28). */
   moved?(): void;
   destroy(): void;
+}
+
+/**
+ * An agent on a card: the name every screen gives it ("Claude Code"), the key Friday knows it by in
+ * the tooltip. An agent the board knows no session of is shown by its key, monospaced as before.
+ */
+export function agentSpan(board: Pick<UiSnapshot, 'agents' | 'harnesses'> | null, key: string): HTMLElement {
+  const name = agentName(board, key);
+  return name ? h('span', agentKeyTip(board, key), name) : h('span', { class: 'mono' }, visible(key));
 }
 
 export type Tone = 'good' | 'info' | 'warn' | 'danger' | 'muted' | 'strong';

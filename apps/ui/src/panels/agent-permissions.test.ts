@@ -82,8 +82,8 @@ describe('what agents may do without asking (2026-11-17)', () => {
     expect(rows.map((r) => r.querySelector('.pn-perm-title')?.textContent)).toEqual(PERMISSIONS.map((p) => p.title));
     expect(rows.every((r) => pressed(r) === 'ask')).toBe(true);
     expect(rowOf(el, 'package.install').textContent).toContain('npm install, pip install');
-    expect(el.textContent).toContain('Always asks you, whatever is set here: pushing to a remote');
-    expect(el.textContent).toContain('Never allowed: reading stored secrets.');
+    expect(el.textContent).toContain('These always need your approval, whatever is set here: pushing to a remote');
+    expect(el.textContent).toContain('Reading stored secrets is never allowed.');
     // No class name is read out as the choice.
     expect(el.querySelector('.pn-perm-title')?.textContent).not.toContain('package.install');
     td.run();
@@ -112,12 +112,12 @@ describe('what agents may do without asking (2026-11-17)', () => {
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'autonomy.package.install': 'auto' } }]);
     expect(ctx.confirms).toHaveLength(1);
     expect(ctx.confirms[0]?.body).toContain(
-      'Agents may install packages without asking (autonomy.package.install: review → auto, config.yaml)',
+      'Agents can install packages without asking (autonomy.package.install: review → auto, config.yaml)',
     );
     expect(sent(ctx, '/policy/trust')).toEqual([{ loosening_hash: 'hash0123456789ab' }]);
     expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Agents install packages without asking' });
     expect(pressed(rowOf(el, 'package.install'))).toBe('allow');
-    expect(rowOf(el, 'package.install').textContent).not.toContain('waits for your trust');
+    expect(rowOf(el, 'package.install').textContent).not.toContain('Waiting to be allowed');
     td.run();
   });
 
@@ -140,7 +140,7 @@ describe('what agents may do without asking (2026-11-17)', () => {
     await flush();
     expect(sent(ctx, '/policy/trust')).toHaveLength(0);
     expect(pressed(rowOf(el, 'unknown'))).toBe('allow');
-    expect(rowOf(el, 'unknown').textContent).toContain('waits for your trust');
+    expect(rowOf(el, 'unknown').textContent).toContain('Waiting to be allowed');
     td.run();
   });
 
@@ -168,9 +168,9 @@ describe('what agents may do without asking (2026-11-17)', () => {
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'autonomy.package.install': 'review' } }]);
     // What stays on is shown and trusted again, in words that say why.
     expect(ctx.confirms).toHaveLength(1);
-    expect(ctx.confirms[0]?.title).toBe('Keep these settings on?');
+    expect(ctx.confirms[0]?.title).toBe('Allow these settings again?');
     expect(ctx.confirms[0]?.body[0]).toBe(
-      'Agents may commit and change branches without asking (autonomy.git.mutate: review → auto, config.yaml)',
+      'Agents can commit and change branches without asking (autonomy.git.mutate: review → auto, config.yaml)',
     );
     expect(sent(ctx, '/policy/trust')).toHaveLength(1);
     expect(pressed(rowOf(el, 'package.install'))).toBe('ask');
@@ -208,7 +208,7 @@ describe('what agents may do without asking (2026-11-17)', () => {
     const el = agentPermissionsCard(ctx, td);
     await flush();
     const row = rowOf(el, 'network.fetch');
-    expect(row.textContent).toContain('Allowed by .friday/policies/ci.yaml, which is changed in that file.');
+    expect(row.textContent).toContain('Allowed by .friday/policies/ci.yaml. Change it in that file.');
     expect([...row.querySelectorAll<HTMLButtonElement>('.pn-seg')].every((b) => b.disabled)).toBe(true);
     td.run();
   });
@@ -225,7 +225,7 @@ describe('what agents may do without asking (2026-11-17)', () => {
     const el = agentPermissionsCard(failing, td);
     await flush();
     expect(el.querySelector('.field-error')?.textContent).toBe(
-      'The settings could not be read: this daemon has no project policy',
+      'Couldn’t load the settings. This daemon has no project policy.',
     );
     td.run();
 
@@ -237,12 +237,12 @@ describe('what agents may do without asking (2026-11-17)', () => {
     const td2 = new Teardown();
     const el2 = agentPermissionsCard(ctx, td2);
     await flush();
-    expect(rowOf(el2, 'unknown').textContent).toContain('waits for your trust');
+    expect(rowOf(el2, 'unknown').textContent).toContain('Waiting to be allowed');
     // Trusted from the list below: the board says so, and the card follows.
     policy = POLICY(true, [item('unknown')]);
     ctx.board(makeSnapshot({ policy_untrusted: false }));
     await flush();
-    expect(rowOf(el2, 'unknown').textContent).not.toContain('waits for your trust');
+    expect(rowOf(el2, 'unknown').textContent).not.toContain('Waiting to be allowed');
     td2.run();
   });
 });

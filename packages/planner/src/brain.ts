@@ -965,7 +965,7 @@ export class MasterBrain {
       }
       // The model answered twice with an unusable classification. Persist the question so the task
       // stays blocked visibly instead of silently reverting to the generic role question.
-      const question = `The role classifier could not choose one role (${outcome.message}). Which role should do this work?`;
+      const question = `The role classifier couldn’t choose one role (${outcome.message}). Which role should do this work?`;
       return (
         this.#recordClassification(taskId, latest, {
           status: 'clarification_required',
@@ -1448,35 +1448,36 @@ export class MasterBrain {
       : goal
         ? `goal ${goal.goal_id} (${goal.request.slice(0, 80)})`
         : 'the Master Brain';
+    const What = `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
     const spec: Record<EscalationReason, { question: string; options: string[]; action: string }> = {
       planner_unavailable: {
-        question: `Friday cannot plan ${what}: ${detail}. How should it continue?`,
+        question: `Friday can’t plan ${what}. Reason: ${detail}. How should it continue?`,
         options: ['enable the provider, then run "friday goal replan"', 'write the plan with "friday plan propose"'],
-        action: 'wait for a planner or a human-written plan',
+        action: 'wait for a planning model, or for a plan you write',
       },
       budget_exceeded: {
-        question: `Today's model budget does not cover planning ${what} (${detail}). Raise the budget or wait until tomorrow?`,
+        question: `Today’s spending limit doesn’t cover planning ${what} (${detail}). Raise the limit or wait until tomorrow?`,
         options: ['raise providers.anthropic.daily_budget_usd', 'wait', 'write the plan by hand'],
-        action: 'pause planning until the budget allows it',
+        action: 'pause planning until the spending limit allows it',
       },
       invalid_plan: {
-        question: `The planner could not produce a valid plan for ${what}. Write it by hand, or ask again with more guidance?`,
+        question: `The planning model couldn’t produce a valid plan for ${what}. Write the plan yourself, or ask again with more guidance?`,
         options: ['"friday plan propose" with a plan file', '"friday goal replan --note …" with guidance'],
-        action: 'wait for a human-written plan or guidance',
+        action: 'wait for a plan you write, or for your guidance',
       },
       repeated_verification_failures: {
-        question: `${what} failed verification again. How should Friday continue?`,
+        question: `${What} failed its checks again. How should Friday continue?`,
         options: [
           'rework it again with guidance ("friday goal replan --note …")',
           'send it back yourself and pick the agent ("friday task rework <task>", then "friday task assign <task> --agent <key>")',
           'cancel it ("friday task cancel <task>")',
         ],
-        action: 'stop automatic rework until a human decides',
+        action: 'stop automatic retries until you decide',
       },
       replan_limit: {
         question: `The plan for ${what} was already revised the maximum number of times. Continue, simplify the goal, or stop?`,
         options: ['revise again ("friday goal replan --note …")', 'cancel the goal'],
-        action: 'stop automatic revisions until a human decides',
+        action: 'stop automatic revisions until you decide',
       },
       ambiguous_intent: { question: detail, options: [], action: 'wait for the answer' },
       plan_rejected: {
@@ -1486,32 +1487,32 @@ export class MasterBrain {
           'rework a task yourself ("friday task rework <task>")',
           'cancel the failed tasks or the goal',
         ],
-        action: 'wait for a human decision before revising again',
+        action: 'wait for your decision before revising again',
       },
       setup_failed: {
-        question: `The checks of ${what} failed, and its dependencies were not installed in its folder (${detail}). This looks like a setup problem, not the agent's work. How should Friday continue?`,
+        question: `The checks for ${what} failed, and its dependencies weren’t installed in its worktree (${detail}). This looks like a setup problem, not the agent’s work. How should Friday continue?`,
         options: [
           'fix what kept it from installing, then install again ("friday task setup <task>")',
           'send it back to its agent ("friday task rework <task>")',
           'cancel it ("friday task cancel <task>")',
         ],
-        action: 'wait: another attempt would fail the same way',
+        action: 'wait, because another attempt would fail the same way',
       },
       check_not_run: {
-        question: `The work on ${what} was not checked: ${detail}. This is the setup of this computer or of the project's checks, not the agent's work. How should Friday continue?`,
+        question: `The work on ${what} wasn’t checked. Reason: ${detail}. This is the setup of this computer or of the project’s checks, not the agent’s work. How should Friday continue?`,
         options: [
           'install what the check needs, or correct the check, then send the task back to its agent',
           'cancel it',
         ],
-        action: 'wait: another attempt would end the same way',
+        action: 'wait, because another attempt would end the same way',
       },
       action_failed: {
-        question: `Friday's planner could not finish its work on ${what}: ${detail}. How should it continue?`,
+        question: `Friday couldn’t finish its planning work on ${what}. Reason: ${detail}. How should it continue?`,
         options: [
           'fix the cause, then "friday goal replan"',
           'continue by hand ("friday plan propose", "friday task …")',
         ],
-        action: 'stop retrying until a human decides',
+        action: 'stop retrying until you decide',
       },
     };
     const s = spec[reason];

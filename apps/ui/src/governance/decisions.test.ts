@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Reach } from '../api/client.js';
+import { capabilityWords } from '../model/capability-words.js';
 import { ApiError } from '../platform/transport.js';
 import { makeContext } from '../test/context.js';
 import { makeApproval, makeSnapshot } from '../test/fixtures.js';
@@ -108,6 +109,10 @@ describe('decideApproval: optimistic, with rollback (plan §7.2)', () => {
     expect(seen()).toEqual(['apr_2']);
     expect(ctx.store.select('board')?.approvals.map((a) => a.approval_id)).toEqual(['apr_1', 'apr_2']);
     expect(ctx.toasts.some((t) => t.kind === 'error' && t.detail === 'boom')).toBe(true);
+    // What failed is the error's first line, with what was asked in a person's words.
+    expect(ctx.toasts.find((t) => t.kind === 'error')?.text).toBe(
+      `Couldn’t allow the request (${capabilityWords('shell.git.commit')})`,
+    );
     expect(ctx.reactions).toEqual([]);
   });
 

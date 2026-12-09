@@ -19,17 +19,19 @@
  */
 import type { GoalDiff, GoalSummary, LandPlanView } from '@friday/protocol';
 import { pruneWorktrees } from '../dock/commands.js';
+import { GOAL_WORDS, wordsFor } from '../model/status.js';
 import { hasHidden, visible } from '../model/text.js';
 import { goalSummaryRows } from '../nodes/goal-node.js';
 import { type AppContext, type Component, type ModalRequest, openDrawer } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
-import { humanize, timeAgo } from '../ui/format.js';
+import { timeAgo } from '../ui/format.js';
 import {
   actWithError,
   badge,
   copyIcon,
   copyLine,
   errorOf,
+  failureText,
   linkButton,
   note,
   panel,
@@ -51,16 +53,19 @@ type InTheWay = NonNullable<LandPlanView['in_the_way']>;
 
 const filesWord = (n: number): string => (n === 1 ? '1 file' : `${n} files`);
 
+/** A reason from the service as a sentence of its own: its first letter raised. */
+const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Whose the files in the way are, as far as Friday's records say. */
 export function whoseWords(w: InTheWay): string {
   const who = w.left_by.map((k) => visible(k)).join(' and ') || 'An agent';
   if (w.left >= w.count && w.left > 0) {
-    return `${who} left ${w.count === 1 ? 'it' : 'them'} in your folder while working on this goal. That work was finished elsewhere, so the goal already has the finished ${w.count === 1 ? 'version' : 'versions'}.`;
+    return `${who} left ${w.count === 1 ? 'it' : 'them'} in your folder while working on this goal. The task was finished elsewhere, so the goal already has the finished ${w.count === 1 ? 'version' : 'versions'}.`;
   }
   if (w.left > 0) {
-    return `${who} left ${w.left} of them in your folder while working on this goal. The rest may be changes of your own.`;
+    return `${who} left ${w.left} of them in your folder while working on this goal. The rest may be your own changes.`;
   }
-  return `${w.count === 1 ? 'It' : 'They'} may be ${w.count === 1 ? 'a change' : 'changes'} of your own.`;
+  return `${w.count === 1 ? 'It' : 'They'} may be ${w.count === 1 ? 'your own change' : 'your own changes'}.`;
 }
 
 export function landModal(
@@ -77,8 +82,8 @@ export function landModal(
   let planError: string | null = null;
 
   const branchLine = h('div', { class: 'pn-land-branch' });
-  const didBox = h('div', { class: 'pn-did' }, h('div', { class: 'muted' }, 'Reading what Friday did…'));
-  const commitsBox = h('div', { class: 'pn-commits' }, h('div', { class: 'muted' }, 'Reading the goal branch…'));
+  const didBox = h('div', { class: 'pn-did' }, h('div', { class: 'muted' }, 'Loading summary…'));
+  const commitsBox = h('div', { class: 'pn-commits' }, h('div', { class: 'muted' }, 'Loading the goal branch…'));
 
   /** What Friday did for the goal: every fact on its own row, from the goal detail's summary. */
   function renderDid(summary: GoalSummary | null | undefined) {
@@ -91,7 +96,7 @@ export function landModal(
             { class: 'pn-kv', dataset: { role: 'did' } },
             rows.flatMap((r) => [h('dt', null, r.label), h('dd', null, r.value)]),
           )
-        : h('div', { class: 'muted' }, 'Nothing on record for this goal yet.'),
+        : h('div', { class: 'muted' }, 'No activity recorded for this goal yet.'),
     );
   }
   const filesBox = h('div', { class: 'pn-diffstat' });
@@ -107,12 +112,12 @@ export function landModal(
     }
     replace(
       branchLine,
-      h('span', { class: 'pn-land-title' }, plan?.state === 'landed' ? 'Landed: ' : 'Ready to land: '),
+      h('span', { class: 'pn-land-title' }, plan?.state === 'landed' ? 'Merged: ' : 'Ready to merge: '),
       pathText(branch, 'pn-branch'),
       button(copyIcon(), () => void copy(branch, 'branch name'), {
         class: 'btn btn-icon',
-        ariaLabel: 'Copy the branch name',
-        title: 'Copy the branch name',
+        ariaLabel: 'Copy branch name',
+        title: 'Copy branch name',
         disabled: hasHidden(branch),
       }),
     );
@@ -122,8 +127,8 @@ export function landModal(
     const ok = await ctx.platform.copy(text);
     ctx.toast(
       ok
-        ? { kind: 'success', text: `Copied the ${what}` }
-        : { kind: 'warn', text: 'This page may not copy; select the text and copy it' },
+        ? { kind: 'success', text: `Copied ${what}` }
+        : { kind: 'warn', text: 'This page may not copy. Select the text and copy it.' },
     );
   }
 
@@ -143,7 +148,7 @@ export function landModal(
   const landError = h('div', { class: 'field-error', hidden: true, role: 'alert' });
   let landing = false;
   /** The branch Land merges into, as the plan read it. */
-  const into = () => (plan?.into ? visible(plan.into) : 'my branch');
+  const into = () => (plan?.into ? visible(plan.into) : 'the current branch');
 
   /**
    * Lands the goal into the branch the project folder has checked out, after a confirmation.
@@ -159,21 +164,21 @@ export function landModal(
       const ok = await ctx.confirm(
         aside
           ? {
-              title: 'Set the files aside and land this goal?',
+              title: 'Set files aside and merge?',
               body: [
                 `Friday keeps a copy of ${filesWord(n)} exactly as ${n === 1 ? 'it is' : 'they are'} now, puts the folder back to your last commit for ${n === 1 ? 'it' : 'them'}, and then merges ${visible(branch)} into ${into()}.`,
-                'Afterwards you can put your copy back from here. If git cannot merge cleanly, your files are written back and nothing is changed.',
+                'Afterwards you can restore your copy from here. If Git can’t merge cleanly, your files are written back and nothing changes.',
               ],
-              confirmLabel: 'Set aside and land',
+              confirmLabel: 'Set aside and merge',
             }
           : {
-              title: 'Land this goal?',
+              title: `Merge into ${into()}?`,
               body: [
-                `This merges ${visible(branch)} into ${into()}, the branch your project folder has checked out, as "git merge" there would.`,
-                'If git cannot merge cleanly, nothing is changed and Friday says why.',
+                `This merges ${visible(branch)} into ${into()}, the branch your project folder has checked out, the same as running "git merge" there.`,
+                'If Git can’t merge cleanly, nothing changes and Friday shows the reason.',
                 ...(busyWords() ? [busyWords() as string] : []),
               ],
-              confirmLabel: busyWords() ? 'Land anyway' : 'Land the goal',
+              confirmLabel: busyWords() ? 'Merge anyway' : 'Merge',
             },
       );
       if (!ok) return;
@@ -184,7 +189,7 @@ export function landModal(
     renderLand();
     const r = await actWithError(
       ctx,
-      'Land the goal',
+      'Couldn’t merge the goal',
       () => (aside ? ctx.api.landGoalAside(goalId) : ctx.api.landGoal(goalId)),
       (e) => {
         landError.hidden = false;
@@ -192,8 +197,8 @@ export function landModal(
       },
       (x) =>
         x.status === 'already'
-          ? `Nothing to land: ${x.into} already has this goal's work`
-          : `Landed into ${x.into}${x.fast_forward ? ' (fast-forward)' : ''}${x.set_aside ? `. ${filesWord(x.set_aside.count)} set aside` : ''}`,
+          ? `Nothing to merge. ${x.into} already has this goal’s changes.`
+          : `Merged into ${x.into}${x.fast_forward ? ' (fast-forward)' : ''}. Not pushed yet.${x.set_aside ? ` ${filesWord(x.set_aside.count)} set aside.` : ''}`,
     );
     landing = false;
     if (td.done) return;
@@ -211,12 +216,12 @@ export function landModal(
     if (landing) return;
     const n = (plan?.set_aside ?? []).reduce((sum, s) => sum + s.count, 0);
     const ok = await ctx.confirm({
-      title: 'Put the set-aside files back?',
+      title: 'Restore the set-aside files?',
       body: [
-        `This writes your ${n === 1 ? 'copy of 1 file' : `copies of ${n} files`} over the landed ${n === 1 ? 'version' : 'versions'} in your project folder, as changes that are not committed.`,
-        'A file that was changed since the landing is left as it is. The landed versions stay in your branch’s history either way.',
+        `This writes your ${n === 1 ? 'copy of 1 file' : `copies of ${n} files`} over the merged ${n === 1 ? 'version' : 'versions'} in your project folder, as uncommitted changes.`,
+        'A file that changed since the merge is left as it is. The merged versions stay in your branch’s history either way.',
       ],
-      confirmLabel: 'Put them back',
+      confirmLabel: 'Restore files',
     });
     if (!ok) return;
     landing = true;
@@ -225,13 +230,13 @@ export function landModal(
     renderLand();
     const r = await actWithError(
       ctx,
-      'Put the files back',
+      'Couldn’t restore the set-aside files',
       () => ctx.api.putSetAsideBack(goalId),
       (e) => {
         landError.hidden = false;
         landError.textContent = plain(e.message, 1000);
       },
-      (x) => `Put back ${filesWord(x.restored.length)}`,
+      (x) => `Restored ${filesWord(x.restored.length)}`,
     );
     landing = false;
     if (td.done) return;
@@ -240,7 +245,7 @@ export function landModal(
       if (left.length) {
         backNote.hidden = false;
         backNote.textContent = plain(
-          `${filesWord(left.length)} ${left.length === 1 ? 'was' : 'were'} left as ${left.length === 1 ? 'it is' : 'they are'} (changed since the landing, or open in another program): ${left.slice(0, 8).join(', ')}${left.length > 8 ? ', …' : ''}. Friday still keeps your ${left.length === 1 ? 'copy' : 'copies'}.`,
+          `${filesWord(left.length)} ${left.length === 1 ? 'was' : 'were'} left as ${left.length === 1 ? 'it is' : 'they are'} (changed since the merge, or open in another program): ${left.slice(0, 8).join(', ')}${left.length > 8 ? ', …' : ''}. Friday still keeps your ${left.length === 1 ? 'copy' : 'copies'}.`,
           900,
         );
       }
@@ -260,13 +265,13 @@ export function landModal(
       'div',
       { class: 'pn-land-aside', dataset: { role: 'land-aside' } },
       note(
-        `${filesWord(n)} ${n === 1 ? 'was' : 'were'} set aside when this goal landed${at ? ` (${timeAgo(at, ctx.now())})` : ''}. Your folder has the goal’s ${n === 1 ? 'version' : 'versions'} now, and Friday keeps your ${n === 1 ? 'copy' : 'copies'}.`,
+        `${filesWord(n)} ${n === 1 ? 'was' : 'were'} set aside when this goal was merged${at ? ` (${timeAgo(at, ctx.now())})` : ''}. Your folder has the goal’s ${n === 1 ? 'version' : 'versions'} now, and Friday keeps your ${n === 1 ? 'copy' : 'copies'}.`,
       ),
       h(
         'div',
         { class: 'pn-actions pn-actions-start' },
-        button('Put them back', () => void putBack(), { class: 'btn', disabled: landing }),
-        linkButton(showAside ? 'Hide the files' : 'Show the files', () => {
+        button('Restore files', () => void putBack(), { class: 'btn', disabled: landing }),
+        linkButton(showAside ? 'Hide files' : 'Show files', () => {
           showAside = !showAside;
           renderLand();
         }),
@@ -281,12 +286,12 @@ export function landModal(
     const busy = plan?.state === 'ready' ? (plan.busy ?? []) : [];
     if (!busy.length) return null;
     const names = busy.map((k) => visible(k)).join(' and ');
-    return `${names} ${busy.length === 1 ? 'is' : 'are'} working in your project folder right now. Landing changes files under ${busy.length === 1 ? 'it' : 'them'}: it is best to land when that work is done.`;
+    return `${names} ${busy.length === 1 ? 'is' : 'are'} working in your project folder right now. Merging changes files under ${busy.length === 1 ? 'it' : 'them'}, so it’s best to merge when that work is done.`;
   }
 
   function renderLand() {
     const known = goal ? goal.status === 'COMPLETED' : true;
-    const again = linkButton('Check again', () => void readPlan());
+    const again = linkButton('Refresh', () => void readPlan());
     let body: (HTMLElement | null)[];
     if (!plan) {
       // The plan is not read (an older daemon, or the read failed): the daemon still judges a click.
@@ -294,26 +299,21 @@ export function landModal(
         h(
           'div',
           { class: 'pn-actions pn-actions-start' },
-          button('Land into my branch', () => void landNow(), {
+          button('Merge into current branch', () => void landNow(), {
             class: 'btn btn-primary',
             disabled: landing || !known,
             title: known
               ? 'Merge the goal branch into the branch your project folder has checked out'
-              : 'Only a completed goal lands',
+              : 'Only a completed goal can be merged',
           }),
         ),
-        planError ? note(`Friday could not say what landing would do: ${planError}`) : null,
+        planError ? note(`Friday couldn’t check what merging would do. ${upperFirst(planError)}`) : null,
       ];
     } else if (plan.state === 'landed') {
       // Merged by hand is landed too: Friday records it when it reads this (2026-11-18), so there is
       // nothing for the person to mark.
       body = [
-        h(
-          'div',
-          { class: 'row' },
-          badge('landed', 'good'),
-          h('span', null, `The goal's work is on ${into()}. Nothing is pushed: push it when you are ready.`),
-        ),
+        h('div', { class: 'row' }, badge('Merged', 'good'), h('span', null, `Merged into ${into()}. Not pushed yet.`)),
         asideBox(),
         // What is left once the work is on your branch (2026-11-17): the folders of the finished
         // tasks. Nothing offered to remove them here; it was a command in the palette.
@@ -321,12 +321,12 @@ export function landModal(
           'div',
           { class: 'pn-land-cleanup' },
           note(
-            'The folders the tasks worked in are no longer needed. Friday removes the ones of finished tasks that hold no uncommitted work, in this goal and any other.',
+            'The worktrees the tasks ran in are no longer needed. Friday deletes the worktrees of finished tasks that hold no uncommitted changes, in this goal and any other.',
           ),
           h(
             'div',
             { class: 'pn-actions pn-actions-start' },
-            button('Clean up finished task folders', () => void pruneWorktrees(ctx), { class: 'btn' }),
+            button('Delete merged worktrees', () => void pruneWorktrees(ctx), { class: 'btn' }),
           ),
         ),
       ];
@@ -334,16 +334,14 @@ export function landModal(
       const root = ctx.store.select('board')?.project.root ?? '';
       body = [
         note(
-          'This goal’s work was made in your project folder itself (by an agent you run in your editor), so it is already there. There is no branch to land: review the changes and commit them.',
+          'This goal’s changes were made in your project folder itself (by an agent you run in your editor), so they’re already there. There’s no branch to merge. Review the changes and commit them.',
         ),
-        plan.files.length ? h('div', { class: 'field-label' }, 'Not committed yet in your project folder') : null,
+        plan.files.length ? h('div', { class: 'field-label' }, 'Uncommitted changes in your project folder') : null,
         fileList(plan.files),
         h(
           'div',
           { class: 'pn-actions pn-actions-start' },
-          root
-            ? button('Open the folder in VS Code', () => ctx.platform.openInEditor(root), { class: 'btn btn-primary' })
-            : null,
+          root ? button('Open in VS Code', () => ctx.platform.openInEditor(root), { class: 'btn btn-primary' }) : null,
           again,
         ),
       ];
@@ -355,28 +353,28 @@ export function landModal(
         h(
           'div',
           { class: 'pn-land-blocked', role: 'status' },
-          `${filesWord(w.count)} in your project folder ${w.count === 1 ? 'has changes that were' : 'have changes that were'} never committed, and this goal changes ${w.count === 1 ? 'the same file' : 'the same files'}. Landing would overwrite ${w.count === 1 ? 'it' : 'them'}, so it waits.`,
+          `${filesWord(w.count)} in your project folder ${w.count === 1 ? 'has' : 'have'} uncommitted changes, and this goal changes ${w.count === 1 ? 'the same file' : 'the same files'}. Merging would overwrite ${w.count === 1 ? 'it' : 'them'}, so the merge is on hold.`,
         ),
         fileList(plan.files, w.count),
         note(
           busy
-            ? `${w.working.map((k) => visible(k)).join(' and ')} ${w.working.length === 1 ? 'is' : 'are'} working on some of them in your folder right now. Land the goal when that work is done.`
+            ? `${w.working.map((k) => visible(k)).join(' and ')} ${w.working.length === 1 ? 'is' : 'are'} working on some of them in your folder right now. Merge the goal when that work is done.`
             : whoseWords(w),
         ),
         h(
           'div',
           { class: 'pn-actions pn-actions-start' },
-          button(`Set ${w.count === 1 ? 'it' : 'them'} aside and land into ${into()}`, () => void landNow(true), {
+          button(`Set aside and merge into ${into()}`, () => void landNow(true), {
             class: 'btn btn-primary',
             disabled: landing || busy,
-            title: 'Keep a copy of these files, clear the way and land the goal',
+            title: 'Keep a copy of these files, clear the way and merge the goal',
           }),
           again,
         ),
         busy
           ? null
           : note(
-              `Friday keeps a copy of ${w.count === 1 ? 'the file' : 'each file'} exactly as it is now, puts the folder back to your last commit for ${w.count === 1 ? 'it' : 'them'}, and lands the goal. You can put your ${w.count === 1 ? 'copy' : 'copies'} back afterwards, right here. If the landing fails, ${w.count === 1 ? 'it is' : 'they are'} written back and nothing changes.`,
+              `Friday keeps a copy of ${w.count === 1 ? 'the file' : 'each file'} exactly as it is now, puts the folder back to your last commit for ${w.count === 1 ? 'it' : 'them'}, and merges the goal. You can restore your ${w.count === 1 ? 'copy' : 'copies'} afterwards, right here. If the merge fails, ${w.count === 1 ? 'it’s' : 'they’re'} written back and nothing changes.`,
             ),
         asideBox(),
       ];
@@ -385,13 +383,13 @@ export function landModal(
         h(
           'div',
           { class: 'pn-actions pn-actions-start' },
-          button(`Land into ${into()}`, () => undefined, { class: 'btn btn-primary', disabled: true }),
+          button(`Merge into ${into()}`, () => undefined, { class: 'btn btn-primary', disabled: true }),
           again,
         ),
         h(
           'div',
           { class: 'pn-land-blocked', role: 'status' },
-          plain(`Not yet: ${plan.reason ?? 'something is in the way'}.`, 600),
+          plain(`Can’t merge yet. ${upperFirst(plan.reason ?? 'something is in the way')}.`, 600),
         ),
         fileList(plan.files),
       ];
@@ -402,13 +400,13 @@ export function landModal(
         h(
           'div',
           { class: 'pn-actions pn-actions-start' },
-          busy ? linkButton('Check again', () => void readPlan()) : null,
-          button(busy ? `Land into ${into()} anyway` : `Land into ${into()}`, () => void landNow(), {
+          busy ? linkButton('Refresh', () => void readPlan()) : null,
+          button(busy ? `Merge into ${into()} anyway` : `Merge into ${into()}`, () => void landNow(), {
             class: 'btn btn-primary',
             disabled: landing || plan.commits === 0,
             title:
               plan.commits === 0
-                ? 'The goal branch has no commits to bring'
+                ? 'The goal branch has no commits to merge'
                 : `Merge the goal branch into ${into()}, the branch your project folder has checked out`,
           }),
         ),
@@ -419,7 +417,7 @@ export function landModal(
       ...body,
       plan?.work === 'mixed'
         ? note(
-            'Some of this goal’s tasks worked in your project folder itself (an agent you run in your editor): that part is already in the folder and is not on this branch. Review and commit it too.',
+            'Some of this goal’s tasks ran in your project folder itself (an agent you run in your editor). Those changes are already in the folder and aren’t on this branch. Review and commit them too.',
           )
         : null,
       landError,
@@ -441,18 +439,18 @@ export function landModal(
       // What Friday commits, and where (2026-11-19, the trial: "why does it ask to commit, does it
       // actually commit on the branch?").
       note(
-        `Each task’s work is already committed, in its agent’s name, on this goal’s own branch: your branch is not touched until you land. Land merges the goal into ${plan?.into ? `${visible(plan.into)}, the branch your folder is on` : 'the branch your folder is on'}, as a merge you could undo. Nothing is pushed.`,
+        `Each task’s changes are already committed, in its agent’s name, on this goal’s own branch. Your branch isn’t touched until you merge. Merging brings the goal into ${plan?.into ? `${visible(plan.into)}, the branch your folder is on` : 'the branch your folder is on'}, as a merge you can undo. Nothing is pushed.`,
       ),
       h(
         'details',
         { class: 'pn-fold' },
-        h('summary', null, 'Merge it yourself instead'),
+        h('summary', null, 'Merge manually instead'),
         h('div', { class: 'field-label' }, 'In VS Code'),
         h(
           'ol',
           { class: 'pn-steps' },
           h('li', null, 'Open the Source Control view.'),
-          h('li', null, 'In its "…" menu choose Branch → Merge Branch…'),
+          h('li', null, 'In its "…" menu, select Branch > Merge Branch…'),
           h('li', null, 'Pick ', pathText(branch), '.'),
         ),
         h('div', { class: 'field-label' }, 'In a terminal, in the project folder'),
@@ -490,7 +488,7 @@ export function landModal(
       h(
         'div',
         { class: 'field-label' },
-        `${commits.length} ${commits.length === 1 ? 'commit' : 'commits'} ahead of your own branch`,
+        `${commits.length} ${commits.length === 1 ? 'commit' : 'commits'} ahead of your branch`,
       ),
       commits.length
         ? h(
@@ -506,7 +504,7 @@ export function landModal(
               ),
             ),
           )
-        : h('div', { class: 'muted' }, 'Nothing to land: the goal branch has no commits ahead.'),
+        : h('div', { class: 'muted' }, 'Nothing to merge. The goal branch has no commits ahead.'),
       // What the daemon noted about the branch (it does not exist yet, it shares no history).
       ...notes.map((n) => note(plain(n, 300))),
     );
@@ -546,27 +544,27 @@ export function landModal(
   const el = panel(
     'pn-land',
     goal && goal.status !== 'COMPLETED'
-      ? note(`This goal is ${humanize(goal.status).toLowerCase()}; it is ready to land once it is completed.`)
+      ? note(`This goal is ${wordsFor(GOAL_WORDS, goal.status).toLowerCase()}. It can be merged once it’s done.`)
       : null,
     goal ? h('p', { class: 'pn-goal-line' }, plain(goal.objective ?? goal.request, 400)) : null,
-    section('What Friday did', didBox),
+    section('Summary', didBox),
     branchLine,
     section('Commits', commitsBox),
     section(
       'Files',
       filesBox,
-      linkButton('Open the full goal diff', () => {
+      linkButton('View full diff', () => {
         // A drawer under this dialog takes no input: close first, and let the drawer come back here.
         close();
         openDrawer(ctx, {
           kind: 'diff',
           id: goalId,
           tab: 'goal',
-          back: { modal: { kind: 'land', id: goalId }, label: 'Back to landing' },
+          back: { modal: { kind: 'land', id: goalId }, label: 'Back to merge' },
         });
       }),
     ),
-    section('Land it', stepsBox),
+    section('Merge', stepsBox),
     h(
       'div',
       { class: 'pn-actions' },
@@ -584,14 +582,7 @@ export function landModal(
     } catch (e) {
       if (td.done) return;
       const err = errorOf(e);
-      replace(
-        commitsBox,
-        h(
-          'div',
-          { class: 'field-error' },
-          `Could not read the goal branch: ${err.code ? `${err.code} ` : ''}${plain(err.message, 300)}`,
-        ),
-      );
+      replace(commitsBox, h('div', { class: 'field-error' }, `Couldn’t read the goal branch. ${failureText(err)}`));
     }
     // After the diff, which the dialog is for: what the button would do.
     if (!td.done) await readPlan();
@@ -606,14 +597,7 @@ export function landModal(
     } catch (e) {
       if (td.done) return;
       const err = errorOf(e);
-      replace(
-        didBox,
-        h(
-          'div',
-          { class: 'field-error' },
-          `Could not read what Friday did: ${err.code ? `${err.code} ` : ''}${plain(err.message, 300)}`,
-        ),
-      );
+      replace(didBox, h('div', { class: 'field-error' }, `Couldn’t load the summary. ${failureText(err)}`));
     }
   })();
 
@@ -623,7 +607,7 @@ export function landModal(
   // What the dialog is about, said the moment it opens: a landed goal is "Landed" (2026-11-18).
   const known = ctx.store.select('board')?.goal_landing?.[goalId];
   return {
-    title: known?.landed ? 'Landed' : known?.work === 'folder' ? 'Review and commit' : 'Land this goal',
+    title: known?.landed ? 'Merged' : known?.work === 'folder' ? 'Review and commit' : 'Merge',
     size: 'md',
     el,
     destroy() {

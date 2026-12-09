@@ -48,14 +48,14 @@ describe('verification wording (FD-29)', () => {
     expect(w).toEqual({
       button: 'Run checks',
       detail:
-        "Runs your project's checks (tests, lint (advisory)), then Friday's own: that only the files it was given changed, with no passwords or keys in them.",
+        'Runs your project checks (tests, lint (advisory)), then Friday’s built-in checks: the agent changed only the files it was given and added no passwords or keys.',
       configured: true,
     });
   });
 
   it('says what runs without project checks', () => {
     expect(checksWording([]).detail).toBe(
-      'Your project has no checks of its own set: Friday checks that the agent changed only the files it was given and left no passwords or keys in them.',
+      'Your project has no project checks yet. Friday runs its built-in checks: the agent changed only the files it was given and added no passwords or keys.',
     );
   });
 });
@@ -109,7 +109,7 @@ describe('verification panel', () => {
     });
     const m = verifyModal(ctx, { kind: 'verify', id: TID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain("Runs your project's checks (tests)");
+    expect(m.el.textContent).toContain('Runs your project checks (tests)');
     buttonBy(m.el, 'Run checks').click();
     await flush();
     const call = ctx.transport.to('POST', `/tasks/${TID}/verify`)[0];
@@ -188,7 +188,7 @@ describe('verification panel', () => {
     buttonBy(m.el, 'Run checks').click();
     await flush();
     const result = m.el.querySelector('.pn-verification') as HTMLElement;
-    expect(result.textContent).toContain('No credentials in the changes');
+    expect(result.textContent).toContain('No secrets added');
     expect(result.textContent).toContain(`A token is in the change ${HOSTILE}`);
     expect(result.textContent).toContain('src/a.ts');
     expect(result.textContent).not.toContain('secrets.token');
@@ -196,7 +196,7 @@ describe('verification panel', () => {
     buttonBy(result, 'Show output').click();
     await flush();
     expect(result.querySelector('pre')?.textContent).toBe('1 failing');
-    expect(result.textContent).toContain('The end of the output: lines 501 to 900 of 900.');
+    expect(result.textContent).toContain('Showing the end of the output, lines 501 to 900 of 900.');
     m.destroy();
   });
 
@@ -235,12 +235,12 @@ describe('verification panel', () => {
     // Said in the dialog, in words, with the way out: no toast naming a terminal command.
     expect(ctx.toasts).toEqual([]);
     const notice = m.el.querySelector('.pn-folder-gone') as HTMLElement;
-    expect(notice.textContent).toContain('The task’s folder is gone, so there is nothing to check.');
+    expect(notice.textContent).toContain('The task’s worktree is gone, so there’s nothing to check.');
     expect(m.el.textContent).not.toContain('friday task worktree');
-    buttonBy(notice, 'Create the folder again').click();
+    buttonBy(notice, 'Recreate worktree').click();
     await flush();
     expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(1);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'The task folder is back: run the checks again' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Worktree recreated. Run the checks again.' });
     expect(m.el.querySelector('.pn-folder-gone')).toBeNull();
     buttonBy(m.el, 'Run checks').click();
     await flush();
@@ -277,7 +277,7 @@ describe('verification panel', () => {
     });
     await flush();
     const close = () => [...m.el.querySelectorAll('button')].find((b) => b.textContent === 'Close');
-    expect(m.el.querySelector('.pn-status')?.textContent).toBe('Done, to be checked');
+    expect(m.el.querySelector('.pn-status')?.textContent).toBe('Ready for review');
     expect(close()?.hidden).toBe(true);
     ctx.board(
       makeSnapshot({
@@ -286,7 +286,7 @@ describe('verification panel', () => {
       }),
     );
     expect(m.el.querySelector('.pn-status')?.textContent).toBe('Done');
-    expect(buttonBy(m.el, "Run Friday's checks").disabled).toBe(true);
+    expect(buttonBy(m.el, 'Run checks').disabled).toBe(true);
     close()?.click();
     expect(closed).toBe(1);
     m.destroy();
@@ -297,9 +297,9 @@ describe('verification panel', () => {
     const m = verifyModal(ctx, { kind: 'verify', id: TID }, () => undefined);
     await flush();
     expect(m.el.textContent).toContain(
-      'Your project has no checks of its own set: Friday checks that the agent changed only the files it was given and left no passwords or keys in them.',
+      'Your project has no project checks yet. Friday runs its built-in checks: the agent changed only the files it was given and added no passwords or keys.',
     );
-    expect(buttonBy(m.el, "Run Friday's checks").disabled).toBe(false);
+    expect(buttonBy(m.el, 'Run checks').disabled).toBe(false);
     expect(m.el.textContent).toContain('verification:');
     m.destroy();
   });
@@ -317,13 +317,13 @@ describe('verification panel', () => {
     });
     expect(m.el.textContent).toContain('skip every check');
     ctx.confirmAnswer = false;
-    buttonBy(m.el, 'Mark passed').click();
+    buttonBy(m.el, 'Mark as passed').click();
     await flush();
     expect(ctx.confirms).toHaveLength(1);
     expect(ctx.transport.to('POST', `/tasks/${TID}/verify`)).toHaveLength(0);
     ctx.confirmAnswer = true;
     type(m.el.querySelector('.pn-manual textarea') as HTMLTextAreaElement, ' checked by hand ');
-    buttonBy(m.el, 'Mark passed').click();
+    buttonBy(m.el, 'Mark as passed').click();
     await flush();
     expect(ctx.transport.to('POST', `/tasks/${TID}/verify`)[0]?.body).toEqual({
       result: 'passed',
@@ -336,7 +336,7 @@ describe('verification panel', () => {
   it('marks failed without asking', async () => {
     const ctx = makeContext({ snapshot: scenario() });
     const m = verifyModal(ctx, { kind: 'verify', id: TID }, () => undefined);
-    buttonBy(m.el, 'Mark failed').click();
+    buttonBy(m.el, 'Mark as failed').click();
     await flush();
     expect(ctx.confirms).toHaveLength(0);
     expect(ctx.transport.to('POST', `/tasks/${TID}/verify`)[0]?.body).toEqual({ result: 'failed' });
@@ -351,17 +351,17 @@ describe('verification panel', () => {
     const m = verifyModal(ctx, { kind: 'verify', id: TID }, () => {
       closed += 1;
     });
-    buttonBy(m.el, 'Open the diff').click();
+    buttonBy(m.el, 'View diff').click();
     // The dialog closes first: a drawer under it would take no input (review R3).
     expect(closed).toBe(1);
     expect(ctx.store.select('ui').drawer).toEqual({
       kind: 'diff',
       id: TID,
-      back: { modal: { kind: 'verify', id: TID }, label: 'Back to the checks' },
+      back: { modal: { kind: 'verify', id: TID }, label: 'Back to review' },
     });
     buttonBy(m.el, 'Open config.yaml in VS Code').click();
     expect(opened).toEqual(['C:/demo/shop/.friday/config.yaml']);
-    expect(m.el.textContent).toContain('new checks are used the next time work is checked');
+    expect(m.el.textContent).toContain('New checks apply the next time checks run');
     m.destroy();
   });
 
@@ -394,9 +394,9 @@ describe('verification panel', () => {
     expect(text).toContain('⟨U+202E⟩');
     expect(text).toContain('⟨U+200B⟩');
     expect(text).not.toContain('\u202E');
-    expect(text).toContain('It says it changed these, but they did not change');
+    expect(text).toContain('Reported as changed, but not changed');
     expect(text).toContain('src/claimed-only.ts');
-    expect(text).toContain('Changed, but it did not say so');
+    expect(text).toContain('Changed, but not reported');
     expect(m.el.querySelector('.hidden-warning')).not.toBeNull();
     m.destroy();
   });
@@ -412,8 +412,8 @@ describe('verification panel', () => {
     });
     const m = verifyModal(ctx, { kind: 'verify', id: TID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain('The agent has not said it is done in this try yet');
-    expect(m.el.textContent).toContain('Could not read the diff: git is not available');
+    expect(m.el.textContent).toContain('The agent hasn’t reported finishing this attempt yet');
+    expect(m.el.textContent).toContain('Couldn’t load the diff. git is not available');
     m.destroy();
   });
 });
@@ -430,14 +430,14 @@ describe('the diff from the verification panel (review R3)', () => {
     try {
       openModal(ctx, { kind: 'verify', id: TID });
       await flush();
-      buttonBy(modals.el, 'Open the diff').click();
+      buttonBy(modals.el, 'View diff').click();
       expect(ctx.store.select('ui').modal).toBeNull();
       expect(modals.el.querySelector('.sh-modal-backdrop')).toBeNull();
       const drawer = drawers.el.querySelector<HTMLElement>('[role="dialog"]');
       expect(drawer?.querySelector('.diff-stub')).not.toBeNull();
       expect(layers.modalOpen()).toBe(false);
       expect(layers.top()?.el).toBe(drawer);
-      buttonBy(drawers.el, 'Back to the checks').click();
+      buttonBy(drawers.el, 'Back to review').click();
       expect(ctx.store.select('ui').drawer).toBeNull();
       expect(ctx.store.select('ui').modal).toEqual({ kind: 'verify', id: TID });
       expect(drawers.el.querySelector('[role="dialog"]')).toBeNull();

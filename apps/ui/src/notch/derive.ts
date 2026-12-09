@@ -17,7 +17,8 @@ import type {
   UiSnapshot,
   VerificationView,
 } from '@friday/protocol';
-import { type StatusLook, statusLook, waitsForHuman } from '../model/status.js';
+import { agentName } from '../model/agent-names.js';
+import { type StatusLook, statusLook, statusWords, waitsForHuman } from '../model/status.js';
 import { visible } from '../model/text.js';
 import type { ActivityState, Connection, RootState } from '../store/state.js';
 import { basename, cleanText, plural, shortId, truncate } from '../ui/format.js';
@@ -425,19 +426,24 @@ export function runningCount(board: UiSnapshot | null): number {
 const WAITING_WORDS: Record<WaitingKind, [one: string, many: string]> = {
   approval: ['approval', 'approvals'],
   question: ['question', 'questions'],
-  waiting: ['stuck agent', 'stuck agents'],
+  waiting: ['agent that needs input', 'agents that need input'],
   turn: ['task for an agent you run', 'tasks for an agent you run'],
-  quiet: ['agent that has gone quiet', 'agents that have gone quiet'],
+  quiet: ['agent with no recent activity', 'agents with no recent activity'],
   stopped: ['agent that has stopped', 'agents that have stopped'],
   asking: ['agent asking you in its window', 'agents asking you in their windows'],
   plan: ['proposed plan', 'proposed plans'],
-  verify: ['task to check', 'tasks to check'],
+  verify: ['task to review', 'tasks to review'],
   answer: ['answer to read', 'answers to read'],
-  land: ['goal to land', 'goals to land'],
+  land: ['goal to merge', 'goals to merge'],
   message: ['message to reply to', 'messages to reply to'],
   memory: ['memory to review', 'memories to review'],
-  policy: ['policy change to trust', 'policy changes to trust'],
+  policy: ['permissions change to review', 'permissions changes to review'],
 };
+
+/** "1 needs input" / "3 need input": the count of what waits for the person, as the Notch says it. */
+export function needsInputWords(n: number): string {
+  return `${n} ${n === 1 ? 'needs' : 'need'} input`;
+}
 
 const WAITING_ORDER: readonly WaitingKind[] = [
   'approval',
@@ -463,7 +469,7 @@ const WAITING_ORDER: readonly WaitingKind[] = [
  * and how many agents are connected. One sentence, built once, so no surface words it differently.
  */
 export function statusSentence(board: UiSnapshot | null, now: number): string {
-  if (!board) return 'Friday is not connected';
+  if (!board) return 'Friday isn’t connected';
   const count = (s: string) => board.counts[s] ?? 0;
   const items = waitingItems(board, now);
   const byKind = new Map<WaitingKind, number>();
@@ -472,24 +478,24 @@ export function statusSentence(board: UiSnapshot | null, now: number): string {
     const n = item.kind === 'memory' ? item.count : 1;
     byKind.set(item.kind, (byKind.get(item.kind) ?? 0) + n);
   }
-  const head = `${board.control.paused ? 'Paused. ' : ''}${runningCount(board)} running, ${items.length} waiting for you`;
-  const parts: string[] = [];
   const why = WAITING_ORDER.flatMap((kind) => {
     const n = byKind.get(kind) ?? 0;
     const [one, many] = WAITING_WORDS[kind];
     return n > 0 ? [plural(n, one, many)] : [];
   });
-  if (why.length) parts.push(why.join(', '));
+  // What needs input is named in brackets right behind its count, so the line is whole sentences.
+  const head = `${board.control.paused ? 'Paused. ' : ''}${runningCount(board)} running, ${needsInputWords(items.length)}${why.length ? ` (${why.join(', ')})` : ''}.`;
+  const parts: string[] = [];
   const ready = count('READY');
   // Those listed above as waiting for the person are not counted a second time here.
   const toVerify = Math.max(0, count('READY_FOR_VERIFICATION') - (byKind.get('verify') ?? 0)) + count('VERIFYING');
   const failed = count('FAILED') + count('HARNESS_LOST');
-  if (ready) parts.push(`${ready} not started`);
+  if (ready) parts.push(`${ready} queued`);
   if (toVerify) parts.push(`${toVerify} to check`);
-  if (failed) parts.push(`${failed} failed or stopped`);
+  if (failed) parts.push(`${failed} failed or interrupted`);
   const agents = board.agents.filter((a) => a.status !== 'DISCONNECTED' && a.status !== 'TERMINATED').length;
   parts.push(`${plural(agents, 'agent')} connected`);
-  return `${head}: ${parts.join('; ')}`;
+  return `${head} ${parts.join(', ')}.`;
 }
 
 /** Milliseconds until the next listed approval expires (the pin is re-derived then), or null. */
@@ -661,7 +667,7 @@ export function connectionLook(c: Connection): ConnectionLook {
     case 'reconnecting':
       return { label: 'Reconnecting…', tone: 'warn' };
     case 'stopped':
-      return { label: 'Friday stopped', tone: 'danger' };
+      return { label: 'Friday isn’t running', tone: 'danger' };
     case 'signed-out':
       return { label: 'Signed out', tone: 'muted' };
   }
@@ -674,6 +680,8 @@ export interface ActiveView {
   status: StatusLook;
   summary: string;
   agentKey: string | null;
+  /** The agent as every screen names it ("Claude Code"); its key when the board does not know it. */
+  agentName: string | null;
   branch: string | null;
   /** The file the agent touched last (basename, visible escapes) and its full path. */
   file: { name: string; path: string } | null;
@@ -724,9 +732,11 @@ export function buildModel(state: Readonly<RootState>, fsm: IslandSnapshot, now:
     active = {
       task,
       tag: taskTag(task),
-      status: statusLook(task.status),
+      // The label is the one every screen shows: "Needs input" and "Blocked" where they apply.
+      status: { ...statusLook(task.status), label: statusWords(task) },
       summary: truncate(cleanText(task.summary), 140),
       agentKey: task.agent_key ? truncate(cleanText(task.agent_key), 40) : null,
+      agentName: task.agent_key ? (agentName(board, task.agent_key) ?? truncate(cleanText(task.agent_key), 40)) : null,
       branch: run?.branch_ref ? truncate(visible(run.branch_ref), 60) : null,
       file: latest ? { name: truncate(visible(basename(latest.path)), 40), path: latest.path } : null,
       stats: stats ? { added: stats.added, removed: stats.removed } : null,
@@ -757,15 +767,15 @@ export function attentionWords(
   if (item.kind === 'asking') {
     const what = item.target ? `“${item.target}”` : (item.tool ?? 'a step');
     return {
-      title: `${hostName} is asking you something`,
-      line: `It wants to run ${what} and a rule of Friday’s makes it ask you first. Answer in ${hostName}’s own window.`,
+      title: `${hostName} needs your input`,
+      line: `It wants to run ${what}, and Friday’s permissions require it to ask you first. Answer in ${hostName}’s own window.`,
     };
   }
   const why = stopWords(item.error);
   if (why === 'quota') {
     return {
-      title: `${hostName} is out of quota`,
-      line: `It stopped in the middle of this task. ${item.error ?? ''} Open the task and give it to another agent, or go on in ${hostName} once it can.`.replace(
+      title: `${hostName} reached its usage limit`,
+      line: `It stopped partway through this task. ${item.error ?? ''} Open the task and reassign it to another agent, or continue in ${hostName} when the limit resets.`.replace(
         /\s+/g,
         ' ',
       ),
@@ -773,18 +783,18 @@ export function attentionWords(
   }
   if (why === 'busy') {
     return {
-      title: `${hostName} stopped: its servers are busy`,
-      line: `It stopped in the middle of this task. Type “continue” in ${hostName} in a minute, or open the task and give it to another agent.`,
+      title: `${hostName} stopped because its servers are busy`,
+      line: `It stopped partway through this task. Type “continue” in ${hostName} in a minute, or open the task and reassign it to another agent.`,
     };
   }
   if (item.error) {
     return {
-      title: `${hostName} stopped on an error`,
-      line: `${item.error} Type “continue” in ${hostName}, or open the task and give it to another agent.`,
+      title: `${hostName} stopped after an error`,
+      line: `${item.error} Type “continue” in ${hostName}, or open the task and reassign it to another agent.`,
     };
   }
   return {
     title: `${hostName} has stopped`,
-    line: `It is not working on this task now: it may be waiting for you in its own window. Answer it there or type “continue”, or open the task and give it to another agent.`,
+    line: `It isn’t working on this task now. It may be waiting for you in its own window. Answer it there or type “continue”, or open the task and reassign it to another agent.`,
   };
 }

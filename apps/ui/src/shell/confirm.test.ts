@@ -79,7 +79,7 @@ describe('confirm dialog', () => {
     ok.dispatchEvent(new MouseEvent('click'));
     vi.advanceTimersByTime(1000);
     expect(ok.textContent).toBe('Halt now (2)');
-    expect(ok.getAttribute('aria-label')).toBe('Halt now: ready in 2 s');
+    expect(ok.getAttribute('aria-label')).toBe('Halt now, ready in 2 s');
     vi.advanceTimersByTime(1999);
     expect(ok.disabled).toBe(true);
     vi.advanceTimersByTime(1);

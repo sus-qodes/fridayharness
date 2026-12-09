@@ -175,18 +175,18 @@ describe('the Chat: the list of conversations', () => {
     };
     expect(words('conv_wait')).toMatchObject({
       title: 'Needs a decision',
-      state: 'Waiting for you · 2',
+      state: 'Needs input · 2',
       tone: 'waiting',
       unread: true,
     });
-    expect(words('conv_work')).toMatchObject({ state: 'Working', line: 'You: fix the price', unread: false });
+    expect(words('conv_work')).toMatchObject({ state: 'Running', line: 'You: fix the price', unread: false });
     expect(words('conv_queue').state).toBe('Queued');
     expect(words('conv_fail').state).toBe('Failed');
     expect(words('conv_idle')).toMatchObject({ title: 'Old question', state: null, unread: false });
     // The newest is the open one, and says so to a screen reader.
     expect(t.q('.ch-item-open')?.dataset.conversation).toBe('conv_wait');
     expect(t.q('.ch-item-open .ch-row')?.getAttribute('aria-current')).toBe('true');
-    expect(t.q('.ch-side-title')?.textContent).toBe('Conversations in shop');
+    expect(t.q('.ch-side-title')?.textContent).toBe('Chats in shop');
   });
 
   it('every row and "New conversation" is a button: the list is walked with the keyboard', async () => {
@@ -199,7 +199,7 @@ describe('the Chat: the list of conversations', () => {
     const controls = t.all<HTMLButtonElement>('.ch-side button');
     expect(controls.map((b) => b.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON']);
     for (const b of controls) expect(b.type).toBe('button');
-    expect(controls[0]?.textContent).toBe('New conversation');
+    expect(controls[0]?.textContent).toBe('New chat');
     // Opening a row shows that conversation; the row that was focused keeps its place in the page.
     const second = t.q<HTMLButtonElement>(`.ch-item[data-conversation="${CONV_2}"] .ch-row`) as HTMLButtonElement;
     second.focus();
@@ -222,12 +222,12 @@ describe('the Chat: the list of conversations', () => {
     });
     const error = t.q('.ch-side-error') as HTMLElement;
     expect(error.hidden).toBe(false);
-    expect(error.textContent).toContain('The conversations could not be read: Friday is restarting');
+    expect(error.textContent).toContain('Couldn’t load chats. Friday is restarting (COS-9000).');
     fail = false;
-    buttonBy(error, 'Try again').click();
+    buttonBy(error, 'Retry').click();
     await settle();
     expect(error.hidden).toBe(true);
-    expect(t.q('.ch-side-note')?.textContent).toBe('No conversations yet. Your first message starts one.');
+    expect(t.q('.ch-side-note')?.textContent).toBe('No chats yet. Ask a question or describe a change to get started.');
   });
 
   it('keeps out of sight what the page hides: no display of its own wins over the attribute', () => {
@@ -331,13 +331,13 @@ describe('the Chat: the timeline', () => {
     expect(work.querySelector('[role="status"]')?.textContent).toBe('Codex is working');
     expect(work.dataset.tone).toBe('working');
     expect(buttonBy(work, 'Stop').dataset.act).toBe('stop');
-    expect(work.querySelector('.ch-space')?.textContent).toContain('Works in its own copy of the project');
+    expect(work.querySelector('.ch-space')?.textContent).toContain('Runs in a worktree');
     expect(work.querySelector('.ch-space')?.textContent).toContain('friday/task-aa01');
     expect(Array.from(work.querySelectorAll('.ch-checks li')).map((li) => li.textContent)).toEqual([
       'unit testsPassed',
       'lintFailed',
     ]);
-    expect(work.querySelector('.ch-verification')?.textContent).toBe('Waiting to be checked');
+    expect(work.querySelector('.ch-verification')?.textContent).toBe('Checks pending');
     expect(work.querySelector('.ch-fold-files summary')?.textContent).toBe('2 files changed');
     expect(t.q('.ch-queued')).toBeNull();
     expect(t.q('.ch-ended')).toBeNull();
@@ -407,7 +407,7 @@ describe('the Chat: the timeline', () => {
     buttonBy(t.el, 'Stop').click();
     await settle();
     expect(t.ctx.confirms).toHaveLength(1);
-    expect(t.ctx.confirms[0]?.title).toBe('Stop this work?');
+    expect(t.ctx.confirms[0]?.title).toBe('Stop working on this message?');
     expect(t.posts(`${TURNS}/${running.id}/cancel`)).toHaveLength(0);
     t.ctx.confirmAnswer = true;
     buttonBy(t.el, 'Stop').click();
@@ -441,7 +441,7 @@ describe('the Chat: the timeline', () => {
     });
     buttonBy(t.el, 'Stop').click();
     await settle();
-    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Stop the work' });
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t stop the task' });
     expect(t.q('.ch-turn')?.dataset.status).toBe('running');
     expect(buttonBy(t.el, 'Stop').disabled).toBe(false);
   });
@@ -469,12 +469,12 @@ describe('the Chat: the timeline', () => {
     const rows = t.all('.ch-turn');
     expect(rows[0]?.querySelector('.ch-ended')?.getAttribute('data-status')).toBe('failed');
     expect(rows[0]?.querySelector('.ch-ended-text')?.textContent).toBe(
-      'This did not get an answer. The worker stopped twice.',
+      'This didn’t get an answer. The worker stopped twice.',
     );
     expect(rows[1]?.querySelector('.ch-ended-text')?.textContent).toBe('This was stopped before it got an answer.');
     expect(rows[0]?.querySelector('.ch-stop')).toBeNull();
 
-    buttonBy(rows[0] as HTMLElement, 'Try again').click();
+    buttonBy(rows[0] as HTMLElement, 'Retry').click();
     await settle();
     expect(t.posts(TURNS)).toHaveLength(1);
     expect(t.posts(TURNS)[0]?.body).toEqual({
@@ -484,7 +484,7 @@ describe('the Chat: the timeline', () => {
     });
     // The old message stays as it ended; the new one stands after it.
     expect(t.all('.ch-turn').map((r) => r.dataset.turn)).toEqual([failed.id, 'turn_c', 'turn_again']);
-    buttonBy(rows[1] as HTMLElement, 'Try again').click();
+    buttonBy(rows[1] as HTMLElement, 'Retry').click();
     await settle();
     expect(t.posts(TURNS)[1]?.body).toEqual({ text: 'why?', mode: 'ask' });
   });
@@ -510,11 +510,11 @@ describe('the Chat: the timeline', () => {
     });
     const t = await setup({ turns: [makeMessage(), reply, failed, plan] });
     const row = (id: string) => t.q(`.ch-turn[data-turn="${id}"]`) as HTMLElement;
-    buttonBy(row('turn_act'), 'Try again').click();
+    buttonBy(row('turn_act'), 'Retry').click();
     await settle();
     // Without the turn it acts on, "Make this change." would name no change.
     expect(t.posts(TURNS)[0]?.body).toEqual({ text: 'Make this change.', mode: 'do', from_turn: reply.id });
-    buttonBy(row('turn_plan'), 'Try again').click();
+    buttonBy(row('turn_plan'), 'Retry').click();
     await settle();
     expect(t.posts(TURNS)[1]?.body).toEqual({ text: 'Make a plan for this.', mode: 'plan', from_turn: reply.id });
   });
@@ -537,8 +537,8 @@ describe('the Chat: the timeline', () => {
     const main = t.q('.ch-turn-main') as HTMLElement;
     // The reply first, then its work: the answer is what the person came for.
     expect([...main.children].map((c) => c.className.split(' ')[0])).toEqual(['ch-msg', 'ch-reply', 'ch-work']);
-    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('Checking the work');
-    expect(t.q('.ch-verification')?.textContent).toBe('Waiting to be checked');
+    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('Running checks…');
+    expect(t.q('.ch-verification')?.textContent).toBe('Checks pending');
     buttonBy(t.el, 'Stop').click();
     await settle();
     expect(t.posts(`${TURNS}/${checking.id}/cancel`)).toHaveLength(1);
@@ -587,7 +587,7 @@ describe('the Chat: the timeline', () => {
     t.ctx.store.patch('activity', activity('src/menu/price.ts', 2));
     // While the worker runs: what it does now, and Stop.
     expect(t.q('.ch-step')?.textContent).toBe('Running a command');
-    expect(t.q('.ch-touched')?.textContent).toBe('Changed lately: src/menu/price.ts');
+    expect(t.q('.ch-touched')?.textContent).toBe('Recently changed: src/menu/price.ts');
     expect(t.q('.ch-stop')).not.toBeNull();
 
     // It handed its work in. The event stream still holds its last step: it is not said as "now".
@@ -600,14 +600,14 @@ describe('the Chat: the timeline', () => {
       makeReply(),
     ];
     await t.view.model.refresh();
-    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('Done, waiting to be checked');
+    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('Finished, waiting for checks');
     expect(t.q('.ch-live')).toBeNull();
     expect(t.el.textContent).not.toContain('Running a command');
-    expect(t.el.textContent).not.toContain('Changed lately');
+    expect(t.el.textContent).not.toContain('Recently changed');
     expect(t.q('.ch-stop')).toBeNull();
     // Something new on the event stream draws nothing either.
     t.ctx.store.patch('activity', activity('src/b.ts', 3));
-    expect(t.el.textContent).not.toContain('Changed lately');
+    expect(t.el.textContent).not.toContain('Recently changed');
 
     // Friday runs the checks: still nothing of the worker's, and the checks can be stopped.
     turns = [{ ...working, status: 'answered', work: makeWork({ task_status: 'VERIFYING' }) }, makeReply()];
@@ -635,7 +635,7 @@ describe('the Chat: the timeline', () => {
     });
     const t = await setup({ turns: [makeMessage({ mode: 'ask', work }), makeReply()] });
     expect(t.q('.ch-work')).toBeNull();
-    expect(t.el.textContent).not.toContain('Works in the project folder');
+    expect(t.el.textContent).not.toContain('Runs in the project folder');
     expect(t.el.textContent).not.toContain('Checks passed');
     t.view.destroy();
 
@@ -643,7 +643,7 @@ describe('the Chat: the timeline', () => {
     const failed = { ...work, verification: 'failed' as const, checks: [{ name: 'credentials', outcome: 'failed' }] };
     const bad = await setup({ turns: [makeMessage({ mode: 'ask', work: failed }), makeReply()] });
     expect(bad.q('.ch-work .ch-verification')?.textContent).toBe('Checks failed');
-    expect(bad.q('.ch-work .ch-space')?.textContent).toContain('Works in the project folder');
+    expect(bad.q('.ch-work .ch-space')?.textContent).toContain('Runs in the project folder');
     bad.view.destroy();
 
     // A change that was made keeps its facts: where it worked, its checks, what changed.
@@ -693,7 +693,7 @@ describe('the Chat: the timeline', () => {
     expect(t.q('.ch-stop')).toBeNull();
     t.ctx.board(board(['COMPLETED', 'RUNNING', 'READY']));
     await settle();
-    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('The plan is being worked on');
+    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('The plan is in progress');
     expect(t.q('.ch-work-detail')?.textContent).toBe('1 of 3 tasks done.');
     expect(t.q('.ch-stop')).not.toBeNull();
     t.ctx.board(board(['COMPLETED', 'COMPLETED', 'COMPLETED']));
@@ -732,10 +732,10 @@ describe('the Chat: the timeline', () => {
         makeReply({ author: 'system', agent: null, text: 'A plan of two tasks.' }),
       ],
     });
-    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('The plan is being worked on');
-    expect(t.q('.ch-work-detail')?.textContent).toBe('0 of 2 tasks done. Some of the work waits for your check below.');
-    expect(t.q('.ch-work-running')?.textContent).not.toContain('Codex handed in');
-    expect(t.q('.ch-entry-check')?.textContent).toContain('Claude Code says it is done.');
+    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('The plan is in progress');
+    expect(t.q('.ch-work-detail')?.textContent).toBe('0 of 2 tasks done. Some changes are ready for review below.');
+    expect(t.q('.ch-work-running')?.textContent).not.toContain('Codex finished');
+    expect(t.q('.ch-entry-check')?.textContent).toContain('Claude Code finished.');
   });
 
   it('says in one line that a worker took over after a used-up quota', async () => {
@@ -765,13 +765,15 @@ describe('the Chat: the timeline', () => {
     });
     const lines = t.all('.ch-quota');
     expect(lines).toHaveLength(1);
-    expect(lines[0]?.textContent).toBe('Claude Code reached its quota. Codex is continuing from the last check.');
+    expect(lines[0]?.textContent).toBe(
+      'Claude Code reached its usage limit. Codex is continuing this task from the last checkpoint.',
+    );
     // The first attempt's tool reached its quota: it did not fail. The second failed for real,
     // although the third still carries the first one's quota.
     expect(t.all('.ch-attempts li').map((li) => li.textContent)).toEqual([
-      'Attempt 1 · Claude Code · ended: reached its quota',
-      'Attempt 2 · Codex · ended: failed',
-      'Attempt 3 · Codex · working now',
+      'Attempt 1 · Claude Code · Reached its usage limit',
+      'Attempt 2 · Codex · Failed',
+      'Attempt 3 · Codex · Running',
     ]);
   });
 
@@ -808,7 +810,7 @@ describe('the Chat: the timeline', () => {
     });
     expect(live.hidden).toBe(false);
     expect(live.querySelector('.ch-step')?.textContent).toBe('Reading menu.service.ts');
-    expect(live.querySelector('.ch-touched')?.textContent).toBe('Changed lately: src/menu/price.ts');
+    expect(live.querySelector('.ch-touched')?.textContent).toBe('Recently changed: src/menu/price.ts');
     const fold = live.querySelector('details.ch-fold-raw') as HTMLDetailsElement;
     expect(fold.open).toBe(false);
     expect(fold.querySelector('summary')?.textContent).toBe('Show activity');
@@ -902,11 +904,11 @@ describe('the Chat: the timeline', () => {
     const note = t.q('.ch-note') as HTMLElement;
     expect(note.hidden).toBe(false);
     expect(note.getAttribute('role')).toBe('alert');
-    expect(note.textContent).toContain('This conversation could not be read: the read timed out.');
+    expect(note.textContent).toContain('Couldn’t load this chat. The read timed out.');
     expect(note.textContent).toContain('What you see may be out of date.');
     expect(t.all('.ch-turn')).toHaveLength(1);
     fail = false;
-    buttonBy(note, 'Try again').click();
+    buttonBy(note, 'Retry').click();
     await settle();
     expect(note.hidden).toBe(true);
   });
@@ -954,7 +956,7 @@ describe('the Chat: the decisions of a turn', () => {
     expect(slot.querySelectorAll('.gv-card')).toHaveLength(2);
     expect(slot.querySelector('.gv-approval')?.textContent).toContain('git commit -m "pricing"');
     expect(slot.querySelector('.gv-question')?.textContent).toContain('Should discount codes stack?');
-    expect(t.q('.ch-work-state')?.textContent).toBe('Waiting for you');
+    expect(t.q('.ch-work-state')?.textContent).toBe('Needs input');
   });
 
   it('a decision that is no longer there shows nothing, and one decided elsewhere leaves at once', async () => {
@@ -1006,13 +1008,13 @@ describe('the Chat: the decisions of a turn', () => {
     });
     const entries = t.all('.ch-entry');
     expect(entries.map((e) => e.querySelector('.ch-entry-title')?.textContent)).toEqual([
-      'A plan waits for your approval',
-      'The work is ready to land',
+      'A plan needs your approval',
+      'Ready to merge',
     ]);
     expect(entries[0]?.textContent).toContain('Version 2');
-    buttonBy(entries[0] as HTMLElement, 'Review the plan').click();
+    buttonBy(entries[0] as HTMLElement, 'Review plan').click();
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'plan-review', id: GOAL });
-    buttonBy(entries[1] as HTMLElement, 'Land').click();
+    buttonBy(entries[1] as HTMLElement, 'Merge').click();
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'land', id: GOAL });
     // Landed: nothing is left to decide.
     t.ctx.board(
@@ -1053,20 +1055,20 @@ describe('the Chat: the decisions of a turn', () => {
       ],
     });
     // The card says who it waits for, and has nothing to stop.
-    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('Waiting for you');
+    expect(t.q('.ch-work-running .ch-work-state')?.textContent).toBe('Needs input');
     expect(t.q('.ch-work-running')?.dataset.tone).toBe('waiting');
-    expect(t.q('.ch-work-detail')?.textContent).toBe('Codex handed in the work. Check it below.');
+    expect(t.q('.ch-work-detail')?.textContent).toBe('Codex finished. Review the changes.');
     expect(t.q('.ch-stop')).toBeNull();
     const entries = t.all('.ch-entry');
     expect(entries).toHaveLength(1);
     const entry = entries[0] as HTMLElement;
     expect(entry.classList.contains('ch-entry-check')).toBe(true);
-    expect(entry.querySelector('.ch-entry-title')?.textContent).toBe('The work waits for your check');
+    expect(entry.querySelector('.ch-entry-title')?.textContent).toBe('Ready for review');
     // The worker by the name the line above gives it, never by Friday's own key for it.
-    expect(entry.textContent).toContain('Codex says it is done. You see what changed and run the checks.');
+    expect(entry.textContent).toContain('Codex finished. Review the changes and run the checks.');
     expect(entry.textContent).not.toContain('codex-1');
     expect(entry.textContent).not.toMatch(/READY_FOR_VERIFICATION|verif/i);
-    const open = buttonBy(entry, 'Check the work');
+    const open = buttonBy(entry, 'Review changes');
     expect(open.getAttribute('aria-haspopup')).toBe('dialog');
     open.click();
     // The same dialog, for the same task, as "Work to check" of the waiting list.
@@ -1098,16 +1100,16 @@ describe('the Chat: the line under the title', () => {
     });
     const sub = () => t.q('.ch-head-sub')?.textContent;
     const rowTime = () => t.q('.ch-row-time')?.textContent;
-    expect(sub()).toBe('Started just now · Working');
+    expect(sub()).toBe('Started just now · Running');
     const reads = t.ctx.transport.calls.length;
     // Nothing happens but time: the words follow it.
     t.ctx.clock.now += 12_000;
     await vi.advanceTimersByTimeAsync(TIMES_TICK_MS);
-    expect(sub()).toBe('Started 12 s ago · Working');
+    expect(sub()).toBe('Started 12 s ago · Running');
     expect(rowTime()).toBe('12 s ago');
     t.ctx.clock.now += 120_000;
     await vi.advanceTimersByTimeAsync(TIMES_TICK_MS);
-    expect(sub()).toBe('Started 2 min ago · Working');
+    expect(sub()).toBe('Started 2 min ago · Running');
     // Said again from what is already here: nothing is read for it.
     expect(t.ctx.transport.calls.length).toBe(reads);
 
@@ -1115,9 +1117,9 @@ describe('the Chat: the line under the title', () => {
     t.ctx.store.patch('ui', { activeView: 'canvas' });
     t.ctx.clock.now += 600_000;
     await vi.advanceTimersByTimeAsync(TIMES_TICK_MS * 3);
-    expect(sub()).toBe('Started 2 min ago · Working');
+    expect(sub()).toBe('Started 2 min ago · Running');
     t.ctx.store.patch('ui', { activeView: 'chat' });
-    expect(sub()).toBe('Started 12 min ago · Working');
+    expect(sub()).toBe('Started 12 min ago · Running');
 
     // Gone: its timer is gone with it.
     t.view.destroy();
@@ -1138,20 +1140,20 @@ describe('the Chat: the line under the title', () => {
       return { ...words, tone };
     };
     expect(await at({ state: 'working' })).toEqual({
-      head: 'Started just now · Working',
-      row: 'Working',
+      head: 'Started just now · Running',
+      row: 'Running',
       tone: 'working',
     });
     // Handed-in work to check counts as a decision: the words of "Waiting for you".
     expect(await at({ state: 'waiting', waiting: 1 })).toEqual({
-      head: 'Started just now · Waiting for you',
-      row: 'Waiting for you',
+      head: 'Started just now · Needs input',
+      row: 'Needs input',
       tone: 'waiting',
     });
     // No worker could be started.
     expect(await at({ state: 'blocked' })).toEqual({
-      head: 'Started just now · Not started',
-      row: 'Not started',
+      head: 'Started just now · Blocked',
+      row: 'Blocked',
       tone: 'blocked',
     });
     expect(stylesheet()).toMatch(/\.ch-row-state\[data-tone="blocked"\]/);
@@ -1168,7 +1170,7 @@ describe('the Chat: the reply box', () => {
     expect(box.querySelector('.ch-send')?.textContent).toBe('Send');
     expect(box.querySelector('.ch-send')?.classList.contains('btn-primary')).toBe(true);
     expect(t.pressed()).toEqual(['ask']);
-    expect(t.q('.ch-pick-label')?.textContent).toBe('Friday picks');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Auto');
     expect((t.q('.ch-pick-panel') as HTMLElement).hidden).toBe(true);
     const chips = t.all('.ch-context-chip');
     expect(chips.map((c) => c.textContent)).toEqual(['shop', 'main']);
@@ -1282,7 +1284,7 @@ describe('the Chat: the reply box', () => {
     )[2] as HTMLSelectElement;
     effort.value = 'high';
     effort.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(t.q('.ch-pick-label')?.textContent).toBe('codex-1 · High effort');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Codex · High effort');
 
     typeInto(t.input(), 'round to two places');
     t.sendBtn().click();
@@ -1293,7 +1295,7 @@ describe('the Chat: the reply box', () => {
       pick: { agent: 'codex-1', model: null, effort: 'high' },
     });
     expect(t.pressed()).toEqual(['ask']);
-    expect(t.q('.ch-pick-label')?.textContent).toBe('Friday picks');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Auto');
 
     typeInto(t.input(), 'and why?');
     t.key({ key: 'Enter' });
@@ -1340,8 +1342,8 @@ describe('the Chat: the reply box', () => {
     (agent as HTMLSelectElement).value = 'codex-1';
     (agent as HTMLSelectElement).dispatchEvent(new Event('change', { bubbles: true }));
     expect(selects()[0]).toBe(agent);
-    expect(t.q('.ch-pick-label')?.textContent).toBe('codex-1');
-    expect(buttonBy(t.el, 'Let Friday pick').disabled).toBe(false);
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Codex');
+    expect(buttonBy(t.el, 'Reset to Auto').disabled).toBe(false);
 
     // Another agent connects: the list offers it, in the same control, and the choice stands.
     t.ctx.board(
@@ -1356,10 +1358,10 @@ describe('the Chat: the reply box', () => {
     expect(options()).toContain('claude-2');
     expect((agent as HTMLSelectElement).value).toBe('codex-1');
 
-    buttonBy(t.el, 'Let Friday pick').click();
+    buttonBy(t.el, 'Reset to Auto').click();
     expect((agent as HTMLSelectElement).value).toBe('');
-    expect(t.q('.ch-pick-label')?.textContent).toBe('Friday picks');
-    expect(buttonBy(t.el, 'Let Friday pick').disabled).toBe(true);
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Auto');
+    expect(buttonBy(t.el, 'Reset to Auto').disabled).toBe(true);
   });
 
   it('offers no choice of agent for a plan, and sends none: Friday picks who does each task', async () => {
@@ -1379,19 +1381,19 @@ describe('the Chat: the reply box', () => {
     const agent = panel().querySelector('select') as HTMLSelectElement;
     agent.value = 'codex-1';
     agent.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(t.q('.ch-pick-label')?.textContent).toBe('codex-1');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Codex');
 
     t.mode('plan').click();
     expect(pick().disabled).toBe(true);
-    expect(pick().title).toBe('A plan is split into tasks, and Friday picks who does each one');
+    expect(pick().title).toBe('A plan is split into tasks, and Friday assigns an agent to each one');
     expect(pick().getAttribute('aria-expanded')).toBe('false');
     expect(panel().hidden).toBe(true);
-    expect(t.q('.ch-pick-label')?.textContent).toBe('Friday picks');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Auto');
     expect(pick().classList.contains('ch-pick-set')).toBe(false);
     // The choice made for Do stands again when Do is selected.
     t.mode('do').click();
     expect(pick().disabled).toBe(false);
-    expect(t.q('.ch-pick-label')?.textContent).toBe('codex-1');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Codex');
 
     t.mode('plan').click();
     typeInto(t.input(), 'add loyalty points');
@@ -1418,7 +1420,7 @@ describe('the Chat: the reply box', () => {
     const error = t.q('.ch-composer-error') as HTMLElement;
     expect(error.hidden).toBe(false);
     expect(error.textContent).toBe(
-      'The message was not sent: Friday is restarting (COS-9000). Your text is still here.',
+      'Couldn’t send the message. Friday is restarting (COS-9000). Your text is still here.',
     );
     expect(t.input().value).toBe('fix it');
     expect(t.pressed()).toEqual(['do']);
@@ -1456,7 +1458,7 @@ describe('the Chat: the reply box', () => {
     // Another conversation starts as a question again.
     expect(t.pressed()).toEqual(['ask']);
     typeInto(t.input(), 'for the second one');
-    buttonBy(t.el, 'New conversation').click();
+    buttonBy(t.el, 'New chat').click();
     await settle();
     expect(t.input().value).toBe('');
     typeInto(t.input(), 'a brand new one');
@@ -1472,7 +1474,7 @@ describe('the Chat: the reply box', () => {
     (again.q(`.ch-item[data-conversation="${CONV_2}"] .ch-row`) as HTMLButtonElement).click();
     await settle();
     expect(again.input().value).toBe('for the second one');
-    buttonBy(again.el, 'New conversation').click();
+    buttonBy(again.el, 'New chat').click();
     await settle();
     expect(again.input().value).toBe('a brand new one');
   });
@@ -1491,16 +1493,16 @@ describe('the Chat: the reply box', () => {
     expect(t.sendBtn().disabled).toBe(false);
     t.mode('plan').click();
     expect(note.hidden).toBe(false);
-    expect(note.querySelector('.ch-plan-why')?.textContent).toBe('Planning is not running in this Friday.');
+    expect(note.querySelector('.ch-plan-why')?.textContent).toBe('Planning isn’t running in this Friday.');
     expect(t.sendBtn().disabled).toBe(true);
     t.key({ key: 'Enter' });
     await settle();
     expect(t.posts(TURNS)).toHaveLength(0);
     expect(t.input().value).toBe('ab');
     // A goal needs a request long enough to be one.
-    expect(buttonBy(note, 'Write the plan myself').disabled).toBe(true);
+    expect(buttonBy(note, 'Write plan').disabled).toBe(true);
 
-    buttonBy(note, 'Choose who plans').click();
+    buttonBy(note, 'Choose planning provider').click();
     // Settings is a view: it opens at the planner's page, and leaving it comes back to the Chat.
     expect(t.ctx.store.select('ui')).toMatchObject({
       activeView: 'settings',
@@ -1511,7 +1513,7 @@ describe('the Chat: the reply box', () => {
     expect(t.ctx.store.select('ui').activeView).toBe('chat');
 
     typeInto(t.input(), 'Add loyalty points to the checkout');
-    buttonBy(t.q('.ch-plan-note') as HTMLElement, 'Write the plan myself').click();
+    buttonBy(t.q('.ch-plan-note') as HTMLElement, 'Write plan').click();
     await settle();
     expect(t.posts('/goals')[0]?.body).toMatchObject({ request: 'Add loyalty points to the checkout', plan: false });
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: 'goal_new', mode: 'first' });
@@ -1561,7 +1563,7 @@ describe('the Chat: the empty conversation', () => {
     expect((t.q('.ch-timeline') as HTMLElement).hidden).toBe(true);
     expect((t.q('.ch-foot') as HTMLElement).hidden).toBe(true);
     expect((t.q('.ch-head') as HTMLElement).hidden).toBe(true);
-    expect(t.q('.ch-greeting')?.textContent).toBe('Ask about this project, or say what to change.');
+    expect(t.q('.ch-greeting')?.textContent).toBe('Ask about this project or describe a change.');
     // The picture is drawn here, in shapes filled by class: no image file, no inline colour.
     const art = empty.querySelector('svg.ch-art') as SVGElement;
     expect(art.getAttribute('aria-hidden')).toBe('true');
@@ -1602,12 +1604,12 @@ describe('the Chat: the empty conversation', () => {
   it('"New conversation" brings the greeting back, and the reply box with it', async () => {
     const t = await setup();
     expect(t.el.dataset.state).toBe('open');
-    buttonBy(t.el, 'New conversation').click();
+    buttonBy(t.el, 'New chat').click();
     await settle();
     expect(t.el.dataset.state).toBe('new');
     expect((t.q('.ch-empty') as HTMLElement).hidden).toBe(false);
     expect(t.q('.ch-composer')?.parentElement?.className).toBe('ch-empty-box');
-    expect(buttonBy(t.el, 'New conversation').getAttribute('aria-current')).toBe('true');
+    expect(buttonBy(t.el, 'New chat').getAttribute('aria-current')).toBe('true');
     expect(document.activeElement).toBe(t.input());
     expect(t.all('.ch-turn')).toHaveLength(0);
   });
@@ -1619,7 +1621,7 @@ describe('the Chat: the empty conversation', () => {
     });
     expect(t.el.dataset.state).toBe('settling');
     expect((t.q('.ch-empty') as HTMLElement).hidden).toBe(true);
-    expect(t.q('.ch-side-note')?.textContent).toBe('Reading the conversations…');
+    expect(t.q('.ch-side-note')?.textContent).toBe('Loading chats…');
     release({ conversations: [makeConversation()] });
     await settle();
     expect(t.el.dataset.state).toBe('open');
@@ -1762,7 +1764,7 @@ describe('the Chat: another project', () => {
     const storage = new MemoryStorage();
     const first = await setup({ storage });
     typeInto(first.input(), 'a draft of the first project');
-    buttonBy(first.el, 'New conversation').click();
+    buttonBy(first.el, 'New chat').click();
     typeInto(first.input(), 'a new one in the first project');
     (first.q(`.ch-item[data-conversation="${CONV}"] .ch-row`) as HTMLButtonElement).click();
     await settle();

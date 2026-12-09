@@ -107,9 +107,11 @@ describe.skipIf(!E2E)('a day in the life', () => {
       await shot('signed-in');
 
       // Start an agent from the Agents drawer.
-      await page.locator('.dk-dock').getByRole('button', { name: 'Agents' }).click();
+      // "Agents" by its whole name: the dock's "Stop all agents" holds the word too.
+      await page.locator('.dk-dock').getByRole('button', { name: 'Agents', exact: true }).click();
       await page.getByRole('button', { name: 'Start agent' }).click();
-      await page.getByRole('button', { name: 'Start the agent' }).click();
+      // The dialog's own button: the drawer under it has one of the same name.
+      await page.locator('.sh-modal').getByRole('button', { name: 'Start agent' }).click();
       await expect
         .poll(
           async () => (await op().get<{ agents: { status: string }[] }>(op().projectPath('/agents'))).agents.length,
@@ -124,14 +126,14 @@ describe.skipIf(!E2E)('a day in the life', () => {
       // A goal with a plan written by hand (no planner is configured), imported as JSON.
       await page.locator('.dk-dock').getByRole('button', { name: 'New goal' }).click();
       await page.getByLabel('Request').fill('Document the checkout');
-      await page.getByRole('button', { name: 'Write the plan myself' }).click();
+      await page.getByRole('button', { name: 'Write plan' }).click();
       // The JSON tools sit behind the editor's More fold (review §4); a closed fold's buttons are not visible.
       await page.locator('details.pn-json-tools > summary').click();
       await page.getByRole('button', { name: 'Import JSON' }).click();
       await page.locator('.pn-json-box textarea').fill(PLAN);
-      await page.getByRole('button', { name: 'Load this JSON' }).click();
+      await page.getByRole('button', { name: 'Load JSON' }).click();
       await shot('plan-editor');
-      await page.getByRole('button', { name: 'Propose the plan' }).click();
+      await page.getByRole('button', { name: 'Propose plan' }).click();
 
       // Approve it on the board.
       const bar = page.locator('.nd-planbar');
@@ -161,23 +163,23 @@ describe.skipIf(!E2E)('a day in the life', () => {
       await expect.poll(() => allow.getAttribute('aria-disabled')).toBe('false');
       await allow.click();
 
-      // The same run continues and claims the task done; a human checks it. The card's button is
-      // "Check" and the dialog "Check the task": the interface says it in a person's words.
+      // The same run continues and claims the task done; a human checks it. The card's button and
+      // the dialog are both "Review changes".
       await expect.poll(taskStatus, { timeout: 30_000 }).toBe('READY_FOR_VERIFICATION');
       const card = page.locator('.nd-task', { hasText: 'Write the checkout page' }).first();
       await card.hover();
-      await card.getByRole('button', { name: 'Check', exact: true }).click();
-      await page.getByRole('button', { name: "Run Friday's checks" }).click();
+      await card.getByRole('button', { name: 'Review changes', exact: true }).click();
+      await page.getByRole('button', { name: 'Run checks' }).click();
       await expect.poll(taskStatus, { timeout: 30_000 }).toBe('COMPLETED');
       // The dialog follows the task (its state reads "Done") and offers Close once the result is in.
-      const verifyDialog = page.locator('.sh-modal', { hasText: 'Check the task' });
+      const verifyDialog = page.locator('.sh-modal', { hasText: 'Review changes' });
       await expect.poll(() => verifyDialog.locator('.pn-status').textContent(), { timeout: 10_000 }).toBe('Done');
       await shot('verified');
       await verifyDialog.getByRole('button', { name: 'Close', exact: true }).last().click();
 
-      // Integrated into the goal's branch; the goal completes and shows how to land it.
-      // The goal's own button on its card: "Waiting for you" lists the goal that is ready to land too.
-      const land = page.locator('.nd-goal').getByRole('button', { name: 'Ready to land', exact: true });
+      // Integrated into the goal's branch; the goal completes and shows how to merge it.
+      // The goal's own button on its card: "Needs input" lists the goal that is ready to merge too.
+      const land = page.locator('.nd-goal').getByRole('button', { name: 'Ready to merge', exact: true });
       await land.waitFor({ timeout: 30_000 });
       await shot('goal-completed');
       await land.click();
@@ -187,7 +189,10 @@ describe.skipIf(!E2E)('a day in the life', () => {
 
       // Friday restarts on another address: the old tab says so; the agent comes back by itself.
       await td.daemon.close('restart');
-      await page.getByText('Friday is not reachable here', { exact: false }).first().waitFor({ timeout: 30_000 });
+      await page
+        .getByText('Friday isn’t running. It stopped, or restarted on another address', { exact: false })
+        .first()
+        .waitFor({ timeout: 30_000 });
       await shot('old-tab');
       td = await start();
       await expect

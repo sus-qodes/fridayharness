@@ -124,14 +124,19 @@ export interface QuotaQuestion {
   workers: QuotaWorker[] | null;
 }
 
-/** The options a quota question carries when it names none. */
+/**
+ * The options a quota question carries when it names none: the answers as the daemon reads them
+ * (`^choose another worker`, `^wait`), so these two stay as they are.
+ */
 export const QUOTA_CHOOSE = 'Choose another worker';
 export const QUOTA_WAIT = 'Wait';
+/** What the button of the first one reads (docs/WORDING.md: "agent", not "worker"). */
+export const QUOTA_CHOOSE_LABEL = 'Choose another agent';
 
 /**
  * Reads the quota question: kind `recovery_needed` with `details.reason` `quota_exhausted`, or any
- * question of Friday's own with the two options "Choose another worker" and "Wait", or a kind that
- * names the quota. An agent's question with the same words stays an agent's question.
+ * question of Friday's own with the two options "Choose another worker" (or "… agent") and "Wait",
+ * or a kind that names the quota. An agent's question with the same words stays an agent's question.
  */
 export function quotaQuestion(
   e: Pick<EscalationView, 'kind' | 'options' | 'details' | 'requested_by_kind'>,
@@ -139,7 +144,7 @@ export function quotaQuestion(
   if (e.requested_by_kind === 'agent') return null;
   const d = (e.details ?? {}) as Record<string, unknown>;
   const labels = strings(e.options).map((o) => o.trim());
-  const isChoose = (text: string) => /^choose another worker\b/i.test(text);
+  const isChoose = (text: string) => /^choose another (worker|agent)\b/i.test(text);
   const isWait = (text: string) => /^wait\b/i.test(text);
   const chooseLabel = labels.find(isChoose);
   const waitLabel = labels.find(isWait);
@@ -169,7 +174,8 @@ export function quotaQuestion(
       })
     : null;
   return {
-    chooseLabel: chooseLabel ?? QUOTA_CHOOSE,
+    // The option's own words, with "agent" where the question says "worker".
+    chooseLabel: (chooseLabel ?? QUOTA_CHOOSE).replace(/^choose another worker\b/i, QUOTA_CHOOSE_LABEL),
     waitLabel: waitLabel ?? QUOTA_WAIT,
     choose: ids.find((o) => isChoose(o.label))?.id ?? chooseLabel ?? QUOTA_CHOOSE,
     wait: ids.find((o) => isWait(o.label))?.id ?? waitLabel ?? QUOTA_WAIT,
@@ -196,7 +202,7 @@ export function isDirectGoal(
 }
 
 /** The answer "Let the agent decide" sends (plan §7.5). */
-export const LET_AGENT_DECIDE = 'No preference; use your judgement';
+export const LET_AGENT_DECIDE = 'No preference. Use your judgment.';
 
 /** The Master Brain's own kinds besides `ambiguous_intent` (packages/planner `EscalationReason`). */
 export const BRAIN_KINDS: readonly string[] = [
@@ -211,25 +217,25 @@ export const BRAIN_KINDS: readonly string[] = [
 ];
 
 const TITLES: Record<string, string> = {
-  ambiguous_intent: 'Friday’s planner asks what you mean',
+  ambiguous_intent: 'The planning model needs clarification',
   recovery_needed: 'A task needs a recovery decision',
   routing_blocked: 'A task has no agent to run it',
-  routing_violated: 'A task ran on another model than chosen',
-  integration_conflict: 'A task’s work clashes with other work of its goal',
-  integration_failed: 'A task’s work could not be merged into its goal',
-  unanswered_request: 'An agent waits for an answer',
-  setup_failed: "A task's dependencies were not installed",
-  install_broken: 'New task folders cannot install this project’s packages',
-  check_not_run: 'A check could not be run on this computer',
+  routing_violated: 'A task ran on a different model than selected',
+  integration_conflict: 'A task has a merge conflict with its goal',
+  integration_failed: 'A task couldn’t be merged into its goal',
+  unanswered_request: 'An agent is waiting for an answer',
+  setup_failed: 'A task’s dependencies weren’t installed',
+  install_broken: 'This project’s packages can’t be installed for new tasks',
+  check_not_run: 'A check couldn’t run on this computer',
   folder_conflict: 'You and an agent changed the same file',
   repeated_verification_failures: 'A task keeps failing its checks',
   repeated_failures: 'A task keeps failing',
   replan_limit: 'The plan reached its revision limit',
-  planner_unavailable: 'Friday cannot plan',
-  invalid_plan: 'The planner produced no valid plan',
-  budget_exceeded: "Today's model budget is spent",
-  plan_rejected: 'A revision was rejected',
-  action_failed: 'Friday’s planner could not finish',
+  planner_unavailable: 'Friday can’t plan',
+  invalid_plan: 'The planning model didn’t produce a valid plan',
+  budget_exceeded: 'Today’s spending limit is reached',
+  plan_rejected: 'A plan revision was rejected',
+  action_failed: 'The planning model couldn’t finish',
 };
 
 function str(value: unknown): string | null {
@@ -343,7 +349,7 @@ export function classifyEscalation(
     card,
     kind,
     title: quota
-      ? 'A worker reached its quota'
+      ? 'An agent reached its usage limit'
       : kind === null
         ? 'A question from the agent'
         : (TITLES[kind] ?? words(kind)),

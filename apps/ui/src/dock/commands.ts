@@ -37,18 +37,18 @@ export function pruneToast(result: { removed: string[]; kept: { path: string; re
   const removed = result.removed ?? [];
   const kept = result.kept ?? [];
   if (removed.length === 0 && kept.length === 0) {
-    return { kind: 'info', text: 'No finished task folder to clean up' };
+    return { kind: 'info', text: 'No merged worktrees to delete' };
   }
   const lines: string[] = [];
-  for (const p of removed.slice(0, PRUNE_LIST_MAX)) lines.push(`Removed ${visible(p)}`);
-  if (removed.length > PRUNE_LIST_MAX) lines.push(`… and ${removed.length - PRUNE_LIST_MAX} more removed`);
+  for (const p of removed.slice(0, PRUNE_LIST_MAX)) lines.push(`Deleted ${visible(p)}`);
+  if (removed.length > PRUNE_LIST_MAX) lines.push(`… and ${removed.length - PRUNE_LIST_MAX} more deleted`);
   for (const k of kept.slice(0, PRUNE_LIST_MAX)) {
-    lines.push(`Kept ${visible(k.path)}: ${truncate(cleanText(k.reason || 'no reason given'), 200)}`);
+    lines.push(`Kept ${visible(k.path)} (${truncate(cleanText(k.reason || 'no reason given'), 200)})`);
   }
   if (kept.length > PRUNE_LIST_MAX) lines.push(`… and ${kept.length - PRUNE_LIST_MAX} more kept`);
   return {
     kind: removed.length > 0 ? 'success' : 'info',
-    text: `Removed ${plural(removed.length, 'finished task folder')}; kept ${kept.length}`,
+    text: `Deleted ${plural(removed.length, 'worktree')}. Kept ${kept.length}.`,
     detail: lines.join('\n'),
     // Kept worktrees hold uncommitted work: the reasons stay until dismissed.
     timeoutMs: kept.length > 0 ? 0 : 8000,
@@ -59,20 +59,20 @@ export async function reindexGraph(ctx: AppContext): Promise<void> {
   if (ctx.store.select('ui').indexing) return;
   ctx.store.patch('ui', { indexing: true });
   try {
-    await ctx.act('Reindex the code graph', () => ctx.api.graphReindex(), 'The code graph is up to date');
+    await ctx.act('Couldn’t reindex the code graph', () => ctx.api.graphReindex(), 'Code graph rebuilt');
   } finally {
     ctx.store.patch('ui', { indexing: false });
   }
 }
 
 export async function pruneWorktrees(ctx: AppContext): Promise<void> {
-  const r = await ctx.act('Clean up finished task folders', () => ctx.api.pruneWorktrees());
+  const r = await ctx.act('Couldn’t delete merged worktrees', () => ctx.api.pruneWorktrees());
   if (r) ctx.toast(pruneToast(r));
 }
 
 export const STOP_FRIDAY_BODY = [
-  'Friday stops for this project. Agents it started disconnect; their work stays in the task folders.',
-  'This page cannot reach Friday until you open it again from its shortcut or the desktop app.',
+  'Friday stops for this project. Agents it started disconnect. Their changes stay in the worktrees.',
+  'This page can’t reach Friday until you open it again from its shortcut or the desktop app.',
 ];
 
 export async function stopFriday(ctx: AppContext): Promise<void> {
@@ -83,7 +83,7 @@ export async function stopFriday(ctx: AppContext): Promise<void> {
     danger: true,
   });
   if (!ok) return;
-  await ctx.act('Stop Friday', () => ctx.api.stopDaemon(), 'Friday is stopping');
+  await ctx.act('Couldn’t stop Friday', () => ctx.api.stopDaemon(), 'Friday is stopping');
 }
 
 export function coreCommands(): Command[] {
@@ -108,7 +108,7 @@ export function coreCommands(): Command[] {
     },
     {
       id: 'halt',
-      label: 'Halt Friday…',
+      label: 'Stop all agents…',
       keywords: ['emergency', 'abort', 'stop all', 'kill switch'],
       available: (c) => isConnected(c),
       run: (c) => openHalt(c),
@@ -128,8 +128,8 @@ export function coreCommands(): Command[] {
     },
     {
       id: 'memory',
-      // One drawer, one name: the drawer's own title (the review's rename; "memory bank" stays a keyword).
-      label: 'Project memory',
+      // One drawer, one name: the drawer's own title (docs/WORDING.md; "memory bank" stays a keyword).
+      label: 'Memory',
       keywords: ['memories', 'decisions', 'knowledge', 'memory bank'],
       run: (c) => openDrawer(c, { kind: 'memory' }),
     },
@@ -141,7 +141,7 @@ export function coreCommands(): Command[] {
     },
     {
       id: 'reindex-graph',
-      label: 'Reindex the code graph',
+      label: 'Reindex code graph',
       keywords: ['rebuild graph', 'recompile', 'index'],
       available: (c) => isConnected(c) && !c.store.select('ui').indexing,
       show: 'typed',
@@ -149,7 +149,7 @@ export function coreCommands(): Command[] {
     },
     {
       id: 'prune-worktrees',
-      label: 'Clean up finished task folders',
+      label: 'Delete merged worktrees',
       keywords: ['prune', 'clean worktrees', 'remove worktrees', 'tidy'],
       available: (c) => isConnected(c),
       show: 'typed',
@@ -163,7 +163,7 @@ export function coreCommands(): Command[] {
       available: (c) => !!c.platform.desktop,
       run: async (c) => {
         const shell = c.platform.desktop;
-        if (shell) await c.act('Open another project', () => shell.openProject());
+        if (shell) await c.act('Couldn’t open another project', () => shell.openProject());
       },
     },
     {

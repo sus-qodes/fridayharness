@@ -5,7 +5,7 @@
  * 2. a middle DOM layer of node cards, placed with `transform: translate` inside one world layer
  *    that carries the camera; cards off screen are culled (`content-visibility: hidden`);
  * 3. a top overlay: the zoom toolbar (Fit, −, 100 %, +, a *Finished goals* toggle and, once a card
- *    was dragged, *Tidy*) and the minimap, shown only while some card lies outside the view.
+ *    was dragged, *Reset layout*) and the minimap, shown only while some card lies outside the view.
  *
  * Wheel and pinch zoom around the cursor, dragging empty space or the middle button pans, `F`, `+`
  * and `−` fit and zoom (not while typing). The draw loop runs only while the view moves, a fit
@@ -125,12 +125,12 @@ function lineStats(s: { added: number; removed: number } | undefined): { added: 
   return s ? { added: s.added, removed: s.removed } : null;
 }
 
-/** True once a card was dragged by hand: the toolbar's *Tidy* and the palette's reset apply. */
+/** True once a card was dragged by hand: the toolbar's and the palette's *Reset layout* apply. */
 export function hasMovedCards(ctx: Pick<AppContext, 'store'>): boolean {
   return Object.keys(ctx.store.select('prefs').positions).length > 0;
 }
 
-/** Puts every moved card back where Friday lays it out (the toolbar's *Tidy*, the palette's reset). */
+/** Puts every moved card back where Friday lays it out (*Reset layout* in the toolbar and the palette). */
 export function resetMovedCards(ctx: Pick<AppContext, 'store'>): void {
   ctx.store.patch('prefs', { positions: {} });
 }
@@ -175,8 +175,8 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
   const empty = h('div', { class: 'cv-empty', role: 'status', hidden: true });
   const pct = button('100%', () => resetZoom(), {
     class: 'btn btn-ghost cv-zoom-pct',
-    ariaLabel: 'Zoom level; press to reset to 100 percent',
-    title: 'Reset the zoom to 100 %',
+    ariaLabel: 'Zoom level. Select to reset to 100 percent.',
+    title: 'Reset zoom to 100%',
     dataset: { action: 'zoom-reset' },
   });
   // The board filter and the layout reset live beside the zoom, where the board is (review M9k);
@@ -193,20 +193,24 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
       dataset: { action: 'finished-goals' },
     },
   );
-  const tidy = button([nodeIcon('layers'), h('span', { class: 'cv-btn-label' }, 'Tidy')], () => resetMovedCards(ctx), {
-    class: 'btn btn-ghost cv-tidy',
-    ariaLabel: 'Tidy',
-    title: 'Put the cards you moved back where Friday lays them out',
-    dataset: { action: 'tidy' },
-    hidden: true,
-  });
+  const tidy = button(
+    [nodeIcon('layers'), h('span', { class: 'cv-btn-label' }, 'Reset layout')],
+    () => resetMovedCards(ctx),
+    {
+      class: 'btn btn-ghost cv-tidy',
+      ariaLabel: 'Reset layout',
+      title: 'Move the cards you dragged back to Friday’s layout',
+      dataset: { action: 'tidy' },
+      hidden: true,
+    },
+  );
   const toolbar = h(
     'div',
     { class: ['cv-toolbar', 'glass-panel'], role: 'toolbar', aria: { label: 'View' } },
     button(icon('fit'), () => fit(true), {
       class: 'btn btn-ghost btn-icon',
-      ariaLabel: 'Fit everything (F)',
-      title: 'Fit everything (F)',
+      ariaLabel: 'Zoom to fit (F)',
+      title: 'Zoom to fit (F)',
       dataset: { action: 'fit' },
     }),
     button(icon('zoomOut'), () => zoomOut(), {
@@ -251,7 +255,7 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
       class: 'cv-stage',
       role: 'region',
       tabIndex: 0,
-      aria: { label: 'Studio canvas', roledescription: 'canvas' },
+      aria: { label: 'Friday Canvas', roledescription: 'canvas' },
     },
     grid,
     world,
@@ -363,8 +367,8 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
     const prefs = store.select('prefs');
     finishedToggle.setAttribute('aria-pressed', String(prefs.showFinished));
     finishedToggle.title = prefs.showFinished
-      ? 'Finished goals are shown; press to hide them'
-      : 'Finished goals are hidden; press to show them';
+      ? 'Finished goals are shown. Select to hide them.'
+      : 'Finished goals are hidden. Select to show them.';
     tidy.hidden = !hasMovedCards(ctx);
   }
 
@@ -496,13 +500,13 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
     let text: string | null = null;
     let hint: string | null = null;
     if (!snap) {
-      text = "Waiting for Friday's board…";
+      text = 'Waiting for Friday…';
     } else if (board.empty) {
       const hiddenFinished = !store.select('prefs').showFinished && snap.goals.length > 0;
-      text = hiddenFinished ? 'Only finished goals, and they are hidden' : 'Nothing on the board yet';
+      text = hiddenFinished ? 'All goals are finished and hidden' : 'No goals yet';
       hint = hiddenFinished
         ? 'Turn on "Finished goals" in the toolbar at the bottom right to see them.'
-        : 'Create a goal with New goal, or ask in Chat. Friday starts the worker a task needs by itself.';
+        : 'Create a goal with New goal, or ask in Chat. Friday starts the agent each task needs.';
     }
     empty.hidden = text === null;
     if (text !== null)
@@ -843,7 +847,7 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
   const popKeys = ctx.keys.push({
     name: 'canvas',
     bindings: [
-      { key: 'f', run: () => fit(true), description: 'Fit everything' },
+      { key: 'f', run: () => fit(true), description: 'Zoom to fit' },
       { key: '+', shift: true, run: () => zoomIn(), description: 'Zoom in' },
       { key: '+', run: () => zoomIn() },
       { key: '=', run: () => zoomIn() },
@@ -961,14 +965,14 @@ export function mountStudio(ctx: AppContext, container: HTMLElement): StudioHand
 
 /**
  * Palette commands of the canvas (plan §7.6): fit, zoom in, zoom out, and resetting moved cards
- * (the toolbar's *Tidy*, by its older name). Where the palette offers each is declared here, with
+ * (the toolbar's *Reset layout*, by the same name). Where the palette offers each is declared here, with
  * the command (review §4): zooming left the palette for the toolbar, the wheel and the keys, and
  * the reset shows only when typed.
  */
 export function registerCanvasCommands(ctx: AppContext): void {
   ctx.registry.command({
     id: 'fit',
-    label: 'Fit everything',
+    label: 'Zoom to fit',
     keywords: ['view', 'canvas', 'zoom', 'all', 'overview'],
     available: () => current !== null,
     run: () => current?.fit(true),
@@ -991,7 +995,7 @@ export function registerCanvasCommands(ctx: AppContext): void {
   });
   ctx.registry.command({
     id: 'reset-layout',
-    label: 'Reset moved cards',
+    label: 'Reset layout',
     keywords: ['layout', 'positions', 'arrange', 'canvas', 'tidy'],
     available: (c) => hasMovedCards(c),
     show: 'typed',

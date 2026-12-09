@@ -91,31 +91,31 @@ describe('landing', () => {
     await flush();
     expect(ctx.transport.calls[0]?.path).toContain(`/goals/${GID}/diff?stat=1`);
     const text = m.el.textContent ?? '';
-    expect(text).toContain(`Ready to land: friday/goal-${GID}`);
-    expect(text).toContain('2 commits ahead of your own branch');
+    expect(text).toContain(`Ready to merge: friday/goal-${GID}`);
+    expect(text).toContain('2 commits ahead of your branch');
     expect(text).toContain('abcdef0123');
     expect(text).toContain('+42');
     expect(text).toContain('−3');
     // Land is the way; doing it by hand is folded away, and nothing says Friday never merges.
-    expect(text).toContain('Land merges the goal into the branch your folder is on');
+    expect(text).toContain('Merging brings the goal into the branch your folder is on');
     expect(text).not.toContain('Friday never merges');
     const fold = m.el.querySelector('details.pn-fold');
-    expect(fold?.querySelector('summary')?.textContent).toBe('Merge it yourself instead');
+    expect(fold?.querySelector('summary')?.textContent).toBe('Merge manually instead');
     expect(fold?.hasAttribute('open')).toBe(false);
     expect(fold?.textContent).toContain('Merge Branch…');
-    buttonBy(m.el, 'Copy the merge command').click();
-    buttonBy(m.el, 'Copy the branch name').click();
+    buttonBy(m.el, 'Copy merge command').click();
+    buttonBy(m.el, 'Copy branch name').click();
     await flush();
     expect(copied).toEqual([`git merge friday/goal-${GID}`, `friday/goal-${GID}`]);
     expect(closed).toBe(0);
-    buttonBy(m.el, 'Open the full goal diff').click();
+    buttonBy(m.el, 'View full diff').click();
     // The dialog closes first: a drawer under it would take no input (review R3).
     expect(closed).toBe(1);
     expect(ctx.store.select('ui').drawer).toEqual({
       kind: 'diff',
       id: GID,
       tab: 'goal',
-      back: { modal: { kind: 'land', id: GID }, label: 'Back to landing' },
+      back: { modal: { kind: 'land', id: GID }, label: 'Back to merge' },
     });
     m.destroy();
   });
@@ -137,8 +137,8 @@ describe('landing', () => {
     const ctx = makeContext({ answers: { [`GET /goals/${GID}/diff`]: diff({ branch: `friday/goal-${ZW}x` }) } });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(buttonBy(m.el, 'Copy the branch name').disabled).toBe(true);
-    expect(buttonBy(m.el, 'Copy the merge command').disabled).toBe(true);
+    expect(buttonBy(m.el, 'Copy branch name').disabled).toBe(true);
+    expect(buttonBy(m.el, 'Copy merge command').disabled).toBe(true);
     expect(m.el.textContent).toContain('⟨U+200B⟩');
     m.destroy();
   });
@@ -160,22 +160,22 @@ describe('landing', () => {
       answers: { [`GET /goals/${GID}/diff`]: diff(), [`GET /goals/${GID}`]: { summary } },
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
-    expect(m.el.textContent).toContain('Reading what Friday did…');
+    expect(m.el.textContent).toContain('Loading summary…');
     await flush();
     // The diff, which the dialog is for, is asked first.
     expect(ctx.transport.calls.map((c) => c.path.split('?')[0]?.split('/').at(-1))).toEqual(['diff', GID, 'land']);
     const dl = m.el.querySelector('dl[data-role="did"]') as HTMLElement;
     const dds = Array.from(dl.querySelectorAll('dd'));
     expect(Array.from(dl.querySelectorAll('dt')).map((dt, i) => [dt.textContent, dds[i]?.textContent])).toEqual([
-      ['Tasks that passed their checks', '3 of 3'],
-      ['Work the checks sent back', '1, redone'],
+      ['Tasks that passed checks', '3 of 3'],
+      ['Attempts that failed checks', '1, retried'],
       ['Times an agent asked you', '2'],
-      ['Actions Friday stopped', 'none'],
-      ['Agents that stopped midway', '1, picked up again'],
-      ['What the agents used', '184k tokens, $0.42 (from 2 of 3 tries)'],
+      ['Actions Friday denied', 'None'],
+      ['Agents interrupted', '1, resumed'],
+      ['Agent usage', '184k tokens, $0.42 (from 2 of 3 attempts)'],
       ['Planning', '1 call, $0.03'],
     ]);
-    expect(m.el.textContent).toContain('What Friday did');
+    expect(m.el.querySelector('.pn-section .section-title')?.textContent).toBe('Summary');
     m.destroy();
   });
 
@@ -183,7 +183,7 @@ describe('landing', () => {
     const nothing = makeContext({ answers: { [`GET /goals/${GID}/diff`]: diff() } });
     const m1 = landModal(nothing, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m1.el.textContent).toContain('Nothing on record for this goal yet.');
+    expect(m1.el.textContent).toContain('No activity recorded for this goal yet.');
     m1.destroy();
     const failing = makeContext({
       answers: {
@@ -195,7 +195,7 @@ describe('landing', () => {
     });
     const m2 = landModal(failing, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m2.el.textContent).toContain(`Could not read what Friday did: ${HOSTILE}`);
+    expect(m2.el.textContent).toContain(`Couldn’t load the summary. ${HOSTILE}`);
     expect(m2.el.querySelector('img')).toBeNull();
     m2.destroy();
   });
@@ -211,8 +211,8 @@ describe('landing', () => {
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain('This goal is active; it is ready to land once it is completed.');
-    expect(m.el.textContent).toContain('Could not read the goal branch: no goal branch');
+    expect(m.el.textContent).toContain('This goal is in progress. It can be merged once it’s done.');
+    expect(m.el.textContent).toContain('Couldn’t read the goal branch. No goal branch');
     m.destroy();
   });
 
@@ -250,12 +250,12 @@ describe('landing', () => {
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
     expect(m.el.textContent).toContain('antigravity-1 is working in your project folder right now');
-    const go = buttonBy(m.el, 'Land into main anyway');
+    const go = buttonBy(m.el, 'Merge into main anyway');
     ctx.confirmAnswer = true;
     go.click();
     await flush();
     // The page's own question (a browser) says it again, and the button says what it does.
-    expect(ctx.confirms.at(-1)?.confirmLabel).toBe('Land anyway');
+    expect(ctx.confirms.at(-1)?.confirmLabel).toBe('Merge anyway');
     expect(String(ctx.confirms.at(-1)?.body)).toContain('antigravity-1 is working in your project folder');
     expect(ctx.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(1);
     m.destroy();
@@ -272,11 +272,11 @@ describe('landing', () => {
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain('The folders the tasks worked in are no longer needed.');
-    buttonBy(m.el, 'Clean up finished task folders').click();
+    expect(m.el.textContent).toContain('The worktrees the tasks ran in are no longer needed.');
+    buttonBy(m.el, 'Delete merged worktrees').click();
     await flush();
     expect(ctx.transport.to('POST', '/worktrees/prune')).toHaveLength(1);
-    expect(ctx.toasts.at(-1)?.text).toBe('Removed 1 finished task folder; kept 0');
+    expect(ctx.toasts.at(-1)?.text).toBe('Deleted 1 worktree. Kept 0.');
     m.destroy();
     // A goal still to land has nothing to clean up yet.
     const before = makeContext({
@@ -285,7 +285,7 @@ describe('landing', () => {
     });
     const m2 = landModal(before, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(() => buttonBy(m2.el, 'Clean up finished task folders')).toThrow();
+    expect(() => buttonBy(m2.el, 'Delete merged worktrees')).toThrow();
     m2.destroy();
   });
 
@@ -306,24 +306,24 @@ describe('landing', () => {
     await flush();
     // Saying no changes nothing.
     ctx.confirmAnswer = false;
-    buttonBy(m.el, 'Land into main').click();
+    buttonBy(m.el, 'Merge into main').click();
     await flush();
-    expect(ctx.confirms[0]?.title).toBe('Land this goal?');
+    expect(ctx.confirms[0]?.title).toBe('Merge into main?');
     expect([ctx.confirms[0]?.body].flat().join(' ')).toContain(
       `into main, the branch your project folder has checked out`,
     );
     expect(ctx.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(0);
     ctx.confirmAnswer = true;
-    buttonBy(m.el, 'Land into main').click();
+    buttonBy(m.el, 'Merge into main').click();
     await flush();
     expect(ctx.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(1);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Landed into main (fast-forward)' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Merged into main (fast-forward). Not pushed yet.' });
     // The plan is read again: nothing is left to land.
-    expect(m.el.textContent).toContain("The goal's work is on main.");
-    expect(m.el.textContent).toContain(`Landed: ${goalBranch(GID)}`);
-    expect(() => buttonBy(m.el, 'Land into main')).toThrow();
+    expect(m.el.textContent).toContain('Merged into main. Not pushed yet.');
+    expect(m.el.textContent).toContain(`Merged: ${goalBranch(GID)}`);
+    expect(() => buttonBy(m.el, 'Merge into main')).toThrow();
     // Once landed, the folders of the finished tasks can go, from here (2026-11-17).
-    expect(() => buttonBy(m.el, 'Clean up finished task folders')).not.toThrow();
+    expect(() => buttonBy(m.el, 'Delete merged worktrees')).not.toThrow();
     expect(ctx.refreshes).toBe(1);
     m.destroy();
   });
@@ -342,7 +342,7 @@ describe('landing', () => {
     (ctx as { platform: unknown }).platform = { ...ctx.platform, kind: 'tauri', desktop: {} };
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    buttonBy(m.el, 'Land into main').click();
+    buttonBy(m.el, 'Merge into main').click();
     await flush();
     expect(ctx.confirms).toHaveLength(0);
     const err = m.el.querySelector('.pn-land-now [role="alert"]') as HTMLElement;
@@ -350,8 +350,8 @@ describe('landing', () => {
     expect(err.textContent).toContain('change the same lines. Nothing was changed');
     expect(m.el.querySelector('img')).toBeNull();
     // Still offered: the person can merge by hand, or try again.
-    expect(buttonBy(m.el, 'Land into main').disabled).toBe(false);
-    expect(m.el.querySelector('details.pn-fold summary')?.textContent).toBe('Merge it yourself instead');
+    expect(buttonBy(m.el, 'Merge into main').disabled).toBe(false);
+    expect(m.el.querySelector('details.pn-fold summary')?.textContent).toBe('Merge manually instead');
     m.destroy();
   });
 
@@ -368,8 +368,8 @@ describe('landing', () => {
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(buttonBy(m.el, 'Land into main').disabled).toBe(true);
-    expect(m.el.textContent).toContain('Not yet: these files have changes that are not committed');
+    expect(buttonBy(m.el, 'Merge into main').disabled).toBe(true);
+    expect(m.el.textContent).toContain('Can’t merge yet. These files have changes that are not committed');
     const files = [...m.el.querySelectorAll('[data-role="land-files"] li')].map((li) => li.textContent);
     expect(files).toHaveLength(2);
     expect(files[0]).toBe('src/a.ts');
@@ -378,10 +378,10 @@ describe('landing', () => {
     expect(files[1]).not.toContain('\u202E');
     // The person committed them: the same dialog now lands.
     plan = planOf();
-    buttonBy(m.el, 'Check again').click();
+    buttonBy(m.el, 'Refresh').click();
     await flush();
-    expect(buttonBy(m.el, 'Land into main').disabled).toBe(false);
-    expect(m.el.textContent).not.toContain('Not yet');
+    expect(buttonBy(m.el, 'Merge into main').disabled).toBe(false);
+    expect(m.el.textContent).not.toContain('Can’t merge yet');
     m.destroy();
   });
 
@@ -411,14 +411,14 @@ describe('landing', () => {
     await flush();
     const text = m.el.textContent ?? '';
     expect(text).toContain('Already in your project folder');
-    expect(text).toContain('There is no branch to land: review the changes and commit them.');
-    expect(text).toContain('Not committed yet in your project folder');
+    expect(text).toContain('There’s no branch to merge. Review the changes and commit them.');
+    expect(text).toContain('Uncommitted changes in your project folder');
     expect([...m.el.querySelectorAll('[data-role="land-files"] li')].map((li) => li.textContent)).toEqual(['src/a.ts']);
     // Nothing to merge: no Land button, no merge steps.
-    expect(() => buttonBy(m.el, /^Land into/)).toThrow();
+    expect(() => buttonBy(m.el, /^Merge into/)).toThrow();
     expect(text).not.toContain('git merge');
     expect(text).toContain('the goal has no branch yet');
-    buttonBy(m.el, 'Open the folder in VS Code').click();
+    buttonBy(m.el, 'Open in VS Code').click();
     expect(opened).toEqual(['C:/demo/shop']);
     m.destroy();
   });
@@ -434,12 +434,12 @@ describe('landing', () => {
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain("The goal's work is on main.");
-    expect(m.el.textContent).toContain('Nothing is pushed');
-    expect(m.el.textContent).toContain('that part is already in the folder and is not on this branch');
+    expect(m.el.textContent).toContain('Merged into main. Not pushed yet.');
+    expect(m.el.textContent).toContain('Not pushed yet');
+    expect(m.el.textContent).toContain('Those changes are already in the folder and aren’t on this branch');
     // Friday records it when it reads the plan (2026-11-18): there is no button to mark it, and no
     // way to merge it by hand is offered for work already merged.
-    expect(() => buttonBy(m.el, 'Mark as landed')).toThrow();
+    expect(() => buttonBy(m.el, 'Mark as merged')).toThrow();
     expect(m.el.querySelector('details.pn-fold')).toBeNull();
     expect(ctx.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(0);
     m.destroy();
@@ -458,9 +458,9 @@ describe('landing', () => {
       m.destroy();
       return m.title;
     };
-    expect(title(null)).toBe('Land this goal');
-    expect(title({ work: 'branch', landed: null })).toBe('Land this goal');
-    expect(title({ work: 'branch', landed: { into: 'main', at: '2026-11-18T10:00:00.000Z' } })).toBe('Landed');
+    expect(title(null)).toBe('Merge');
+    expect(title({ work: 'branch', landed: null })).toBe('Merge');
+    expect(title({ work: 'branch', landed: { into: 'main', at: '2026-11-18T10:00:00.000Z' } })).toBe('Merged');
     expect(title({ work: 'folder', landed: null })).toBe('Review and commit');
   });
 
@@ -472,7 +472,7 @@ describe('landing', () => {
     });
     const m1 = landModal(old, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    buttonBy(m1.el, 'Land into my branch').click();
+    buttonBy(m1.el, 'Merge into current branch').click();
     await flush();
     expect(old.confirms).toHaveLength(1);
     expect(old.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(1);
@@ -488,8 +488,8 @@ describe('landing', () => {
     });
     const m2 = landModal(failing, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(buttonBy(m2.el, 'Land into my branch').disabled).toBe(true);
-    expect(m2.el.textContent).toContain('Friday could not say what landing would do: git is not installed');
+    expect(buttonBy(m2.el, 'Merge into current branch').disabled).toBe(true);
+    expect(m2.el.textContent).toContain('Friday couldn’t check what merging would do. Git is not installed');
     m2.destroy();
   });
 
@@ -514,12 +514,12 @@ describe('landing', () => {
 
     it('says whose the files are, as far as the records know', () => {
       expect(whoseWords({ count: 32, left: 32, left_by: ['antigravity-1'], working: [] })).toBe(
-        'antigravity-1 left them in your folder while working on this goal. That work was finished elsewhere, so the goal already has the finished versions.',
+        'antigravity-1 left them in your folder while working on this goal. The task was finished elsewhere, so the goal already has the finished versions.',
       );
       expect(whoseWords({ count: 5, left: 2, left_by: ['antigravity-1', 'claude-vscode'], working: [] })).toBe(
-        'antigravity-1 and claude-vscode left 2 of them in your folder while working on this goal. The rest may be changes of your own.',
+        'antigravity-1 and claude-vscode left 2 of them in your folder while working on this goal. The rest may be your own changes.',
       );
-      expect(whoseWords({ count: 1, left: 0, left_by: [], working: [] })).toBe('It may be a change of your own.');
+      expect(whoseWords({ count: 1, left: 0, left_by: [], working: [] })).toBe('It may be your own change.');
       // A hostile agent name is shown with its hidden character visible.
       expect(whoseWords({ count: 2, left: 2, left_by: [`x${BIDI}`], working: [] })).toContain('⟨U+202E⟩');
     });
@@ -541,36 +541,36 @@ describe('landing', () => {
       await flush();
       const text = () => m.el.textContent ?? '';
       // What is in the way, in a person's words: not "commit them or set them aside first".
-      expect(text()).toContain('32 files in your project folder have changes that were never committed');
-      expect(text()).not.toContain('Not yet:');
+      expect(text()).toContain('32 files in your project folder have uncommitted changes');
+      expect(text()).not.toContain('Can’t merge yet');
       expect(text()).toContain('antigravity-1 left them in your folder while working on this goal');
-      expect(text()).toContain('If the landing fails, they are written back and nothing changes.');
+      expect(text()).toContain('If the merge fails, they’re written back and nothing changes.');
       // The plan lists some of them; the rest are counted.
       const files = [...m.el.querySelectorAll('[data-role="land-files"] li')].map((li) => li.textContent);
       expect(files).toEqual(['src/a.ts', 'src/b.ts', 'and 30 more']);
 
-      const go = buttonBy(m.el, 'Set them aside and land into main');
+      const go = buttonBy(m.el, 'Set aside and merge into main');
       expect(go.disabled).toBe(false);
       ctx.confirmAnswer = false;
       go.click();
       await flush();
-      expect(ctx.confirms[0]?.title).toBe('Set the files aside and land this goal?');
+      expect(ctx.confirms[0]?.title).toBe('Set files aside and merge?');
       expect([ctx.confirms[0]?.body].flat().join(' ')).toContain('keeps a copy of 32 files exactly as they are now');
       expect(ctx.transport.to('POST', `/goals/${GID}/land/set-aside`)).toHaveLength(0);
       ctx.confirmAnswer = true;
-      buttonBy(m.el, 'Set them aside and land into main').click();
+      buttonBy(m.el, 'Set aside and merge into main').click();
       await flush();
       expect(ctx.transport.to('POST', `/goals/${GID}/land/set-aside`)).toHaveLength(1);
       // Never the plain landing, which would only refuse again.
       expect(ctx.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(0);
       expect(ctx.toasts.at(-1)).toEqual({
         kind: 'success',
-        text: 'Landed into main (fast-forward). 32 files set aside',
+        text: 'Merged into main (fast-forward). Not pushed yet. 32 files set aside.',
       });
       // Landed, and the way back is right there.
-      expect(text()).toContain("The goal's work is on main.");
-      expect(text()).toContain('32 files were set aside when this goal landed');
-      expect(() => buttonBy(m.el, 'Put them back')).not.toThrow();
+      expect(text()).toContain('Merged into main. Not pushed yet.');
+      expect(text()).toContain('32 files were set aside when this goal was merged');
+      expect(() => buttonBy(m.el, 'Restore files')).not.toThrow();
       m.destroy();
     });
 
@@ -584,7 +584,7 @@ describe('landing', () => {
       });
       const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
       await flush();
-      expect(buttonBy(m.el, 'Set it aside and land into main').disabled).toBe(true);
+      expect(buttonBy(m.el, 'Set aside and merge into main').disabled).toBe(true);
       expect(m.el.textContent).toContain('claude-vscode is working on some of them in your folder right now');
       m.destroy();
     });
@@ -610,26 +610,26 @@ describe('landing', () => {
       await flush();
       // The files are listed when asked for.
       expect(m.el.querySelector('[data-role="land-aside"] [data-role="land-files"]')).toBeNull();
-      buttonBy(m.el, 'Show the files').click();
+      buttonBy(m.el, 'Show files').click();
       const shown = [...m.el.querySelectorAll('[data-role="land-aside"] [data-role="land-files"] li')];
       expect(shown.map((li) => li.textContent)).toEqual(['src/a.ts', 'src/b.ts', 'and 30 more']);
 
       ctx.confirmAnswer = false;
-      buttonBy(m.el, 'Put them back').click();
+      buttonBy(m.el, 'Restore files').click();
       await flush();
-      expect(ctx.confirms.at(-1)?.title).toBe('Put the set-aside files back?');
-      expect([ctx.confirms.at(-1)?.body].flat().join(' ')).toContain('over the landed versions in your project folder');
+      expect(ctx.confirms.at(-1)?.title).toBe('Restore the set-aside files?');
+      expect([ctx.confirms.at(-1)?.body].flat().join(' ')).toContain('over the merged versions in your project folder');
       expect(ctx.transport.to('POST', `/goals/${GID}/set-aside/restore`)).toHaveLength(0);
       ctx.confirmAnswer = true;
-      buttonBy(m.el, 'Put them back').click();
+      buttonBy(m.el, 'Restore files').click();
       await flush();
       expect(ctx.transport.to('POST', `/goals/${GID}/set-aside/restore`)).toHaveLength(1);
-      expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Put back 1 file' });
+      expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Restored 1 file' });
       expect(m.el.textContent).toContain(
-        '1 file was left as it is (changed since the landing, or open in another program): src/b.ts',
+        '1 file was left as it is (changed since the merge, or open in another program): src/b.ts',
       );
       // What is still kept is still offered.
-      expect(m.el.textContent).toContain('1 file was set aside when this goal landed');
+      expect(m.el.textContent).toContain('1 file was set aside when this goal was merged');
       m.destroy();
     });
 
@@ -647,7 +647,7 @@ describe('landing', () => {
       });
       const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
       await flush();
-      expect(m.el.textContent).toContain('Not yet: the project folder has staged changes');
+      expect(m.el.textContent).toContain('Can’t merge yet. The project folder has staged changes');
       expect([...m.el.querySelectorAll('button')].some((b) => /aside/i.test(b.textContent ?? ''))).toBe(false);
       m.destroy();
     });

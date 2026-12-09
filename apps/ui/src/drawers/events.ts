@@ -4,8 +4,9 @@
  * string from an event passes `cleanText` and is cut short: payloads are written by agents too.
  */
 import type { DomainEvent } from '@friday/protocol';
+import { agentName } from '../model/agent-names.js';
 import { capabilityWords } from '../model/capability-words.js';
-import { statusLook, TASK_STATUS, WAITING_REASON } from '../model/status.js';
+import { CHECK_WORDS, statusLook, TASK_STATUS, WAITING_REASON, wordsFor } from '../model/status.js';
 import { cleanText, humanize, shortId, truncate } from '../ui/format.js';
 
 export const HISTORY_PAGE = 100;
@@ -35,18 +36,28 @@ function clip(v: unknown, max = 200): string {
   return truncate(cleanText(String(v)).replace(/\s+/g, ' ').trim(), max);
 }
 
-/** Who did it, in words: "you" for the local human, "Friday" for the system. */
-export function actorLabel(actor: { kind?: string; id?: string } | null | undefined): string {
+/** What of the board names an agent. */
+type NamesBoard = Parameters<typeof agentName>[0];
+
+/**
+ * Who did it, in words: "you" for the local human, "Friday" for the system, an agent by the name
+ * every screen gives it ("Claude Code"). An agent or a session the board no longer knows is said by
+ * the start of its id, which is all the record has of it.
+ */
+export function actorLabel(actor: { kind?: string; id?: string } | null | undefined, board?: NamesBoard): string {
   if (!actor) return 'Friday';
+  const agents = board?.agents ?? [];
   switch (actor.kind) {
     case 'human':
-      return actor.id === 'local-operator' ? 'you' : `human ${clip(actor.id ?? '', 40)}`;
+      return actor.id === 'local-operator' ? 'you' : `user ${clip(actor.id ?? '', 40)}`;
     case 'agent':
-      return `agent ${shortId(actor.id)}`;
+      return agentName(board, agents.find((a) => a.agent_id === actor.id)?.agent_key) ?? `agent ${shortId(actor.id)}`;
     case 'harness':
-      return `session ${shortId(actor.id)}`;
+      return (
+        agentName(board, agents.find((a) => a.harness_id === actor.id)?.agent_key) ?? `session ${shortId(actor.id)}`
+      );
     case 'master_brain':
-      return 'Friday’s planner';
+      return 'planning model';
     default:
       return 'Friday';
   }
@@ -54,55 +65,55 @@ export function actorLabel(actor: { kind?: string; id?: string } | null | undefi
 
 const LABELS: Record<string, string> = {
   'task.created': 'Task created',
-  'task.ready': 'Ready to start',
-  'task.assigned': 'Given to an agent',
+  'task.ready': 'Queued',
+  'task.assigned': 'Assigned',
   'task.started': 'Agent started work',
   'task.waiting': 'Waiting',
   'task.resumed': 'Resumed',
-  'task.released': 'Let go by its agent',
-  'task.completion_claimed': 'The agent said it is done',
+  'task.released': 'Unassigned by its agent',
+  'task.completion_claimed': 'Agent finished',
   'task.verification_started': 'Checks started',
-  'task.verification_interrupted': 'Checks stopped before the end',
+  'task.verification_interrupted': 'Checks interrupted',
   'task.completed': 'Done',
   'task.failed': 'Checks failed',
-  'task.rework': 'Sent back to be redone',
-  'task.harness_lost': 'The agent stopped',
-  'task.cancelled': 'Cancelled',
-  'run.created': 'A try began',
-  'run.accepted': 'The agent took it',
-  'run.declined': 'The agent did not take it',
+  'task.rework': 'Changes requested',
+  'task.harness_lost': 'Interrupted',
+  'task.cancelled': 'Canceled',
+  'run.created': 'Attempt started',
+  'run.accepted': 'Agent accepted the task',
+  'run.declined': 'Agent declined the task',
   'run.suspended': 'Paused',
-  'run.resumed': 'Going again',
-  'run.ended': 'The try ended',
-  'run.workspace_ready': 'Task folder ready',
-  'run.baseline_recorded': 'Starting folder state recorded',
-  'run.rebound': 'Work brought into a task folder on this computer',
-  'run.session_noted': 'The agent’s session for this try is known',
+  'run.resumed': 'Resumed',
+  'run.ended': 'Attempt ended',
+  'run.workspace_ready': 'Worktree ready',
+  'run.baseline_recorded': 'Starting state of the worktree recorded',
+  'run.rebound': 'Changes brought into a worktree on this computer',
+  'run.session_noted': 'Agent session recorded for this attempt',
   'run.model_observed': 'Model in use',
   'verification.started': 'Checks started',
   'verification.check_completed': 'Check finished',
   'verification.finished': 'Checks finished',
-  'verification.interrupted': 'Checks stopped before the end',
-  'approval.requested': 'Asked for your permission',
-  'approval.decided': 'You decided',
-  'approval.revoked': 'Permission taken back',
-  'escalation.requested': 'A question for you',
-  'integration.completed': 'Merged into the goal',
-  'integration.conflicted': 'Clashed with other work',
-  'integration.failed': 'Could not merge',
+  'verification.interrupted': 'Checks interrupted',
+  'approval.requested': 'Approval requested',
+  'approval.decided': 'Approval decided',
+  'approval.revoked': 'Approval revoked',
+  'escalation.requested': 'Question for you',
+  'integration.completed': 'Merged into goal branch',
+  'integration.conflicted': 'Merge conflict',
+  'integration.failed': 'Merge failed',
   'integration.not_needed': 'Nothing to merge',
-  'recovery.performed': 'Given to another agent, or started again',
-  'worktree.allocated': 'Task folder created',
-  'worktree.released': 'Task folder no longer in use',
-  'worktree.removed': 'Task folder removed',
-  'file.reserved': 'File kept for this task',
-  'file.reservation_ended': 'File free again',
-  'routing.decided': 'Model chosen',
-  'routing.blocked': 'No model could be chosen',
-  'routing.violated': 'Ran on another model than chosen',
-  'context.compiled': 'Brief prepared for the agent',
+  'recovery.performed': 'Reassigned or restarted',
+  'worktree.allocated': 'Worktree created',
+  'worktree.released': 'Worktree no longer in use',
+  'worktree.removed': 'Worktree removed',
+  'file.reserved': 'File reserved for this task',
+  'file.reservation_ended': 'File reservation ended',
+  'routing.decided': 'Model selected',
+  'routing.blocked': 'Couldn’t select a model',
+  'routing.violated': 'Ran on a different model than selected',
+  'context.compiled': 'Context compiled for the agent',
   'communication.sent': 'Message sent',
-  'control.task_stopped': 'Stopped when you halted the work',
+  'control.task_stopped': 'Stopped when you stopped all agents',
 };
 
 const TONES: Record<string, EventTone> = {
@@ -125,9 +136,9 @@ const TONES: Record<string, EventTone> = {
 /** A decision on a request, and where it was made, in words (2026-11-19). */
 const DECIDED: Record<string, string> = {
   granted: 'allowed',
-  denied: 'refused',
-  expired: 'ran out',
-  revoked: 'taken back',
+  denied: 'denied',
+  expired: 'expired',
+  revoked: 'revoked',
 };
 const VIA: Record<string, string> = {
   ui: 'in the app',
@@ -140,7 +151,7 @@ const VIA: Record<string, string> = {
 const stateWords = (s: string) => (s in TASK_STATUS ? statusLook(s).label : humanize(s));
 
 /** The details worth one line, by event type, else the transition and reason. */
-function details(type: string, p: Payload): string[] {
+function details(type: string, p: Payload, board?: NamesBoard): string[] {
   const out: string[] = [];
   const transition = obj(p.transition);
   const from = str(transition.from);
@@ -148,7 +159,7 @@ function details(type: string, p: Payload): string[] {
   switch (type) {
     case 'task.assigned': {
       const key = str(p.agent_key) ?? str(obj(p.agent).agent_key);
-      if (key) out.push(`to ${clip(key, 64)}`);
+      if (key) out.push(`to ${agentName(board, key) ?? clip(key, 64)}`);
       break;
     }
     case 'task.waiting': {
@@ -163,7 +174,7 @@ function details(type: string, p: Payload): string[] {
     }
     case 'run.created': {
       const attempt = obj(p.run).attempt;
-      if (typeof attempt === 'number') out.push(`try ${attempt}`);
+      if (typeof attempt === 'number') out.push(`attempt ${attempt}`);
       break;
     }
     case 'verification.finished':
@@ -171,7 +182,7 @@ function details(type: string, p: Payload): string[] {
       const name = str(p.name) ?? str(obj(p.check).name);
       const status = str(p.status) ?? str(obj(p.check).status);
       if (name) out.push(clip(name, 60));
-      if (status) out.push(humanize(status).toLowerCase());
+      if (status) out.push(wordsFor(CHECK_WORDS, status).toLowerCase());
       const summary = str(p.summary);
       if (summary) out.push(clip(summary));
       break;
@@ -215,16 +226,16 @@ function details(type: string, p: Payload): string[] {
   return out;
 }
 
-/** One readable line for an event. */
-export function describeEvent(event: DomainEvent): EventLine {
+/** One readable line for an event; with the board, its agents are named as every screen names them. */
+export function describeEvent(event: DomainEvent, board?: NamesBoard): EventLine {
   const p = obj(event.payload);
   const label = LABELS[event.type] ?? humanize(event.type);
-  const parts = details(event.type, p);
+  const parts = details(event.type, p, board);
   return {
     sequence: event.sequence,
     at: event.occurred_at,
-    text: truncate(parts.length ? `${label}: ${parts.join(' · ')}` : label, 600),
-    actor: actorLabel(event.actor),
+    text: truncate([label, ...parts].join(' · '), 600),
+    actor: actorLabel(event.actor, board),
     tone:
       event.type === 'verification.finished'
         ? p.status === 'PASSED'

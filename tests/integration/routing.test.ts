@@ -603,7 +603,7 @@ describe('model routing', () => {
     const board = await td.operator.get<UiSnapshot>(td.operator.projectPath('/ui/snapshot'));
     expect(board.tasks.find((x) => x.task_id === t.task_id)?.why).toEqual({
       agent_key: 'codex-1',
-      agent: 'you gave it this task',
+      agent: 'you assigned it this task',
       model: 'openai/gpt-6.1-sol',
       model_reason: "Friday's choice for this kind of work",
     });

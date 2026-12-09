@@ -71,17 +71,17 @@ export function quotaBlock(b: HostBlockView): boolean {
 export function blockSentence(b: HostBlockView, now: Date = new Date()): string {
   const who = `${hostName(b.host)}${b.model ? ` (${visible(b.model)})` : ''}`;
   if (b.kind === 'sign_in') {
-    return `${who} is not signed in, so Friday gives it no work. Sign in to ${hostName(b.host)} (in its own app, or by running it once in a terminal), then say so here.`;
+    return `${who} isn’t signed in, so Friday doesn’t assign it tasks. Sign in to ${hostName(b.host)} in its own app, or by running it once in a terminal. Then select ${liftLabel(b)}.`;
   }
   const until = backAt(b.until, now);
-  const out = `is left out for now${until ? ` until ${until}` : ''}`;
-  if (quotaBlock(b)) return `${who} reached its quota and ${out}. Friday tries it again by itself.`;
-  return `${who} ${out}: it hit a limit or failed, and Friday tries it again by itself.`;
+  const out = `Friday won’t use it ${until ? `until ${until}` : 'for now'}`;
+  if (quotaBlock(b)) return `${who} reached its usage limit, so ${out}. Friday retries it automatically.`;
+  return `${who} hit a limit or failed, so ${out}. Friday retries it automatically.`;
 }
 
 /** What its button reads. */
 export function liftLabel(b: HostBlockView): string {
-  return b.kind === 'sign_in' ? 'I signed in: try again' : 'Try again now';
+  return b.kind === 'sign_in' ? 'Retry' : 'Retry now';
 }
 
 /**
@@ -90,6 +90,8 @@ export function liftLabel(b: HostBlockView): string {
  * project may have had no record of its own to end.
  */
 export function liftedWords(b: HostBlockView, answer: { pc_quota_lifted?: boolean } | null | undefined): string {
-  const tried = `${hostName(b.host)} is tried again with the next task`;
-  return answer?.pc_quota_lifted === true ? `${tried}; the quota stop this computer kept for it is lifted` : tried;
+  const tried = `Friday will retry ${hostName(b.host)} with the next task`;
+  return answer?.pc_quota_lifted === true
+    ? `${tried}, and the usage-limit block this computer kept for it is cleared`
+    : tried;
 }

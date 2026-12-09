@@ -5,8 +5,8 @@
  *
  * - **Ask** is selected for a new conversation and again after every send: typing in the chat never
  *   changes the project by itself. Do and Plan are chosen at the point of sending, each time.
- * - **Friday picks** who answers unless the person names an agent, a model or an effort for the
- *   next message; after the send it is Friday's pick again. The agents offered are the ones
+ * - **Auto**: Friday picks who answers unless the person names an agent, a model or an effort for
+ *   the next message; after the send it is Friday's pick again. The agents offered are the ones
  *   connected now, and the tools Friday can start by itself on this computer (the pick then names
  *   the tool, and Friday starts an agent of it when none is free).
  *   A plan takes no such choice (its tasks go to who suits each one, and Friday refuses a pick
@@ -21,6 +21,7 @@
 import type { AgentHost } from '@friday/protocol';
 import type { TurnSend } from '../api/client.js';
 import { LINE_MODES, type LineMode } from '../dock/quick-prompt.js';
+import { agentLabel } from '../model/agent-names.js';
 import { agentChoices } from '../model/board.js';
 import { hostName } from '../model/host-blocks.js';
 import { MODEL_HOSTS, type ModelInfo, modelLabel, usableModels } from '../model/models.js';
@@ -33,6 +34,7 @@ import { button, h, replace, setText } from '../ui/dom.js';
 import { truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { type ChatMemoryStore, TURN_TEXT_MAX } from './state.js';
+import { asSentence } from './words.js';
 
 export type Pick = NonNullable<TurnSend['pick']>;
 
@@ -40,12 +42,12 @@ const NO_PICK: Pick = { agent: null, model: null, effort: null };
 
 const PLACEHOLDER: Record<LineMode, string> = {
   ask: 'Ask a question…',
-  do: 'Say what to change…',
+  do: 'Describe a change…',
   plan: 'Describe a goal to plan…',
 };
 
 const EFFORTS: readonly Option<string>[] = [
-  { value: '', label: 'Friday picks' },
+  { value: '', label: 'Auto' },
   { value: 'low', label: 'Low' },
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' },
@@ -61,7 +63,7 @@ export interface ComposerOptions {
   memory: ChatMemoryStore;
   /** Sends the message; rejects with the daemon's error when it was not taken. */
   send: (body: TurnSend) => Promise<void>;
-  /** A goal was made for the plan editor ("Write the plan myself"): the Chat opens its conversation. */
+  /** A goal was made for the plan editor ("Write plan"): the Chat opens its conversation. */
   onGoal?: (goalId: string) => void;
 }
 
@@ -88,20 +90,26 @@ export function startableHosts(hosts: readonly AgentHost[] | null | undefined): 
   });
 }
 
-/** A pick's agent in words: a tool by its name, an agent by its key. */
-function agentWords(agent: string): string {
-  return MODEL_HOSTS.includes(agent) ? hostName(agent) : visible(agent);
+/** What of the board names an agent. */
+type NamesBoard = Parameters<typeof agentLabel>[0];
+
+/**
+ * A pick's agent in words: a product by its name, an agent by the name every screen gives it
+ * ("Claude Code 2"), and by its key only when the board no longer knows it.
+ */
+function agentWords(agent: string, board: NamesBoard): string {
+  return MODEL_HOSTS.includes(agent) ? hostName(agent) : agentLabel(board, agent, '');
 }
 
-function pickWords(pick: Pick, models: readonly ModelInfo[]): string {
+function pickWords(pick: Pick, models: readonly ModelInfo[], board: NamesBoard): string {
   const parts: string[] = [];
-  if (pick.agent) parts.push(truncate(agentWords(pick.agent), 32));
+  if (pick.agent) parts.push(truncate(agentWords(pick.agent, board), 32));
   if (pick.model) {
     const known = models.find((m) => m.id === pick.model);
     parts.push(truncate(visible(known ? modelLabel(known) : pick.model), 48));
   }
   if (pick.effort) parts.push(`${EFFORTS.find((e) => e.value === pick.effort)?.label ?? pick.effort} effort`);
-  return parts.length ? parts.join(' · ') : 'Friday picks';
+  return parts.length ? parts.join(' · ') : 'Auto';
 }
 
 export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatComposer {
@@ -134,13 +142,13 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       aria: { pressed: m.mode === mode },
     }),
   );
-  const modes = h('div', { class: 'ch-modes', role: 'group', aria: { label: 'How to take this up' } }, ...modeButtons);
+  const modes = h('div', { class: 'ch-modes', role: 'group', aria: { label: 'Mode' } }, ...modeButtons);
 
   const pickPanelId = uid('ch-pick');
-  const pickLabel = h('span', { class: 'ch-pick-label' }, 'Friday picks');
+  const pickLabel = h('span', { class: 'ch-pick-label' }, 'Auto');
   const pickBtn = button([pickLabel, icon('chevronDown', 12)], () => togglePick(), {
     class: 'ch-pick',
-    title: 'Who answers your next message',
+    title: 'Agent for your next message',
     aria: { expanded: 'false', controls: pickPanelId },
   });
   // Built once and filled in place: the page draws again with every event of the project, and a
@@ -153,7 +161,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
   const pickModel = select<string>([], '', change('model'));
   const pickEffort = select<string>([], '', change('effort'));
   const pickReset = button(
-    'Let Friday pick',
+    'Reset to Auto',
     () => {
       pick = { ...NO_PICK };
       renderPick();
@@ -163,11 +171,11 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
   const pickPanel = h(
     'div',
     { class: 'ch-pick-panel', id: pickPanelId, hidden: true },
-    h('div', { class: 'ch-pick-title' }, 'Who answers your next message'),
+    h('div', { class: 'ch-pick-title' }, 'Agent for your next message'),
     h(
       'p',
       { class: 'ch-pick-note muted' },
-      'Friday picks an agent that is ready, with the model and effort set for this kind of work. Name one here only when you want another: an agent that is connected, or a tool Friday starts for you.',
+      'Auto uses an agent that’s ready, with the model and effort set for this type of task. Choose one here only if you want a different one. You can choose a connected agent, or an agent Friday starts for you.',
     ),
     h(
       'div',
@@ -208,7 +216,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
   );
   const projectName = h('span', { class: 'ch-context-name' });
   const branchName = h('span', { class: 'ch-context-name' });
-  const branchChip = h('span', { class: 'ch-context-chip', hidden: true, title: 'The branch of the project folder' }, [
+  const branchChip = h('span', { class: 'ch-context-chip', hidden: true, title: 'Branch of the project folder' }, [
     icon('branch', 12),
     branchName,
   ]);
@@ -235,7 +243,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     const n = length();
     send.disabled = busy || n < 1 || n > TURN_TEXT_MAX || planBlocked();
     setText(sendLabel, busy ? 'Sending…' : 'Send');
-    send.title = planBlocked() ? 'Friday cannot write plans yet' : 'Send (Enter)';
+    send.title = planBlocked() ? 'Planning is off.' : 'Send (Enter)';
     const raw = Array.from(input.value).length;
     count.hidden = raw < COUNT_FROM;
     setText(count, `${raw} of ${TURN_TEXT_MAX}`);
@@ -248,7 +256,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       replace(planNote);
       return;
     }
-    const byHand = button('Write the plan myself', () => void planByHand(), { class: 'btn ch-plan-hand' });
+    const byHand = button('Write plan', () => void planByHand(), { class: 'btn ch-plan-hand' });
     byHand.disabled = busy || length() < GOAL_REQUEST_MIN;
     replace(
       planNote,
@@ -256,13 +264,13 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       h(
         'p',
         { class: 'muted' },
-        'You can write the plan yourself in the plan editor, or choose who writes your plans. Ask and Do work without one.',
+        'You can write the plan yourself in the plan editor, or choose a planning provider. Ask and Do work without one.',
       ),
       h(
         'div',
         { class: 'ch-plan-actions' },
         byHand,
-        button('Choose who plans', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
+        button('Choose planning provider', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
           class: 'btn btn-ghost ch-plan-choose',
         }),
       ),
@@ -289,12 +297,12 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
   function renderPick(): void {
     const can = picks();
     const named = can && !!(pick.agent || pick.model || pick.effort);
-    setText(pickLabel, can ? pickWords(pick, models) : 'Friday picks');
+    setText(pickLabel, can ? pickWords(pick, models, ctx.store.select('board')) : 'Auto');
     pickBtn.classList.toggle('ch-pick-set', named);
     pickBtn.disabled = !can;
     pickBtn.title = can
-      ? 'Who answers your next message'
-      : 'A plan is split into tasks, and Friday picks who does each one';
+      ? 'Agent for your next message'
+      : 'A plan is split into tasks, and Friday assigns an agent to each one';
     if (!can && !pickPanel.hidden) {
       pickPanel.hidden = true;
       pickBtn.setAttribute('aria-expanded', 'false');
@@ -304,7 +312,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     // to an agent of it, started when none is free.
     const connected = agentChoices(ctx.store.select('board')).filter((a) => a.connected);
     const agents: Option<string>[] = [
-      { value: '', label: 'Friday picks' },
+      { value: '', label: 'Auto' },
       ...connected.map((a) => ({ value: a.agent_key, label: visible(a.label) })),
       ...startable
         .filter((host) => !connected.some((a) => a.agent_key === host))
@@ -312,10 +320,10 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     ];
     // A choice that is no longer offered (its agent left) stays listed, so the box shows what is sent.
     if (pick.agent && !agents.some((a) => a.value === pick.agent)) {
-      agents.push({ value: pick.agent, label: agentWords(pick.agent) });
+      agents.push({ value: pick.agent, label: agentWords(pick.agent, ctx.store.select('board')) });
     }
     const modelOptions: Option<string>[] = [
-      { value: '', label: 'Friday picks' },
+      { value: '', label: 'Auto' },
       ...models.map((m) => ({ value: m.id, label: modelLabel(m) })),
     ];
     if (pick.model && !modelOptions.some((m) => m.value === pick.model)) {
@@ -369,7 +377,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     const n = length();
     if (n < 1) return;
     if (n > TURN_TEXT_MAX) {
-      showError(`A message has at most ${TURN_TEXT_MAX} characters; this one has ${n}.`);
+      showError(`A message can have at most ${TURN_TEXT_MAX} characters. This one has ${n}.`);
       return;
     }
     if (planBlocked()) {
@@ -387,7 +395,8 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       busy = false;
       if (destroyed) return;
       // A dialog of the desktop app that was closed with Cancel is not a failure.
-      if (!isCancelled(e)) showError(`The message was not sent: ${errorDetail(e)}. Your text is still here.`);
+      if (!isCancelled(e))
+        showError(`Couldn’t send the message. ${asSentence(errorDetail(e))} Your text is still here.`);
       renderSend();
       return;
     }
@@ -412,9 +421,9 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     renderSend();
     renderPlanNote();
     const goal = await ctx.act(
-      'Create the goal',
+      'Couldn’t create the goal',
       () => ctx.api.createGoal({ request, constraints: [], outcomes: [], priority: 'normal', plan: false }),
-      'Goal created: write its plan',
+      'Goal created. Write its plan.',
     );
     busy = false;
     if (destroyed) return;

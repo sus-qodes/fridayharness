@@ -19,7 +19,7 @@ fn studio(window: &WebviewWindow) -> Result<(), CmdError> {
     if window.label() == STUDIO {
         Ok(())
     } else {
-        Err(CmdError::bad_request("PC setup is available in the Studio window"))
+        Err(CmdError::bad_request("PC setup is available in the main Friday window."))
     }
 }
 
@@ -79,7 +79,7 @@ pub fn sync_grants(stale: &AtomicBool, dir: &Path, setup: &PcSetup, at: SystemTi
 }
 
 /// Whether the grants file says what the settings say: when its last write failed it is written
-/// again here, so "Check again" on the first setup screen puts it right once the folder allows.
+/// again here, so "Refresh" on the first setup screen puts it right once the folder allows.
 fn grants_in_step(stale: &AtomicBool, dir: &Path, setup: &PcSetup, at: SystemTime) -> bool {
     !stale.load(Ordering::SeqCst) || sync_grants(stale, dir, setup, at).is_ok()
 }
@@ -88,7 +88,7 @@ fn grants_in_step(stale: &AtomicBool, dir: &Path, setup: &PcSetup, at: SystemTim
 /// them: both, or neither. A failure of either is the caller's to tell the person, and the page
 /// takes it to mean that nothing was saved, so nothing is: when the second write fails, the first
 /// is taken back and the settings in memory stay as they were. Otherwise a later repair write
-/// ("Check again", the next start) would publish a change the person was told had failed.
+/// ("Refresh", the next start) would publish a change the person was told had failed.
 fn save_preferences(
     settings: &mut crate::settings::Settings,
     prefs: PcSetup,
@@ -99,7 +99,7 @@ fn save_preferences(
 ) -> Result<(), &'static str> {
     let mut next = settings.clone();
     next.pc_setup = prefs;
-    next.save(config_dir).map_err(|_| "Could not save PC setup preferences")?;
+    next.save(config_dir).map_err(|_| "Couldn’t save PC setup preferences.")?;
     let was_stale = stale.load(Ordering::SeqCst);
     if sync_grants(stale, state_dir, &next.pc_setup, at).is_ok() {
         *settings = next;
@@ -113,7 +113,7 @@ fn save_preferences(
         // memory do too, and the grants file is written from them as soon as a write works.
         *settings = next;
     }
-    Err("Could not save which tools Friday may use on this PC. Try again.")
+    Err("Couldn’t save which connections Friday may use on this PC. Try again.")
 }
 
 /// Whether PC setup preferences from the page may be saved.
@@ -230,7 +230,7 @@ pub async fn pc_setup_connections(app: AppHandle, window: WebviewWindow) -> Resu
     blocking(move || {
         let failed = |detail| CmdError::shell(500, "DESKTOP-2005", "pc_setup_scan", detail);
         let install =
-            daemon::find_install(None).ok_or_else(|| failed("Install Friday and Node.js to search for tools"))?;
+            daemon::find_install(None).ok_or_else(|| failed("Install Friday and Node.js to look for agents."))?;
         let disabled = disabled_args(&app);
         let mut args = vec!["--json", "hosts", "scan"];
         args.extend(disabled.iter().map(String::as_str));
@@ -238,7 +238,7 @@ pub async fn pc_setup_connections(app: AppHandle, window: WebviewWindow) -> Resu
             .ok()
             .filter(|out| out.code == Some(0))
             .and_then(|out| out.json())
-            .ok_or_else(|| failed("Friday could not finish checking for tools. Try checking again."))
+            .ok_or_else(|| failed("Friday couldn’t finish looking for agents. Try again."))
     })
     .await
 }
@@ -259,11 +259,11 @@ fn disabled_args(app: &AppHandle) -> Vec<String> {
 pub async fn save_pc_brain(window: WebviewWindow, model: String, provider: String) -> Result<Value, CmdError> {
     studio(&window)?;
     if model.len() > 100 || provider.len() > 40 {
-        return Err(CmdError::bad_request("invalid brain choice"));
+        return Err(CmdError::bad_request("Invalid planning model choice."));
     }
     blocking(move || {
         let failed = |detail| CmdError::shell(400, "DESKTOP-1009", "pc_brain_choice", detail);
-        let install = daemon::find_install(None).ok_or_else(|| failed("Install Friday and Node.js first"))?;
+        let install = daemon::find_install(None).ok_or_else(|| failed("Install Friday and Node.js first."))?;
         daemon::run_cli(
             &install,
             None,
@@ -274,7 +274,7 @@ pub async fn save_pc_brain(window: WebviewWindow, model: String, provider: Strin
         .ok()
         .filter(|out| out.code == Some(0))
         .and_then(|out| out.json())
-        .ok_or_else(|| failed("Could not save that model and connection. Check for tools again."))
+        .ok_or_else(|| failed("Couldn’t save that model and connection. Look for agents again, then retry."))
     })
     .await
 }
@@ -323,10 +323,10 @@ pub async fn save_pc_worker(
 ) -> Result<Value, CmdError> {
     studio(&window)?;
     let chosen = worker_args(&role, model.as_deref(), effort.as_deref(), fallback.as_deref())
-        .ok_or_else(|| CmdError::bad_request("invalid worker preference"))?;
+        .ok_or_else(|| CmdError::bad_request("Invalid model preference."))?;
     blocking(move || {
         let failed = |detail| CmdError::shell(400, "DESKTOP-1009", "pc_worker_preference", detail);
-        let install = daemon::find_install(None).ok_or_else(|| failed("Install Friday and Node.js first"))?;
+        let install = daemon::find_install(None).ok_or_else(|| failed("Install Friday and Node.js first."))?;
         let mut args = vec!["--json", "hosts", "worker"];
         args.extend(chosen.iter().map(String::as_str));
         let disabled = disabled_args(&app);
@@ -335,7 +335,7 @@ pub async fn save_pc_worker(
             .ok()
             .filter(|out| out.code == Some(0))
             .and_then(|out| out.json())
-            .ok_or_else(|| failed("Could not save that worker preference. Check the model, effort and fallback."))
+            .ok_or_else(|| failed("Couldn’t save that model preference. Check the model, effort and fallback."))
     })
     .await
 }
@@ -351,7 +351,7 @@ pub fn pc_setup_download(window: WebviewWindow, tool: String) -> Result<(), CmdE
     if platform_windows::shell_open(url) {
         Ok(())
     } else {
-        Err(CmdError::shell(500, "DESKTOP-2005", "pc_setup_download", "Could not open the download page"))
+        Err(CmdError::shell(500, "DESKTOP-2005", "pc_setup_download", "Couldn’t open the download page."))
     }
 }
 
@@ -497,12 +497,12 @@ mod tests {
         fs::write(&blocked, "not a folder").unwrap();
         let before = settings.clone();
         let e = save_preferences(&mut settings, setup(true, &[]), &config, &blocked, &stale, at(0)).unwrap_err();
-        assert_eq!(e, "Could not save which tools Friday may use on this PC. Try again.");
+        assert_eq!(e, "Couldn’t save which connections Friday may use on this PC. Try again.");
         assert_eq!(settings, before);
         assert_eq!(Settings::load(&config), before);
         assert_eq!(grants_in(&state)["disabled_connections"], serde_json::json!(["codex"]));
         assert!(!stale.load(Ordering::SeqCst), "the grants still match the settings that are kept");
-        // "Check again" has nothing to repair, and would write what is kept if it had.
+        // "Refresh" has nothing to repair, and would write what is kept if it had.
         assert!(grants_in_step(&stale, &state, &settings.pc_setup, at(9)));
         assert_eq!(grants_in(&state)["disabled_connections"], serde_json::json!(["codex"]));
         assert_eq!(grants_in(&state)["updated_at"], "2026-12-05T10:00:00Z");
@@ -524,7 +524,7 @@ mod tests {
         let before = settings.clone();
         let e = save_preferences(&mut settings, setup(false, &["claude-code"]), &no_config, &state, &stale, at(5))
             .unwrap_err();
-        assert_eq!(e, "Could not save PC setup preferences");
+        assert_eq!(e, "Couldn’t save PC setup preferences.");
         assert_eq!(settings, before);
         let v = grants_in(&state);
         assert_eq!(v["complete"], true);
@@ -534,7 +534,7 @@ mod tests {
     }
 
     // The write at the app's start has no page to tell: it is kept, the first setup screen
-    // reads storage as not writable, and "Check again" writes the file once the folder allows.
+    // reads storage as not writable, and "Refresh" writes the file once the folder allows.
     #[test]
     fn grants_that_were_not_written_at_start_are_written_at_the_next_check() {
         let dir = scratch("start");

@@ -47,14 +47,12 @@ describe('project preparation in Studio', () => {
     const panel = createProjectSetup(ctx);
     const notice = mountProjectSetupNotice(ctx);
     try {
-      await vi.waitFor(() => expect(panel.el.textContent).toContain('Draft from project docs'));
+      await vi.waitFor(() => expect(panel.el.textContent).toContain('Draft from docs'));
       expect(ctx.transport.to('POST', '/intent/draft')).toHaveLength(0);
       expect(notice.el.textContent).toContain('Reading files: 30/100');
       expect(panel.el.querySelector('progress')?.getAttribute('value')).toBe('30');
-      expect(panel.el.textContent).toContain('Saved project memory');
-      [...panel.el.querySelectorAll('button')]
-        .find((button) => button.textContent === 'Draft from project docs')
-        ?.click();
+      expect(panel.el.textContent).toContain('Saved memory is available.');
+      [...panel.el.querySelectorAll('button')].find((button) => button.textContent === 'Draft from docs')?.click();
       await vi.waitFor(() => expect(panel.el.textContent).toContain('Intent draft queued'));
       expect(ctx.transport.to('POST', '/intent/draft')).toHaveLength(1);
     } finally {
@@ -87,7 +85,7 @@ describe('project preparation in Studio', () => {
     });
     const panel = createProjectSetup(ctx);
     try {
-      await vi.waitFor(() => expect(panel.el.textContent).toContain('Awaiting approval · version 2'));
+      await vi.waitFor(() => expect(panel.el.textContent).toContain('Waiting for approval · version 2'));
       expect(ctx.transport.to('POST', '/intent/versions/2/approve')).toHaveLength(0);
       [...panel.el.querySelectorAll('button')].find((button) => button.textContent === 'Approve intent')?.click();
       await vi.waitFor(() => expect(panel.el.textContent).toContain('In use · version 2'));
@@ -115,12 +113,12 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
     try {
       const line = workersLine(panel.el);
       expect(line?.textContent).toBe(
-        'No worker is running for Ask and Do now. Friday starts a worker by itself when a task needs one.',
+        'No agent is running for Ask and Do right now. Friday starts an agent automatically when a task needs one.',
       );
       expect(line?.dataset.state).toBe('idle');
-      expect(panel.el.textContent).not.toContain('need a ready worker');
+      expect(panel.el.textContent).not.toContain('need a ready agent');
       // Agents stays, as a detail: a quiet button, not the way to get a worker.
-      const agents = [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'See connected agents');
+      const agents = [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'View agents');
       expect(agents?.classList.contains('btn-ghost')).toBe(true);
       agents?.click();
       expect(ctx.store.select('ui').drawer).toEqual({ kind: 'agents' });
@@ -144,7 +142,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
       }),
     );
     expect(workersLine(starting.panel.el)?.textContent).toBe(
-      'A task is waiting for a worker. Friday is starting Codex for it.',
+      'A task is waiting for an agent. Friday is starting Codex for it.',
     );
     starting.panel.destroy();
     const why = "Codex is turned off in Friday's setup on this computer. Turn it on again there";
@@ -155,7 +153,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
         tasks: [makeTask({ status: 'READY', waits_for: 'worker_blocked', delegation_note: why })],
       }),
     );
-    expect(workersLine(blocked.panel.el)?.textContent).toBe(`A task has no worker yet. ${why}.`);
+    expect(workersLine(blocked.panel.el)?.textContent).toBe(`A task has no agent yet. ${why}.`);
     expect(workersLine(blocked.panel.el)?.dataset.state).toBe('blocked');
     blocked.panel.destroy();
   });
@@ -173,9 +171,9 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
     for (const status of ['BUSY', 'ASSIGNED', 'WAITING']) {
       const one = await open(makeSnapshot({ agents: [busy('claude-1', status)], harnesses: [session('claude-1')] }));
       const line = workersLine(one.panel.el);
-      expect(line?.textContent).toBe('The worker for Ask and Do is busy with a task.');
+      expect(line?.textContent).toBe('The agent for Ask and Do is busy with a task.');
       expect(line?.dataset.state).toBe('busy');
-      expect(line?.textContent).not.toContain('No worker is running');
+      expect(line?.textContent).not.toContain('No agent is running');
       one.panel.destroy();
     }
     const two = await open(
@@ -184,7 +182,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
         harnesses: [session('claude-1'), session('codex-1', 'READY')],
       }),
     );
-    expect(workersLine(two.panel.el)?.textContent).toBe('The workers for Ask and Do are busy with their tasks.');
+    expect(workersLine(two.panel.el)?.textContent).toBe('The agents for Ask and Do are busy with their tasks.');
     two.panel.destroy();
     // A task Friday could not get a worker for is said first: that one needs the person.
     const why = "Codex is turned off in Friday's setup on this computer. Turn it on again there";
@@ -195,7 +193,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
         tasks: [makeTask({ status: 'READY', waits_for: 'worker_blocked', delegation_note: why })],
       }),
     );
-    expect(workersLine(both.panel.el)?.textContent).toBe(`A task has no worker yet. ${why}.`);
+    expect(workersLine(both.panel.el)?.textContent).toBe(`A task has no agent yet. ${why}.`);
     both.panel.destroy();
     // A free worker beside the busy one: there is a ready worker.
     const free = await open(
@@ -204,7 +202,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
         harnesses: [session('claude-1'), session('claude-2', 'READY')],
       }),
     );
-    expect(workersLine(free.panel.el)?.textContent).toBe('Ask and Do have a ready worker.');
+    expect(workersLine(free.panel.el)?.textContent).toBe('An agent is ready for Ask and Do.');
     free.panel.destroy();
     // Nobody is at work where the session is gone, or the agent only shadows another.
     for (const snapshot of [
@@ -215,7 +213,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
     ]) {
       const none = await open(snapshot);
       expect(workersLine(none.panel.el)?.textContent).toBe(
-        'No worker is running for Ask and Do now. Friday starts a worker by itself when a task needs one.',
+        'No agent is running for Ask and Do right now. Friday starts an agent automatically when a task needs one.',
       );
       expect(workersLine(none.panel.el)?.dataset.state).toBe('idle');
       none.panel.destroy();
@@ -225,7 +223,7 @@ describe('project setup, what it says of workers (2026-12-05)', () => {
   it('says so when a worker is ready', async () => {
     const agent = makeAgent({ status: 'AVAILABLE' });
     const { panel } = await open(makeSnapshot({ agents: [agent], harnesses: [makeHarness({ status: 'READY' })] }));
-    expect(workersLine(panel.el)?.textContent).toBe('Ask and Do have a ready worker.');
+    expect(workersLine(panel.el)?.textContent).toBe('An agent is ready for Ask and Do.');
     panel.destroy();
   });
 });

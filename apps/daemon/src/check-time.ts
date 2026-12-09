@@ -59,11 +59,11 @@ export function timedSummary(
     const more = durationWords(Math.min(first * 2, CHECK_LIMIT_MAX_MS));
     const how = outcome.passed ? 'passed' : summarizeOutcome(outcome).replace(/ in \d+ ms/, '');
     return {
-      summary: `ran out of its ${limit} time limit; on a second try with ${more} it ${how}`,
+      summary: `ran out of its ${limit} time limit, and on a second attempt with ${more} it ${how}`,
       finding: {
         rule: RAN_OUT_OF_TIME,
         severity: 'warn',
-        message: `“${name}” did not finish within its ${limit} limit, so Friday ran it again with ${more}, and it took ${durationWords(outcome.duration_ms)}. The computer was probably busy (other agents at work). Give it more time in Settings → Checks.`,
+        message: `“${name}” didn’t finish within its ${limit} limit, so Friday ran it again with ${more}, and it took ${durationWords(outcome.duration_ms)}. The computer was probably busy (other agents at work). Give it more time in Settings > Checks.`,
         paths: [],
       },
     };
@@ -77,7 +77,7 @@ export function timedSummary(
       finding: {
         rule: RAN_OUT_OF_TIME,
         severity: 'fail',
-        message: `“${name}” ran out of time${twice ? `, also on a second try with ${durationWords(Math.min(first * 2, CHECK_LIMIT_MAX_MS))}` : ''}. If it usually finishes sooner, it may be waiting for something (a watch mode, a question, a database that is not running); if not, give it more time in Settings → Checks.`,
+        message: `“${name}” ran out of time${twice ? `, also on a second attempt with ${durationWords(Math.min(first * 2, CHECK_LIMIT_MAX_MS))}` : ''}. If it usually finishes sooner, it may be waiting for something (a watch mode, a question, a database that isn’t running). If not, give it more time in Settings > Checks.`,
         paths: [],
       },
     };

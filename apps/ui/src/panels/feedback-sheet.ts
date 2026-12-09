@@ -38,17 +38,17 @@ export function feedbackSheet(
   const titleGroup = h(
     'div',
     { class: 'fb-title-group' },
-    h('div', { class: 'fb-sheet-title' }, 'Friday Oversight & Feedback'),
-    h('div', { class: 'fb-sheet-sub' }, 'Interactive steering and agent feedback loop'),
+    h('div', { class: 'fb-sheet-title' }, 'Friday oversight and feedback'),
+    h('div', { class: 'fb-sheet-sub' }, 'Steer Friday and give feedback on its agents'),
   );
 
   const head = h('header', { class: 'fb-head' }, mascotHolder, titleGroup);
 
   // 3-Way Apple Segmented Control
   const categories: { id: FeedbackCategory; label: string }[] = [
-    { id: 'feedback', label: 'Customer Feedback' },
-    { id: 'oversight', label: 'Agent Oversight' },
-    { id: 'issue', label: 'Issue Report' },
+    { id: 'feedback', label: 'Customer feedback' },
+    { id: 'oversight', label: 'Agent oversight' },
+    { id: 'issue', label: 'Issue report' },
   ];
 
   const catButtons = categories.map((cat) => {
@@ -61,7 +61,7 @@ export function feedbackSheet(
 
   const segmented = h(
     'div',
-    { class: 'fb-seg', role: 'tablist', aria: { label: 'Feedback Category' } },
+    { class: 'fb-seg', role: 'tablist', aria: { label: 'Feedback category' } },
     ...catButtons.map((c) => c.btn),
   );
 
@@ -76,7 +76,7 @@ export function feedbackSheet(
   const sentiments: { id: Sentiment; label: string; dotClass: string }[] = [
     { id: 'exceptional', label: 'Exceptional', dotClass: 'dot-green' },
     { id: 'solid', label: 'Solid', dotClass: 'dot-blue' },
-    { id: 'needs-polish', label: 'Needs Polish', dotClass: 'dot-amber' },
+    { id: 'needs-polish', label: 'Needs polish', dotClass: 'dot-amber' },
   ];
 
   const sentButtons = sentiments.map((s) => {
@@ -105,8 +105,8 @@ export function feedbackSheet(
   // Text Input
   const textarea = h('textarea', {
     class: 'fb-textarea',
-    placeholder: 'Provide guidance, notes, or feedback for Friday’s autonomous execution…',
-    aria: { label: 'Feedback Comment' },
+    placeholder: 'Add guidance, notes or feedback for Friday’s autonomous work',
+    aria: { label: 'Feedback comment' },
   }) as HTMLTextAreaElement;
 
   function submit(): void {
@@ -115,8 +115,8 @@ export function feedbackSheet(
 
     ctx.toast({
       kind: 'success',
-      text: 'Feedback delivered',
-      detail: 'Friday autonomous loop updated.',
+      text: 'Feedback sent',
+      detail: 'Friday’s autonomous loop was updated.',
       timeoutMs: 3500,
     });
 
@@ -139,10 +139,10 @@ export function feedbackSheet(
     { class: 'fb-shortcut' },
     h('span', { class: 'kbd' }, '⌘'),
     h('span', { class: 'kbd' }, '↵'),
-    h('span', null, 'to submit'),
+    h('span', null, 'to send'),
   );
 
-  const sendBtn = button([h('span', null, 'Send Feedback'), icon('chevronRight', 12)], () => submit(), {
+  const sendBtn = button([h('span', null, 'Send feedback'), icon('chevronRight', 12)], () => submit(), {
     class: 'btn btn-primary fb-submit-btn',
   });
 
@@ -152,7 +152,7 @@ export function feedbackSheet(
 
   return {
     el,
-    title: 'Friday Oversight & Feedback',
+    title: 'Friday oversight and feedback',
     size: 'md',
     destroy() {
       textarea.removeEventListener('keydown', onKeydown);

@@ -95,7 +95,7 @@ export function plannerSteps(
   if (brain?.provider === 'local') {
     return [
       {
-        text: 'Start the model server on this machine (Ollama or LM Studio) with the model master_brain.model names, and check it:',
+        text: 'Start the model server on this computer (Ollama or LM Studio) with the model named in master_brain.model, then check it:',
         command: 'friday doctor',
       },
     ];
@@ -103,7 +103,7 @@ export function plannerSteps(
   const steps: { text: string; command?: string }[] = [];
   if (!brain?.remote || brain.key === 'missing')
     steps.push({
-      text: 'Store your Anthropic API key (the terminal asks for it; it never passes through this page):',
+      text: 'Store your Anthropic API key (the terminal asks for it, and it never passes through this page):',
       command: 'friday secrets set anthropic',
     });
   if (!brain?.approved_here)
@@ -113,9 +113,9 @@ export function plannerSteps(
     });
   if (!brain?.allow_remote)
     steps.push({
-      text: 'Allow planning with a key for this project (“Allow it for this project…” above), which sets providers.anthropic.allow_remote: true in .friday/config.yaml.',
+      text: 'Allow planning with a key for this project (“Allow for this project…” above), which sets providers.anthropic.allow_remote: true in .friday/config.yaml.',
     });
-  steps.push({ text: 'Restart Friday: it reads its configuration when it starts.' });
+  steps.push({ text: 'Restart Friday. It reads its configuration when it starts.' });
   return steps;
 }
 
@@ -145,7 +145,7 @@ export function worktreesInUse(board: UiSnapshot | null | undefined): number {
 
 /** What each desktop shortcut does (the shell's ids, FD-16). */
 export const SHORTCUT_LABELS: Record<string, string> = {
-  notch: 'Open the Notch and give it the keyboard',
-  studio: 'Show the Studio',
-  halt: 'Open the halt dialog',
+  notch: 'Open the Notch and focus it',
+  studio: 'Show Friday',
+  halt: 'Stop all agents…',
 };

@@ -142,7 +142,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
       h(
         'div',
         { class: 'row-wrap dr-mem-meta' },
-        pinned ? h('span', { class: 'dr-pin', title: 'Human-approved: pinned, never fades' }, pinIcon()) : null,
+        pinned ? h('span', { class: 'dr-pin', title: 'Approved by you. Pinned, never fades.' }, pinIcon()) : null,
         badge(humanize(m.kind), 'info'),
         badge(look.label, look.tone),
         badge(`${humanize(m.scope_type)}${m.scope_id ? ` ${shortId(m.scope_id)}` : ''}`, 'muted'),
@@ -153,7 +153,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
       ),
       h('div', { class: 'dr-mem-subject' }, text(m.subject)),
       forReview && (hasHidden(m.subject) || hasHidden(m.content))
-        ? h('div', { class: 'hidden-warning' }, 'This memory holds hidden characters, shown as ⟨U+…⟩ marks.')
+        ? h('div', { class: 'hidden-warning' }, 'This memory contains hidden characters, shown as ⟨U+…⟩ marks.')
         : null,
       body,
       long
@@ -176,7 +176,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
       h(
         'div',
         { class: 'dr-mem-recency' },
-        meter(bar.fraction, `Recency: ${bar.label}`, bar.permanent ? 'strong' : 'info'),
+        meter(bar.fraction, `Recency · ${bar.label}`, bar.permanent ? 'strong' : 'info'),
         h(
           'span',
           { class: 'muted' },
@@ -214,7 +214,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
   function renderReview(): void {
     if (!reviewItems.length) {
       // Opened for the review, the section says so: the row that led here promised items.
-      replace(review, openedForReview ? empty('No memory needs review now.') : null);
+      replace(review, openedForReview ? empty('No memories need review.') : null);
       return;
     }
     replace(
@@ -240,7 +240,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
       if (destroyed || mine !== token) return;
       results = [];
       replace(count);
-      replace(list, h('li', null, errorNote('Could not search the memory', e)));
+      replace(list, h('li', null, errorNote('Couldn’t search memories', e)));
     }
   }
 
@@ -252,7 +252,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
       renderReview();
     } catch (e) {
       if (destroyed) return;
-      replace(review, errorNote('Could not read the memories that need review', e));
+      replace(review, errorNote('Couldn’t load the memories that need review', e));
     }
     showReview();
   }
@@ -268,7 +268,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
   }
 
   async function approve(m: MemoryHit): Promise<void> {
-    const r = await ctx.act('Approve the memory', () => ctx.api.approveMemory(m.memory_id), 'Memory approved');
+    const r = await ctx.act('Couldn’t approve the memory', () => ctx.api.approveMemory(m.memory_id), 'Memory approved');
     if (r !== undefined && !destroyed) {
       void loadReview();
       void runSearch();
@@ -278,15 +278,15 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
   async function retract(m: MemoryHit): Promise<void> {
     const ok = await ctx.confirm({
       title: 'Retract this memory?',
-      body: [`“${truncate(visible(m.subject), 160)}”`, 'Agents will no longer be given it. The record is kept.'],
+      body: [`“${truncate(visible(m.subject), 160)}”`, 'Agents will no longer receive it. The record is kept.'],
       confirmLabel: 'Retract',
-      cancelLabel: 'Keep it',
+      cancelLabel: 'Cancel',
       danger: true,
     });
     if (!ok) return;
     const r = await ctx.act(
-      'Retract the memory',
-      () => ctx.api.retractMemory(m.memory_id, 'retracted in the memory bank'),
+      'Couldn’t retract the memory',
+      () => ctx.api.retractMemory(m.memory_id, 'retracted in Memory'),
       'Memory retracted',
     );
     if (r !== undefined && !destroyed) {
@@ -300,7 +300,7 @@ export function createMemoryBank(ctx: AppContext, request: DrawerRequest): Compo
 
   return {
     el,
-    title: 'Project memory',
+    title: 'Memory',
     destroy() {
       destroyed = true;
       token++;

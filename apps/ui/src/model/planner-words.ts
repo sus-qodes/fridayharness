@@ -19,10 +19,10 @@ export const PLANNER_FAILURES: readonly string[] = [
 export type PlannerTrouble = 'sign_in' | 'limit' | 'not_set_up' | 'budget' | 'unreadable' | 'other';
 
 const SIGN_IN =
-  /not (signed|logged) in|sign[- ]?in|log ?in|oauth|authenticat|unauthori[sz]ed|\b401\b|invalid (api )?key|rejected the key|expired/i;
+  /(not|n[’']t) (signed|logged) in|sign[- ]?in|log ?in|oauth|authenticat|unauthori[sz]ed|\b401\b|invalid (api )?key|rejected the key|expired/i;
 const LIMIT = /usage limit|rate limit|limit reached|hit your limit|too many requests|\b429\b|overloaded|resets?\b/i;
 const NOT_SET_UP =
-  /no planner|not configured|no (api )?key|no [\w ]{0,30}key is stored|key is (missing|not stored)|not approved|not allowed|allow_remote|was not found|not installed|no model/i;
+  /no (planner|planning model)|(not|n[’']t) configured|no (api )?key|no [\w ]{0,30}key is stored|key is (missing|not stored)|key isn[’']t stored|(not|n[’']t) (approved|allowed|installed)|allow_remote|(was not|wasn[’']t) found|no model/i;
 
 /** What went wrong, from the question's kind and the provider's own words. */
 export function plannerTrouble(kind: string | null, why: string | null | undefined): PlannerTrouble {
@@ -40,21 +40,21 @@ export function plannerTrouble(kind: string | null, why: string | null | undefin
 export function plannerTroubleWords(trouble: PlannerTrouble, why: string | null | undefined): string {
   switch (trouble) {
     case 'sign_in':
-      return 'The planner is not signed in, or its key was refused. Sign in to it (for Claude Code, Codex or Antigravity: open it once and sign in; for a key: store it again in Settings → Planner), then try again.';
+      return 'The planning model isn’t signed in, or its API key was rejected. For Claude Code, Codex or Antigravity, open the app once and sign in. For an API key, save it again in Settings > Planning. Then retry.';
     case 'limit':
-      return 'The planner reached a usage limit. It can be asked again once the limit resets.';
+      return 'The planning model reached its usage limit. You can retry once the limit resets.';
     case 'not_set_up':
-      return 'No planner is ready on this computer. Set one up in Settings → Planner, or write the plan yourself.';
+      return 'No planning model is set up on this computer. Set one up in Settings > Planning, or write the plan yourself.';
     case 'budget':
       // A planner without a known price is held to requests a day: said as that, not as spending.
-      return /requests to the planner/.test(why ?? '')
-        ? 'Today’s limit of requests to the planner is reached. Raise it in Settings → Planner, wait until tomorrow, or write the plan yourself.'
-        : 'Today’s spending limit for planning is used up. Raise it in Settings → Planner, wait until tomorrow, or write the plan yourself.';
+      return /requests to the (planner|planning model)/.test(why ?? '')
+        ? 'Today’s request limit for the planning model is reached. Raise it in Settings > Planning, wait until tomorrow, or write the plan yourself.'
+        : 'Today’s spending limit for planning is reached. Raise it in Settings > Planning, wait until tomorrow, or write the plan yourself.';
     case 'unreadable':
-      return 'The planner answered, but not with a plan Friday could use. Ask again, with a note on what you want if that helps, or write the plan yourself.';
+      return 'The planning model answered, but not with a plan Friday could use. Retry, with a note on what you want if that helps, or write the plan yourself.';
     default: {
       const said = truncate(cleanText(why ?? '').trim(), 300);
-      return said ? `The planner could not finish: ${said}` : 'The planner could not finish.';
+      return said ? `The planning model couldn’t finish. ${said}` : 'The planning model couldn’t finish.';
     }
   }
 }
@@ -95,9 +95,9 @@ export function plannerWords(brain: { provider: string; model: string }): string
     case 'local':
       return `${model}, a model on this computer`;
     case 'none':
-      return 'You: no planner is chosen';
+      return 'You (no planning provider selected)';
     case 'fake':
-      return 'A test planner (no model)';
+      return 'A test stand-in (no model)';
     default:
       return `${truncate(cleanText(brain.provider), 40)} · ${model}`;
   }
@@ -109,7 +109,7 @@ export function keyWords(key: string): string {
     case 'stored':
       return 'Stored on this computer';
     case 'environment':
-      return 'Taken from this computer’s environment';
+      return 'From this computer’s environment';
     case 'missing':
       return 'Not stored yet';
     case 'not needed':

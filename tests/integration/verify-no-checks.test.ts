@@ -190,7 +190,7 @@ describe('verification without project checks', () => {
       {},
     );
     expect(r.task.status).toBe('COMPLETED');
-    expect(r.verification.summary).toContain('your project has no checks of its own set');
+    expect(r.verification.summary).toContain('no project checks are set up');
     expect(r.verification.checks.map((c) => c.name)).toEqual(['friday.diff', 'friday.secrets']);
   });
 

@@ -5,31 +5,29 @@ const item = (setting: string, to = 'true', from = 'false', source = 'config.yam
 
 describe('what a project setting allows, in words (2026-11-17)', () => {
   it('says the settings Settings can turn on as what they allow', () => {
-    expect(looseningWords(item('verification.auto_on_completion'))).toBe('Finished work is checked automatically');
+    expect(looseningWords(item('verification.auto_on_completion'))).toBe('Checks run automatically on finished tasks');
     expect(looseningWords(item('master_brain.auto_approve'))).toBe('Plans start without waiting for your approval');
-    expect(looseningWords(item('autonomy.package.install', 'auto'))).toBe('Agents may install packages without asking');
+    expect(looseningWords(item('autonomy.package.install', 'auto'))).toBe('Agents can install packages without asking');
     expect(looseningWords(item('autonomy.unknown', 'auto'))).toBe(
-      'Agents may run commands Friday does not recognise without asking',
+      'Agents can run commands Friday doesn’t recognize without asking',
     );
-    expect(looseningWords(item('autonomy.git.push', 'auto'))).toBe('Agents may push to a remote without asking');
+    expect(looseningWords(item('autonomy.git.push', 'auto'))).toBe('Agents can push to a remote without asking');
     expect(looseningWords(item('autonomy.git.push', 'review'))).toBe(
-      'Agents may push to a remote once you approve it in Friday',
+      'Agents can push to a remote after you approve it in Friday',
     );
   });
 
   it('says what a project file may ask for besides', () => {
     expect(looseningWords(item('sandbox'))).toContain('treated as disposable');
-    expect(looseningWords(item('daemon.port', '4310'))).toBe('Friday always answers on port 4310');
-    expect(looseningWords(item('worktrees.setup.command', 'npm ci'))).toBe(
-      'Task folders are prepared by running: npm ci',
-    );
-    expect(looseningWords(item('execution.binaries', 'cargo'))).toBe('Checks may run the program “cargo”');
+    expect(looseningWords(item('daemon.port', '4310'))).toBe('Friday always listens on port 4310');
+    expect(looseningWords(item('worktrees.setup.command', 'npm ci'))).toBe('Worktrees are set up by running: npm ci');
+    expect(looseningWords(item('execution.binaries', 'cargo'))).toBe('Checks can run the program “cargo”');
     expect(looseningWords(item('operations.deploy', 'node deploy.js; risk high'))).toBe(
       'Friday runs “deploy” for agents: node deploy.js; risk high',
     );
-    expect(looseningWords(item('mcp.github.default', 'auto'))).toBe('Every tool of “github” runs without asking');
+    expect(looseningWords(item('mcp.github.default', 'auto'))).toBe('Every tool from “github” runs without asking');
     expect(looseningWords(item('mcp.github.create_issue', 'auto'))).toBe(
-      'The tool “create_issue” of “github” runs without asking',
+      'The tool “create_issue” from “github” runs without asking',
     );
   });
 
@@ -46,7 +44,7 @@ describe('what a project setting allows, in words (2026-11-17)', () => {
     const l = item('verification.auto_on_completion', 'true', 'false', '.friday/config.yaml');
     expect(looseningExact(l)).toBe('verification.auto_on_completion: false → true');
     expect(looseningLine(l)).toBe(
-      'Finished work is checked automatically (verification.auto_on_completion: false → true, .friday/config.yaml)',
+      'Checks run automatically on finished tasks (verification.auto_on_completion: false → true, .friday/config.yaml)',
     );
   });
 

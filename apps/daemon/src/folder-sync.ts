@@ -139,7 +139,7 @@ export function askAboutFiles(
     kind: FOLDER_CONFLICT,
     goal_id: task.goal_id,
     task_id: task.task_id,
-    question: `You changed ${s.in_the_way.length === 1 ? 'a file' : `${s.in_the_way.length} files`} in the project folder that this goal's finished work also changes: ${s.in_the_way.slice(0, 12).join(', ')}. Which version should the agent in this folder work with?`,
+    question: `You changed ${s.in_the_way.length === 1 ? 'a file' : `${s.in_the_way.length} files`} in the project folder that this goal’s finished changes also modify: ${s.in_the_way.slice(0, 12).join(', ')}. Which version should the agent in this folder work with?`,
     options: ['keep mine', 'take the finished version'],
     details: { files: s.in_the_way.slice(0, 200), goal_head: s.goal_head },
   });

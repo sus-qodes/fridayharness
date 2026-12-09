@@ -25,6 +25,7 @@ import {
   isLiveApproval,
   itemSignature,
   MEMORY_REVIEW_KEY,
+  needsInputWords,
   nextExpiryIn,
   POLICY_UNTRUSTED_KEY,
   projectName,
@@ -313,14 +314,14 @@ describe('waiting items: work to verify and goals to land (review of 2026-11-16)
       goal_landing: { goal_done: { work: 'branch', landed: null } },
     });
     const sentence = statusSentence(board, NOW);
-    expect(sentence).toContain('2 waiting for you: 1 task to check, 1 goal to land; 1 to check');
+    expect(sentence).toContain('2 need input (1 task to review, 1 goal to merge). 1 to check');
   });
 });
 
 describe('the status sentence (the Running count’s tooltip and the tray’s line)', () => {
   it('counts what runs and what waits for you, then what is ready and who is connected', () => {
     expect(statusSentence(makeScenario(), NOW)).toBe(
-      '1 running, 3 waiting for you: 1 approval, 1 question, 1 stuck agent; 1 not started; 2 agents connected',
+      '1 running, 3 need input (1 approval, 1 question, 1 agent that needs input). 1 queued, 2 agents connected.',
     );
     expect(runningCount(makeScenario())).toBe(1);
     expect(runningCount(null)).toBe(0);
@@ -334,9 +335,9 @@ describe('the status sentence (the Running count’s tooltip and the tray’s li
       escalations: [makeEscalation({ status: 'answered' })],
     });
     expect(statusSentence(board, NOW)).toBe(
-      'Paused. 0 running, 0 waiting for you: 3 to check; 2 failed or stopped; 0 agents connected',
+      'Paused. 0 running, 0 need input. 3 to check, 2 failed or interrupted, 0 agents connected.',
     );
-    expect(statusSentence(null, NOW)).toBe('Friday is not connected');
+    expect(statusSentence(null, NOW)).toBe('Friday isn’t connected');
   });
 
   it('names every kind the shared rule counts, one decision once, and never an empty clause (review §4, decision 6)', () => {
@@ -357,11 +358,11 @@ describe('the status sentence (the Running count’s tooltip and the tray’s li
     });
     // The approval covers the blocked agent; the memory row counts once in the total.
     expect(statusSentence(board, NOW)).toBe(
-      '2 running, 6 waiting for you: 1 approval, 1 proposed plan, 2 messages to reply to, 2 memories to review, 1 policy change to trust; 0 agents connected',
+      '2 running, 6 need input (1 approval, 1 proposed plan, 2 messages to reply to, 2 memories to review, 1 permissions change to review). 0 agents connected.',
     );
     // Only a kind the old sentence left unnamed: no "waiting for you: ;" any more.
     expect(statusSentence(makeSnapshot({ memories_to_review: 1 }), NOW)).toBe(
-      '0 running, 1 waiting for you: 1 memory to review; 0 agents connected',
+      '0 running, 1 needs input (1 memory to review). 0 agents connected.',
     );
   });
 });
@@ -499,6 +500,22 @@ describe('the notch model', () => {
     const m = buildModel(createStore().getState(), new IslandFsm({ timers: NO_TIMERS }).snapshot, NOW);
     expect(m).toMatchObject({ active: null, items: [], project: 'Friday', running: 0 });
   });
+
+  // One set of status words on every screen (docs/WORDING.md): the Notch says them as the cards do.
+  it('names the active task’s status in the shared words, and counts what needs input', () => {
+    const label = (task: Parameters<typeof makeTask>[0]) => {
+      const store = createStore();
+      store.setState({ board: makeSnapshot({ tasks: [makeTask({ task_id: 't1', ...task })] }) });
+      return buildModel(store.getState(), new IslandFsm({ timers: NO_TIMERS }).snapshot, NOW).active?.status.label;
+    };
+    expect(label({ status: 'RUNNING' })).toBe('Running');
+    expect(label({ status: 'WAITING', waiting_reason: 'blocked' })).toBe('Needs input');
+    expect(label({ status: 'WAITING', waiting_reason: 'agent_error' })).toBe('Blocked');
+    expect(label({ status: 'WAITING', waiting_reason: 'dependency_wait' })).toBe('Waiting');
+    expect(needsInputWords(0)).toBe('0 need input');
+    expect(needsInputWords(1)).toBe('1 needs input');
+    expect(needsInputWords(3)).toBe('3 need input');
+  });
 });
 
 describe('your turn: a task kept for an agent its person runs (2026-11-17)', () => {
@@ -574,7 +591,7 @@ describe('gone quiet: a running task of an agent its person runs (2026-11-17)', 
   it('is listed once nothing was reported for a quarter of an hour, and opens the task', () => {
     const items = waitingItems(board('attach', longAgo), NOW);
     expect(items.map((i) => i.key)).toEqual(['quiet:t1']);
-    expect(statusSentence(board('attach', longAgo), NOW)).toContain('1 agent that has gone quiet');
+    expect(statusSentence(board('attach', longAgo), NOW)).toContain('1 agent with no recent activity');
     expect(studioTarget(items[0] ?? null, null)).toEqual({ task_id: 't1' });
   });
 
@@ -617,9 +634,9 @@ describe('an agent its person runs that stopped, or asks in its own window (2026
     const item = items[0] as Extract<(typeof items)[number], { kind: 'stopped' }>;
     expect(stopWords(item.error)).toBe('quota');
     const w = attentionWords(item, 'Antigravity');
-    expect(w.title).toBe('Antigravity is out of quota');
+    expect(w.title).toBe('Antigravity reached its usage limit');
     expect(w.line).toContain('Resets in 165h29m45s');
-    expect(w.line).toContain('give it to another agent');
+    expect(w.line).toContain('reassign it to another agent');
     expect(studioTarget(item, null)).toEqual({ task_id: 't1' });
     expect(statusSentence(board({ kind: 'stopped', at: '2026-11-18T07:02:04.000Z', error: 'x' }), NOW)).toContain(
       '1 agent that has stopped',
@@ -655,7 +672,7 @@ describe('an agent its person runs that stopped, or asks in its own window (2026
     );
     expect(items.map((i) => i.kind)).toEqual(['asking']);
     const w = attentionWords(items[0] as never, 'Antigravity');
-    expect(w.title).toBe('Antigravity is asking you something');
+    expect(w.title).toBe('Antigravity needs your input');
     expect(w.line).toContain('“npm install”');
     expect(w.line).toContain('own window');
   });

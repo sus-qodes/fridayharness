@@ -30,9 +30,9 @@ describe('a check that runs out of time', () => {
     expect(r.first_limit_ms).toBe(2000);
     expect(r.outcome).toMatchObject({ passed: true, timed_out: false });
     const said = timedSummary('lint', r, 2000);
-    expect(said.summary).toBe('ran out of its 2 s time limit; on a second try with 4 s it passed');
+    expect(said.summary).toBe('ran out of its 2 s time limit, and on a second attempt with 4 s it passed');
     expect(said.finding).toMatchObject({ rule: RAN_OUT_OF_TIME, severity: 'warn' });
-    expect(said.finding?.message).toContain('Give it more time in Settings → Checks');
+    expect(said.finding?.message).toContain('Give it more time in Settings > Checks');
   }, 60_000);
 
   it('that never ends runs out of time twice, and is said as that, not as failed work', async () => {

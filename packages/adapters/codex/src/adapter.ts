@@ -959,7 +959,7 @@ export class CodexAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Codex stopped: it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent's time limit per try)`,
+        message: `Codex stopped: it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent’s time limit per attempt)`,
         fatal: true,
       },
       { ...(a.turns > 0 ? this.#spent(a) : {}), stop: () => stopped },

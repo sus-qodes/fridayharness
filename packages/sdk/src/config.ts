@@ -941,7 +941,7 @@ export function editConfigText(
   const wanted: [EditableSetting, readonly string[], unknown][] = [];
   for (const [key, value] of Object.entries(sets)) {
     if (!Object.hasOwn(EDITABLE_SETTINGS, key)) {
-      throw new FridayError('invalid_request', `${key} is not a setting the interface changes`);
+      throw new FridayError('invalid_request', `${key} isn’t a setting that can be changed here.`);
     }
     const setting = key as EditableSetting;
     const checked = EDITABLE_SETTINGS[setting].safeParse(value);
@@ -992,7 +992,7 @@ export function editConfigText(
           else if (!isMap(node)) {
             throw new FridayError(
               'invalid_request',
-              `${source}: ${prefix.join('.')} is not a section of settings (it is a value, a list or a reference), so ${setting} cannot be set under it; correct the file by hand`,
+              `In ${source}, ${prefix.join('.')} isn’t a section of settings (it’s a value, a list or a reference), so ${setting} can’t be set under it. Correct the file by hand.`,
             );
           }
         }
@@ -1003,13 +1003,13 @@ export function editConfigText(
       if (e instanceof FridayError) throw e;
       throw new FridayError(
         'invalid_request',
-        `${source} could not be changed (${(e as Error).message}); correct the file by hand`,
+        `Couldn’t change ${source} (${(e as Error).message}). Correct the file by hand.`,
       );
     }
     if (!reads(out)) {
       throw new FridayError(
         'invalid_request',
-        `${source} could not be changed without altering other settings; correct the file by hand`,
+        `Couldn’t change ${source} without altering other settings. Correct the file by hand.`,
       );
     }
   }

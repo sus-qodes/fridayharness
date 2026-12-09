@@ -92,7 +92,7 @@ export class ManagedWorkers {
       return {
         started: false,
         agent_key: null,
-        blocked: { code: 'no_launcher', text: 'this Friday does not start workers by itself' },
+        blocked: { code: 'no_launcher', text: 'this Friday doesn’t start agents by itself' },
       };
     }
     try {
@@ -101,7 +101,7 @@ export class ManagedWorkers {
       return {
         started: false,
         agent_key: null,
-        blocked: { code: 'start_failed', text: `Friday could not start a worker: ${(e as Error).message}` },
+        blocked: { code: 'start_failed', text: `Friday couldn’t start an agent (${(e as Error).message})` },
       };
     }
   }
@@ -182,7 +182,10 @@ function quotaWait(state: FridayState, projectId: string, task: TaskView, facts:
   const tool = connectionLabel(d.host);
   const back = Date.parse(d.until) > Date.parse(facts.nowIso);
   if (d.action === 'wait' || (d.by === 'reset' && back)) {
-    return { code: 'quota_wait', text: `Waiting for ${tool}: back at ${clockTime(d.until, facts.nowIso)}` };
+    return {
+      code: 'quota_wait',
+      text: `Waiting for ${tool}. Its usage limit resets at ${clockTime(d.until, facts.nowIso)}.`,
+    };
   }
   const note = facts.managed?.noteFor(task.task_id);
   if (note) return note;
@@ -190,8 +193,8 @@ function quotaWait(state: FridayState, projectId: string, task: TaskView, facts:
     code: 'worker_starting',
     text:
       d.by === 'reset'
-        ? `${tool} is back, and Friday is giving it this task again`
-        : `${tool} reached its quota. ${connectionLabel(d.to?.connection ?? '')} is taking it over`,
+        ? `${tool} is back, and Friday is assigning this task to it again`
+        : `${tool} reached its usage limit. ${connectionLabel(d.to?.connection ?? '')} is continuing this task`,
   };
 }
 
@@ -221,20 +224,20 @@ export function whyNotStarted(
       const who = agentKeyOf(d.assigned_agent_id);
       switch (d.status) {
         case 'COMPLETED':
-          return 'finished, its work is being merged';
+          return 'finished, its changes are being merged';
         case 'ASSIGNED':
         case 'RUNNING':
-          return who ? `${who} is working on it` : 'being worked on';
+          return who ? `${who} is working on it` : 'running';
         case 'WAITING':
           return who ? `${who} is waiting on it` : 'waiting';
         case 'READY_FOR_VERIFICATION':
         case 'VERIFYING':
-          return 'being checked';
+          return 'checks are running';
         case 'FAILED':
         case 'REWORK':
-          return 'being redone';
+          return 'retrying';
         case 'HARNESS_LOST':
-          return 'its agent stopped';
+          return 'interrupted';
         default:
           return 'not started';
       }
@@ -244,9 +247,9 @@ export function whyNotStarted(
     return { code: 'dependencies', text: `waits for ${listed.join(', ')}${more}` };
   }
 
-  if (facts.paused) return { code: 'paused', text: 'Friday is paused: nothing new starts until you resume it' };
+  if (facts.paused) return { code: 'paused', text: 'Friday is paused. Nothing new starts until you resume it.' };
   if (facts.asked.has(task.task_id)) {
-    return { code: 'question', text: 'it waits for your answer under “Waiting for you”' };
+    return { code: 'question', text: 'it needs your answer under “Needs input”' };
   }
   const key = task.reserved_for_agent_key;
   const blocks = key
@@ -270,8 +273,8 @@ export function whyNotStarted(
         code: 'agent_away',
         text:
           harness && harness.attach_mode !== 'spawn'
-            ? `kept for ${key}, which is not connected. Open its window again, or give the task to another agent`
-            : `kept for ${key}, which is not connected. Give the task to another agent, or connect ${key} again`,
+            ? `kept for ${key}, which is not connected. Open its window again, or assign the task to another agent`
+            : `kept for ${key}, which is not connected. Assign the task to another agent, or connect ${key} again`,
       };
     }
     if (agent.current_task_id && agent.current_task_id !== task.task_id) {
@@ -297,7 +300,7 @@ export function whyNotStarted(
     return {
       code: 'shared_files',
       text: holder
-        ? `waits for ${named(holder)}: ${who ?? 'its agent'} is changing the same files in your project folder`
+        ? `waits for ${named(holder)}, because ${who ?? 'its agent'} is changing the same files in your project folder`
         : 'waits for a task that is changing the same files in the same folder',
     };
   }
@@ -309,7 +312,7 @@ export function whyNotStarted(
   if (/^waits: it shares files/i.test(reason)) {
     return {
       code: 'own_copy',
-      text: 'it shares files with a task that is running, so it goes to an agent that works in a copy of its own, and none is free right now',
+      text: 'it shares files with a task that is running, so it goes to an agent that works in its own worktree, and none is free right now',
     };
   }
   if (/^no available agent/i.test(reason)) {
@@ -319,7 +322,7 @@ export function whyNotStarted(
     if (anyone) return { code: 'no_agent', text: 'no agent is free right now' };
     // Friday starts one by itself where it can (2026-12-05): nobody is sent to Agents for a worker.
     return facts.managed?.active
-      ? { code: 'worker_starting', text: 'Friday is getting a worker ready for it' }
+      ? { code: 'worker_starting', text: 'Friday is starting an agent for it' }
       : { code: 'no_agent', text: 'no agent is connected, and this Friday starts none by itself' };
   }
   return { code: 'other', text: short(reason.replace(/^waits:\s*/i, ''), 300) };

@@ -1,6 +1,6 @@
 /**
  * The links between the Chat and the board (2026-12-05, docs/CHAT_PLAN.md section 6): a goal on
- * the Canvas and a row of "Waiting for you" open their conversation at the message they belong to;
+ * the Canvas and a row of "Needs input" open their conversation at the message they belong to;
  * a message in a conversation shows its work on the Canvas.
  *
  * A link never decides anything. A decision keeps its one card with its one id wherever it shows:
@@ -21,12 +21,12 @@ import { button, h } from '../ui/dom.js';
  * opened in the same one.
  */
 export async function openGoalConversation(ctx: AppContext, goalId: string): Promise<void> {
-  const r = await ctx.act('Open the conversation', () => ctx.api.goalConversation(goalId));
+  const r = await ctx.act('Couldn’t open the chat', () => ctx.api.goalConversation(goalId));
   if (r?.conversation_id) openConversation(ctx, r.conversation_id, { goal: goalId });
 }
 
 /**
- * The goal a row of "Waiting for you" belongs to; null for what belongs to no goal (a memory to
+ * The goal a row of "Needs input" belongs to; null for what belongs to no goal (a memory to
  * review, the project's settings, a message about nothing in particular, a task without a goal).
  */
 export function goalOfWaiting(board: UiSnapshot | null, item: WaitingItem): string | null {
@@ -55,12 +55,12 @@ export function goalOfWaiting(board: UiSnapshot | null, item: WaitingItem): stri
 }
 
 /**
- * "Open conversation" under a row of "Waiting for you": the conversation opens at the message that
+ * "Open chat" under a row of "Needs input": the conversation opens at the message that
  * waits, with the same decision card there. The row itself keeps what it did before.
  */
 export function conversationLink(ctx: AppContext, goalId: string): HTMLElement {
   const link = button(
-    'Open conversation',
+    'Open chat',
     () => {
       if (link.disabled) return;
       link.disabled = true;
@@ -70,7 +70,7 @@ export function conversationLink(ctx: AppContext, goalId: string): HTMLElement {
     },
     {
       class: 'ch-open-link',
-      title: 'Open the conversation this belongs to. What waits for you is there too, under its message.',
+      title: 'Open the chat this belongs to. What needs your input is there too, under its message.',
       dataset: { action: 'open-conversation', goal: goalId },
     },
   );
@@ -83,7 +83,7 @@ export function onCanvas(board: UiSnapshot | null, goalId: string | null | undef
 }
 
 /**
- * "Show on canvas" on a message: the Canvas, with the task of that message selected and brought
+ * "Show on Canvas" on a message: the Canvas, with the task of that message selected and brought
  * into view (for a plan, the first task of its goal; the goal's own card while it has none).
  * Finished work the board hides is shown again first, or there would be nothing to look at.
  */

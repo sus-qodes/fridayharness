@@ -354,7 +354,7 @@ export async function taskDiff(
           : since.changes;
         if (mine && since.changes.length > changes.length) {
           notes.push(
-            `${since.changes.length - changes.length} other change(s) in the project folder are not this task's and are left out`,
+            `${since.changes.length - changes.length} other change(s) in the project folder aren’t this task’s and are left out`,
           );
         }
         if (base_found) {
@@ -461,7 +461,7 @@ export async function taskDiff(
     });
   }
   if (!c.files.length) notes.push('no changes recorded for this task yet');
-  else notes.push('no revision to compare: these are the paths Friday saw and the agent claimed');
+  else notes.push('no revision to compare, so these are the paths Friday saw and the agent claimed');
   return { task_id: taskId, source: 'none', root, base: null, files: c.files, truncated: c.truncated, notes };
 }
 
@@ -480,7 +480,7 @@ export async function goalDiff(
   const notes: string[] = [];
   const c = new Collector(state, opts, protectedClassifier(root, root, opts.stateDir));
   if (head.code !== 0) {
-    notes.push(`the goal has no branch ${branch} yet: nothing was integrated`);
+    notes.push(`the goal has no branch ${branch} yet, so nothing was merged`);
     return {
       goal_id: goalId,
       source: 'goal',

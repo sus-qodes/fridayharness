@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { realTimers } from '../notch/island-fsm.js';
 import { makeContext, type TestContext } from '../test/context.js';
 import {
+  makeAgent,
   makeApproval,
   makeEscalation,
   makeGoal,
+  makeHarness,
   makeInboxItem,
   makePlan,
   makeScenario,
@@ -243,7 +245,7 @@ describe('notifications (plan FD-25)', () => {
       proposed_by: { kind: 'master_brain', id: 'master-brain' },
     });
     ctx.board(makeSnapshot({ goals: [goal], plans: { [goal.goal_id]: { active: null, proposed: next } } }));
-    expect(f.shown.map((n) => n.title)).toEqual(['A plan waits for your review — Friday — shop']);
+    expect(f.shown.map((n) => n.title)).toEqual(['A plan is ready for your review — Friday — shop']);
   });
 
   it('announces questions, proposed plans, blocked agents, failures and lost agents', () => {
@@ -277,9 +279,9 @@ describe('notifications (plan FD-25)', () => {
     // Five notices, three shown, one summary.
     expect(f.shown.map((n) => n.title)).toEqual([
       'A question for you — Friday — shop',
-      'A plan waits for your review — Friday — shop',
+      'A plan is ready for your review — Friday — shop',
       'An agent is blocked — Friday — shop',
-      'Friday — shop: 2 more items need you',
+      'Friday — shop: 2 more items need your input',
     ]);
     expect(f.shown[0]?.options?.body).toBe(`Stack? ${HOSTILE}`);
     expect(f.shown[2]?.options?.body).toBe('codex-1: Which names?');
@@ -301,18 +303,46 @@ describe('notifications (plan FD-25)', () => {
     });
     const notices = diffNotices(memory, board, NOW);
     expect(notices.map((n) => [n.title, n.body, n.taskId])).toEqual([
-      ['Work is ready for you to check', `claude-1: Add the API ${HOSTILE}`, 't1'],
-      ['A goal is ready to land', 'Add discount codes', null],
+      ['A task is ready for review', `claude-1: Add the API ${HOSTILE}`, 't1'],
+      ['A goal is ready to merge', 'Add discount codes', null],
     ]);
     expect(diffNotices(memory, board, NOW)).toEqual([]);
     // Work that waited when the page opened is not announced.
     expect(diffNotices(remember(board, NOW), board, NOW)).toEqual([]);
   });
 
+  it('names an agent the board knows by its product, and a second one of that product by its number', () => {
+    const board = makeSnapshot({
+      agents: [
+        makeAgent({ agent_id: 'agent_c1', agent_key: 'claude-1', harness_id: 'h_c1' }),
+        makeAgent({ agent_id: 'agent_c2', agent_key: 'claude-2', harness_id: 'h_c2' }),
+      ],
+      harnesses: [
+        makeHarness({ harness_id: 'h_c1', requested_agent_key: 'claude-1' }),
+        makeHarness({ harness_id: 'h_c2', requested_agent_key: 'claude-2' }),
+      ],
+      tasks: [
+        makeTask({ task_id: 't1', status: 'READY_FOR_VERIFICATION', agent_key: 'claude-1', summary: 'Add the API' }),
+        makeTask({
+          task_id: 't2',
+          status: 'WAITING',
+          waiting_reason: 'blocked',
+          agent_key: 'claude-2',
+          waiting_note: 'Which names?',
+        }),
+      ],
+    });
+    const notices = diffNotices(remember(makeSnapshot(), NOW), board, NOW);
+    expect(notices.map((n) => [n.title, n.body])).toEqual([
+      ['A task is ready for review', 'Claude Code: Add the API'],
+      ['An agent is blocked', 'Claude Code 2: Which names?'],
+    ]);
+  });
+
   it('announces a task each time it fails again, and an agent blocking again', () => {
     const memory = remember(makeSnapshot(), NOW);
     const failed = makeSnapshot({ tasks: [makeTask({ task_id: 't', status: 'FAILED' })] });
-    expect(diffNotices(memory, failed, NOW).map((n) => n.title)).toEqual(['A task failed']);
+    expect(diffNotices(memory, failed, NOW).map((n) => n.title)).toEqual(['A task’s checks failed']);
     expect(diffNotices(memory, failed, NOW)).toEqual([]);
     diffNotices(memory, makeSnapshot({ tasks: [makeTask({ task_id: 't', status: 'REWORK' })] }), NOW);
     expect(diffNotices(memory, failed, NOW)).toHaveLength(1);
@@ -354,7 +384,7 @@ describe('notifications (plan FD-25)', () => {
     ctx.store.patch('system', { connection: 'live' });
     ctx.store.patch('system', { connection: 'stopped' });
     ctx.store.patch('system', { sequence: 5 });
-    expect(f.shown.map((n) => n.title)).toEqual(['Friday stopped — Friday — shop']);
+    expect(f.shown.map((n) => n.title)).toEqual(['Friday isn’t running — Friday — shop']);
   });
 
   it('a click focuses the window, selects the task and closes the notification', () => {
@@ -388,7 +418,7 @@ describe('notifications (plan FD-25)', () => {
     ctx.board(board);
     ctx.board({ ...board });
     expect(f.shown).toHaveLength(1);
-    expect(f.shown[0]?.title).toBe('A message waits for your reply — Friday — shop');
+    expect(f.shown[0]?.title).toBe('A message needs your reply — Friday — shop');
     expect(f.shown[0]?.options).toMatchObject({
       body: `claude-1: Which plan names? ${HOSTILE}`,
       tag: 'message:dlv_req',
@@ -417,7 +447,7 @@ describe('notifications (plan FD-25)', () => {
     });
     ctx.board(makeSnapshot({ inbox: [first, blocking] }));
     expect(f.shown.map((n) => n.options?.tag)).toEqual(['message:dlv_block']);
-    expect(f.shown[0]?.options?.body).toBe('Friday’s planner: Choose the plan to keep.');
+    expect(f.shown[0]?.options?.body).toBe('Planning model: Choose the plan to keep.');
     // Replied to (or acknowledged): the delivery leaves the inbox and the notification closes.
     ctx.board(makeSnapshot({ inbox: [first] }));
     expect(f.shown[0]?.closed).toBe(true);
@@ -458,7 +488,7 @@ describe('notifications (plan FD-25)', () => {
       'approval:apr_2',
       'more:approval:apr_3',
     ]);
-    expect(f.shown.at(-1)?.title).toBe('Friday — shop: 3 more items need you');
+    expect(f.shown.at(-1)?.title).toBe('Friday — shop: 3 more items need your input');
   });
 
   it('keeps working when the browser refuses page notifications', () => {

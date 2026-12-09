@@ -183,7 +183,7 @@ export function mountBrainRoutes(d: BrainRouteDeps): void {
 
   app.post(`${P}/goals/:gid/cancel`, op, async (c) => {
     const body = await json(c);
-    const reason = typeof body.reason === 'string' && body.reason ? body.reason : 'cancelled by a human';
+    const reason = typeof body.reason === 'string' && body.reason ? body.reason : 'canceled by you';
     return c.json(state.cancelGoal(pid, human, c.req.param('gid'), reason));
   });
 

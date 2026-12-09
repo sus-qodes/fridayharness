@@ -167,9 +167,9 @@ describe('planning with Claude Code', () => {
     const { steps } = onDesktop(ctx);
     const td = new Teardown();
     const el = plannerQuickSetup(ctx, td);
-    expect(el.textContent).toContain('no API key');
-    expect(el.textContent).toContain('your own choice, kept on this computer');
-    buttonBy(el, 'Use Claude Code to plan').click();
+    expect(el.textContent).toContain('No API key needed');
+    expect(el.textContent).toContain('This choice is yours and is kept on this computer');
+    buttonBy(el, 'Plan with Claude Code').click();
     await flush();
     // The one shared setting is asked about first, and said to be shared.
     expect(ctx.confirms[0]?.title).toBe('Allow planning through Claude Code in this project?');
@@ -187,7 +187,7 @@ describe('planning with Claude Code', () => {
     ctx.confirmAnswer = false;
     const td = new Teardown();
     const el = plannerQuickSetup(ctx, td);
-    buttonBy(el, 'Use Claude Code to plan').click();
+    buttonBy(el, 'Plan with Claude Code').click();
     await flush();
     expect(ctx.transport.calls.filter((c) => c.method === 'POST')).toEqual([]);
     expect(steps).toEqual([]);
@@ -206,8 +206,8 @@ describe('planning with Claude Code', () => {
     budget.value = '7';
     budget.dispatchEvent(new Event('input'));
     // The project's own limit holds whatever a person allows themselves.
-    expect(el.textContent).toContain("The project's own limit is $5 a day");
-    buttonBy(el, 'Use Claude Code to plan').click();
+    expect(el.textContent).toContain('The project’s limit is $5 a day');
+    buttonBy(el, 'Plan with Claude Code').click();
     await flush();
     expect(ctx.confirms).toHaveLength(0);
     expect(sent(ctx, '/config/settings')).toEqual([]);
@@ -227,7 +227,7 @@ describe('planning with Claude Code', () => {
       },
     });
     const td = new Teardown();
-    buttonBy(plannerQuickSetup(declined, td), 'Use Claude Code to plan').click();
+    buttonBy(plannerQuickSetup(declined, td), 'Plan with Claude Code').click();
     await flush();
     expect(no.steps).toEqual([`allow ${CLAUDE_CODE_BUDGET} claude-code`]);
     td.run();
@@ -239,7 +239,7 @@ describe('planning with Claude Code', () => {
     });
     const yes = onDesktop(running);
     const td2 = new Teardown();
-    buttonBy(plannerQuickSetup(running, td2), 'Use Claude Code to plan').click();
+    buttonBy(plannerQuickSetup(running, td2), 'Plan with Claude Code').click();
     await flush();
     expect(yes.steps).toEqual([`allow ${CLAUDE_CODE_BUDGET} claude-code`]);
     td2.run();
@@ -250,8 +250,8 @@ describe('planning with Claude Code', () => {
     const { steps } = onDesktop(ctx);
     const td = new Teardown();
     const el = plannerQuickSetup(ctx, td);
-    expect(el.textContent).toContain('Friday did not find Claude Code on this computer');
-    const start = buttonBy(el, 'Use Claude Code to plan');
+    expect(el.textContent).toContain('Friday didn’t find Claude Code on this computer');
+    const start = buttonBy(el, 'Plan with Claude Code');
     expect(start.disabled).toBe(true);
     start.click();
     await flush();
@@ -275,10 +275,10 @@ describe('planning with Claude Code', () => {
     const { steps } = onDesktop(ctx);
     const td = new Teardown();
     const el = plannerQuickSetup(ctx, td);
-    buttonBy(el, 'Use Claude Code to plan').click();
+    buttonBy(el, 'Plan with Claude Code').click();
     await flush();
     expect(steps).toEqual([]);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Plan with Claude Code' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t use Claude Code for planning' });
     expect(el.querySelector('img')).toBeNull();
     td.run();
   });
@@ -292,12 +292,12 @@ describe('planning with Claude Code', () => {
     const el = plannerQuickSetup(ctx, td);
     const command = `friday brain allow-remote --provider claude-code --budget ${CLAUDE_CODE_BUDGET}`;
     expect(el.textContent).toContain(command);
-    buttonBy(el, 'Use Claude Code to plan').click();
+    buttonBy(el, 'Plan with Claude Code').click();
     await flush();
     expect(sent(ctx, '/brain/planner-choice')).toEqual([{ provider: 'claude-code' }]);
     // Chosen, not yet approved here, a restart due: the approval step is still shown.
     ctx.board(makeSnapshot({ brain: choosing({ claude_code: cc({ allowed: true }) }) }));
-    expect(el.textContent).toContain('restart needed');
+    expect(el.textContent).toContain('Restart needed');
     expect(el.textContent).toContain(command);
     // Once approved, only the restart is left.
     ctx.board(makeSnapshot({ brain: choosing({ claude_code: cc({ allowed: true, approved: true }) }) }));
@@ -313,15 +313,15 @@ describe('planning with Claude Code', () => {
     const { steps } = onDesktop(ctx);
     const td = new Teardown();
     const el = plannerQuickSetup(ctx, td);
-    expect(el.textContent).toContain('restart needed');
+    expect(el.textContent).toContain('Restart needed');
     buttonBy(el, 'Restart Friday').click();
     await flush();
     expect(steps).toEqual(['restart']);
     ctx.board(makeSnapshot({ brain: viaClaudeCode({ planner_available: true }) }));
     expect(el.textContent).toContain('Friday plans through Claude Code.');
-    expect(() => buttonBy(el, 'Use Claude Code to plan')).toThrow();
+    expect(() => buttonBy(el, 'Plan with Claude Code')).toThrow();
     // Turning it off again is this person's choice too, with the restart that stops the planner.
-    buttonBy(el, 'I’ll write plans myself instead').click();
+    buttonBy(el, 'Turn off planning').click();
     await flush();
     expect(sent(ctx, '/brain/planner-choice')).toEqual([{ provider: 'none' }]);
     expect(steps).toEqual(['restart', 'restart']);
@@ -367,7 +367,7 @@ describe('checking the work automatically', () => {
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'verification.auto_on_completion': true } }]);
     expect(ctx.confirms).toHaveLength(1);
     expect(ctx.confirms[0]?.body).toContain(
-      'Finished work is checked automatically (verification.auto_on_completion: false → true, .friday/config.yaml)',
+      'Checks run automatically on finished tasks (verification.auto_on_completion: false → true, .friday/config.yaml)',
     );
     expect(sent(ctx, '/policy/trust')).toEqual([{ loosening_hash: 'hash0123456789ab' }]);
     expect(ctx.refreshes).toBe(1);
@@ -405,13 +405,13 @@ describe('checking the work automatically', () => {
     });
     const td = new Teardown();
     const el = autoVerifySwitch(ctx, td);
-    expect(el.textContent).toContain('config.yaml already asks for it');
-    buttonBy(el, 'Trust and turn on').click();
+    expect(el.textContent).toContain('config.yaml already requests it');
+    buttonBy(el, 'Allow and turn on').click();
     await flush();
     expect(sent(ctx, '/config/settings')).toHaveLength(0);
     expect(sent(ctx, '/policy/trust')).toHaveLength(1);
     ctx.board(makeSnapshot({ verification: { checks: [], auto_on_completion: true, auto_requested: true } }));
-    expect(el.textContent).toContain('Work is checked as soon as the agent says it is done.');
+    expect(el.textContent).toContain('Checks run as soon as the agent finishes.');
     td.run();
   });
 
@@ -424,13 +424,13 @@ describe('checking the work automatically', () => {
     });
     const td = new Teardown();
     const el = autoVerifySwitch(ctx, td);
-    expect(() => buttonBy(el, 'Trust and turn on')).toThrow();
+    expect(() => buttonBy(el, 'Allow and turn on')).toThrow();
     buttonBy(el, 'Turn on').click();
     await flush();
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'verification.auto_on_completion': true } }]);
     // Both are shown before the trust: the person sees what else they trust with it.
     expect(ctx.confirms[0]?.body).toContain(
-      'This folder is treated as disposable: commands that would wait for your approval run on their own (sandbox: false → true, .friday/config.yaml)',
+      'This folder is treated as disposable, so commands that would need your approval run without asking (sandbox: false → true, .friday/config.yaml)',
     );
     expect(sent(ctx, '/policy/trust')).toHaveLength(1);
     td.run();
@@ -441,7 +441,7 @@ describe('checking the work automatically', () => {
       answers: { 'GET /policy': POLICY(false, ['sandbox']) },
     });
     const td2 = new Teardown();
-    buttonBy(autoVerifySwitch(other, td2), 'Trust and turn on').click();
+    buttonBy(autoVerifySwitch(other, td2), 'Allow and turn on').click();
     await flush();
     expect(sent(other, '/policy/trust')).toHaveLength(0);
     expect(other.confirms).toHaveLength(0);
@@ -456,7 +456,7 @@ describe('checking the work automatically', () => {
     });
     const td = new Teardown();
     const el = autoVerifySwitch(ctx, td);
-    expect(el.textContent).toContain('This project has no checks of its own set yet');
+    expect(el.textContent).toContain('This project has no project checks yet');
     buttonBy(el, 'Turn on').click();
     await flush();
     expect(ctx.confirms).toHaveLength(0);
@@ -464,7 +464,7 @@ describe('checking the work automatically', () => {
     td.run();
     // With checks of its own, that note is not shown.
     const td2 = new Teardown();
-    expect(autoVerifySwitch(makeContext(), td2).textContent).not.toContain('no checks of its own');
+    expect(autoVerifySwitch(makeContext(), td2).textContent).not.toContain('no project checks yet');
     td2.run();
   });
 });
@@ -481,7 +481,7 @@ describe('turning a switch off again (2026-11-17)', () => {
     buttonBy(el, 'Turn off').click();
     await flush();
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'verification.auto_on_completion': false } }]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Finished work waits for you to click Check' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Checks now run when you select Run checks.' });
     expect(ctx.confirms).toHaveLength(0);
     expect(sent(ctx, '/policy/trust')).toHaveLength(0);
     expect(ctx.refreshes).toBe(1);
@@ -498,11 +498,11 @@ describe('turning a switch off again (2026-11-17)', () => {
     buttonBy(autoVerifySwitch(ctx, td), 'Turn off').click();
     await flush();
     expect(ctx.confirms).toHaveLength(1);
-    expect(ctx.confirms[0]?.title).toBe('Keep these settings on?');
+    expect(ctx.confirms[0]?.title).toBe('Allow these settings again?');
     expect(ctx.confirms[0]?.body[0]).toBe(
       'Plans start without waiting for your approval (master_brain.auto_approve: false → true, .friday/config.yaml)',
     );
-    expect(ctx.confirms[0]?.body[1]).toContain('trusted together with the one you just turned off');
+    expect(ctx.confirms[0]?.body[1]).toContain('allowed together with the one you just turned off');
     expect(sent(ctx, '/policy/trust')).toEqual([{ loosening_hash: 'hash0123456789ab' }]);
     td.run();
   });
@@ -513,7 +513,7 @@ describe('turning a switch off again (2026-11-17)', () => {
       answers: { 'GET /policy': { policy: { loosening: [], loosening_hash: null, trusted: true } } },
     });
     const td = new Teardown();
-    buttonBy(autoVerifySwitch(ctx, td), 'Take it out of config.yaml').click();
+    buttonBy(autoVerifySwitch(ctx, td), 'Remove from config.yaml').click();
     await flush();
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'verification.auto_on_completion': false } }]);
     td.run();
@@ -539,8 +539,8 @@ describe('starting plans without asking (2026-11-17)', () => {
     });
     const td = new Teardown();
     const el = autoApproveSwitch(ctx, td);
-    expect(el.textContent).toContain('Start plans without asking me');
-    expect(el.textContent).toContain('A plan the planner has a question about still waits for you.');
+    expect(el.textContent).toContain('Auto-approve plans');
+    expect(el.textContent).toContain('A plan that comes with a question still needs your input.');
     buttonBy(el, 'Turn on').click();
     await flush();
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'master_brain.auto_approve': true } }]);
@@ -548,7 +548,7 @@ describe('starting plans without asking (2026-11-17)', () => {
       'Plans start without waiting for your approval (master_brain.auto_approve: false → true, .friday/config.yaml)',
     );
     expect(sent(ctx, '/policy/trust')).toEqual([{ loosening_hash: 'hash0123456789ab' }]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Plans now start without waiting for you' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Plans now start without your approval.' });
     td.run();
   });
 
@@ -558,13 +558,13 @@ describe('starting plans without asking (2026-11-17)', () => {
       answers: { 'GET /policy': POLICY(false, ['sandbox']) },
     });
     const td = new Teardown();
-    buttonBy(autoApproveSwitch(other, td), 'Trust and turn on').click();
+    buttonBy(autoApproveSwitch(other, td), 'Allow and turn on').click();
     await flush();
     expect(sent(other, '/config/settings')).toHaveLength(0);
     expect(sent(other, '/policy/trust')).toHaveLength(0);
     expect(other.toasts.at(-1)).toMatchObject({
       kind: 'warn',
-      text: 'Starting plans automatically is not among the settings that wait for trust',
+      text: 'Auto-approving plans isn’t among the settings waiting to be allowed.',
     });
     td.run();
 
@@ -574,11 +574,11 @@ describe('starting plans without asking (2026-11-17)', () => {
     });
     const td2 = new Teardown();
     const el = autoApproveSwitch(on, td2);
-    expect(el.textContent).toContain('Plans start as soon as the planner proposes them.');
+    expect(el.textContent).toContain('Plans start as soon as they’re proposed.');
     buttonBy(el, 'Turn off').click();
     await flush();
     expect(sent(on, '/config/settings')).toEqual([{ set: { 'master_brain.auto_approve': false } }]);
-    expect(on.toasts.at(-1)).toEqual({ kind: 'success', text: 'Each plan waits for your approval' });
+    expect(on.toasts.at(-1)).toEqual({ kind: 'success', text: 'Each plan now needs your approval.' });
     td2.run();
   });
 });
@@ -621,7 +621,7 @@ describe('putting finished work into the project (2026-11-17)', () => {
     expect(sent(ctx, '/config/settings')).toEqual([{ set: { 'landing.mode': 'goal' } }]);
     expect(ctx.confirms).toHaveLength(1);
     expect(ctx.confirms[0]?.body).toContain(
-      'A goal that has passed its checks is put into your project without asking (landing.mode: ask → goal, .friday/config.yaml)',
+      'A goal that has passed its checks is merged into your project without asking (landing.mode: ask → goal, .friday/config.yaml)',
     );
     expect(sent(ctx, '/policy/trust')).toEqual([{ loosening_hash: 'hash0123456789ab' }]);
     ctx.board(makeSnapshot({ verification: CHECKED, landing: { mode: 'goal', requested: 'goal' } }));
@@ -646,7 +646,7 @@ describe('putting finished work into the project (2026-11-17)', () => {
   it('says that nothing lands by itself in a project without a required check', () => {
     const ctx = makeContext({ snapshot: makeSnapshot({ verification: { checks: [], auto_on_completion: false } }) });
     const td = new Teardown();
-    expect(landingChoice(ctx, td).textContent).toContain('no required check');
+    expect(landingChoice(ctx, td).textContent).toContain('no required project check');
     td.run();
   });
 });
@@ -667,7 +667,7 @@ describe('a switch that says where it stands (2026-11-18)', () => {
     expect(on?.getAttribute('aria-checked')).toBe('true');
     expect(on?.textContent).toBe('On');
     expect(on?.getAttribute('aria-label')).toBe('Turn off');
-    expect(el.textContent).toContain('Work is checked as soon as the agent says it is done.');
+    expect(el.textContent).toContain('Checks run as soon as the agent finishes.');
     td.run();
   });
 });

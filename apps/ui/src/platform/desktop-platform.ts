@@ -12,8 +12,8 @@ import { ApiError } from './transport.js';
 export const DIALOG_CANCELLED = 'DESKTOP-1003';
 
 /** The test notification Settings → Desktop app sends. */
-export const TEST_TITLE = 'Friday: a test notification';
-export const TEST_BODY = 'This is how Friday tells you that an approval, a question or a failure waits for you.';
+export const TEST_TITLE = 'Test notification from Friday';
+export const TEST_BODY = 'This is how Friday notifies you when an approval, a question or a failure needs your input.';
 
 export function desktopPlatform(
   core: Pick<TauriCore, 'invoke'>,

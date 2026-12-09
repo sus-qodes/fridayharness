@@ -58,7 +58,7 @@ function setup(opts: ShellOptions = {}, o: { areas?: AreaSet; answers?: Answers 
   shells.push(shell);
   const r = shell.regions;
   const app = root.querySelector('.sh-app') as HTMLElement;
-  const tab = (name: 'Spatial Canvas' | 'Chat' | 'Settings') =>
+  const tab = (name: 'Canvas' | 'Chat' | 'Settings') =>
     r.top.querySelector(`.sh-views [aria-label="${name}"]`) as HTMLButtonElement;
   const view = () => ctx.store.select('ui').activeView;
   const showing = () => ({
@@ -102,7 +102,7 @@ describe('the shell’s views', () => {
     expect(t.showing()).toEqual(SETTINGS);
     expect(t.app.classList.contains('sh-view-chat')).toBe(false);
 
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     expect(t.view()).toBe('canvas');
     expect(current()).toEqual(['Canvas']);
     expect(t.showing()).toEqual(CANVAS);
@@ -138,7 +138,7 @@ describe('the shell’s views', () => {
     expect(lastView(PID, storage)).toBe('chat');
     t.tab('Settings').click();
     expect(lastView(PID, storage)).toBe('chat');
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     expect(lastView(PID, storage)).toBe('canvas');
     expect(lastView('proj_000000000000000000000000t2', storage)).toBe('chat');
   });
@@ -200,7 +200,7 @@ describe('the shell’s views', () => {
     t.ctx.store.patch('ui', { activeView: 'settings' });
     await flush();
     expect(t.view()).toBe('settings');
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     t.ctx.store.patch('ui', { selectedTaskId: 'task_9' });
     await flush();
     expect(t.view()).toBe('canvas');
@@ -229,7 +229,7 @@ describe('the shell’s views', () => {
 
     // From the canvas, the same door leads back to the canvas.
     t.ctx.store.patch('ui', { drawer: null });
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     t.tab('Settings').click();
     openDrawer(t.ctx, { kind: 'inbox' });
     expect(t.view()).toBe('canvas');
@@ -251,7 +251,7 @@ describe('the shell’s views', () => {
     t.press({ key: ',', ctrlKey: true });
     expect(t.view()).toBe('chat');
 
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     t.press({ key: ',', ctrlKey: true });
     expect(t.view()).toBe('settings');
     t.press({ key: 'Escape' });
@@ -292,7 +292,7 @@ describe('the shell’s views', () => {
     collapse?.();
     expect(t.showing()).toEqual(CHAT);
     expect(t.app.classList.contains('sh-waiting-open')).toBe(false);
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     expect(t.showing()).toEqual(CANVAS);
     expect(t.r.rail.classList.contains('sh-rail-collapsed')).toBe(false);
 
@@ -313,7 +313,7 @@ describe('the shell’s views', () => {
     expect(t.showing()).toEqual({ ...CHAT, rail: true });
 
     // From the board, and from Settings opened over the board, it is the board's rail as before.
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     t.tab('Settings').click();
     waiting.click();
     expect(t.view()).toBe('canvas');
@@ -327,7 +327,7 @@ describe('the shell’s views', () => {
     (t.r.top.querySelector('.sh-metric-waiting') as HTMLButtonElement).click();
     expect(t.showing()).toEqual({ ...CHAT, rail: true });
     expect(t.r.rail.classList.contains('sh-rail-collapsed')).toBe(false);
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     expect(t.r.rail.classList.contains('sh-rail-collapsed')).toBe(true);
   });
 
@@ -415,7 +415,7 @@ describe('the tour of the board', () => {
     expect(spotlight(t).hidden).toBe(true);
     t.tab('Settings').click();
     expect(spotlight(t).hidden).toBe(true);
-    t.tab('Spatial Canvas').click();
+    t.tab('Canvas').click();
     expect(spotlight(t).hidden).toBe(false);
   });
 

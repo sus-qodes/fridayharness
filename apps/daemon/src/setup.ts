@@ -138,7 +138,7 @@ export async function buildProjectGraph(opts: BuildProjectGraphOptions): Promise
   try {
     root = await GitRoot.open(opts.projectRoot);
   } catch {
-    say('No git repository here yet: the code graph is built once the repository has git');
+    say('This folder isn’t a Git repository yet. The code graph is built once it is.');
     return finish('skipped', 'not a git repository');
   }
   const service =
@@ -168,7 +168,7 @@ export async function buildProjectGraph(opts: BuildProjectGraphOptions): Promise
     return finish('done', null);
   } catch (e) {
     const message = (e as Error).message ?? String(e);
-    say(`The code graph could not be built: ${message}`);
+    say(`Couldn’t build the code graph (${message}).`);
     return finish('failed', message);
   } finally {
     if (!opts.graph) service.close();

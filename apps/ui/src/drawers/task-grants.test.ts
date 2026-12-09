@@ -45,7 +45,7 @@ describe('which allowances still hold', () => {
     expect(grantReach({ reuse: 'task', expires_at: null }, NOW)).toBe('until the task ends');
     expect(grantReach({ reuse: 'run', expires_at: null }, NOW)).toBe('for the current attempt');
     expect(grantReach({ reuse: 'task', expires_at: '2026-10-17T10:05:00.000Z' }, NOW)).toBe(
-      'until the task ends (lapses in 5 min)',
+      'until the task ends (expires in 5 min)',
     );
   });
 });
@@ -109,9 +109,9 @@ describe('Allowed for this task (2026-11-17)', () => {
     (g.el.querySelector('button') as HTMLButtonElement).click();
     await settle();
     expect(ctx.transport.to('POST', '/approvals/apr_task/revoke').map((c) => c.body)).toEqual([
-      { note: 'taken back in the task inspector' },
+      { note: 'revoked in the task inspector' },
     ]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Taken back: the agent asks again next time' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Approval revoked. The agent asks again next time.' });
     expect(g.el.childElementCount).toBe(0);
     expect(counts).toEqual([1, 0]);
     g.destroy();

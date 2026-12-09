@@ -496,6 +496,13 @@ const CAPABILITIES: Record<HostId, PcConnection['capabilities']> = {
 /** The services a key plans through, by the id the key is stored under. */
 const KEY_PROVIDERS = [{ id: 'anthropic', label: 'Anthropic', key_env: 'ANTHROPIC_API_KEY' }, ...KEYED_PLANNERS];
 
+/** An agent's own reason as a sentence of its own: a plain first word is raised, one full stop. */
+function asSentence(reason: string): string {
+  const text = reason.trim();
+  const first = /^[a-z]+(?=[\s,])/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
 /** What the checks of this PC found, before any of it is put into words. */
 export interface MachineFindings {
   /** The managed host checks (`managedHostInventory`). */
@@ -534,27 +541,28 @@ export function connectionRows(found: MachineFindings): PcConnection[] {
     });
     if (info?.found && info.supported) {
       const capability = CAPABILITIES[id].includes('plan')
-        ? 'Can plan and run managed tasks.'
-        : 'Can run managed tasks.';
+        ? 'Can plan, and can run tasks when Friday starts it.'
+        : 'Can run tasks when Friday starts it.';
       // The same rule as the workers Friday starts by itself (`signInStanding`).
       const standing = signInStanding(info.sign_in);
-      if (standing === 'unverified') return row('unverified', `${capability} Sign in inside the tool and check again.`);
-      if (standing === 'not_signed_in') return row('setup', `${capability} Friday found no sign-in for this tool.`);
+      if (standing === 'unverified')
+        return row('unverified', `${capability} Sign in to the agent itself, then refresh.`);
+      if (standing === 'not_signed_in') return row('setup', `${capability} Friday found no sign-in for this agent.`);
       // A tool signed in with a key is charged per call, as the key itself is.
       if (standing === 'metered')
         return row('ready', `${capability} Signed in with an API key, which is charged per use.`, { metered: true });
       return row('ready', capability);
     }
-    if (!info?.found && !found.installed(id)) return row('missing', 'Install the tool, then check again.');
-    if (id === 'deepseek') return row('detected', 'Installed. Friday can detect this harness.');
-    if (id === 'opencode') return row('project', 'Configure an OpenCode worker and its model server in a project.');
+    if (!info?.found && !found.installed(id)) return row('missing', 'Install the agent, then refresh.');
+    if (id === 'deepseek') return row('detected', 'Installed. Friday can detect this agent.');
+    if (id === 'opencode') return row('project', 'Configure an OpenCode agent and its model server in a project.');
     // The IDE alone: its person opens it, and Friday starts nothing.
     if (id === 'antigravity' && !info?.found)
       return row('project', 'Open a project to connect the Antigravity IDE.', {
         kind: 'editor',
         capabilities: ['attach_editor'],
       });
-    return row('setup', info?.reason ?? 'Update the tool and check again.');
+    return row('setup', info?.reason ? asSentence(info.reason) : 'Update the agent, then refresh.');
   });
   const api = KEY_PROVIDERS.filter((p) => found.keys.includes(p.id)).map(
     (p): PcConnection => ({
@@ -574,7 +582,7 @@ export function connectionRows(found: MachineFindings): PcConnection[] {
           id: 'local',
           label: 'Local model server',
           status: 'unverified',
-          detail: 'Endpoint configured. Verify it in Planner settings.',
+          detail: 'Endpoint configured. Verify it in Settings > Planning.',
           ...LOCAL_TOOL,
           kind: 'local',
           capabilities: ['plan'],
@@ -622,7 +630,7 @@ function scanMachine(): MachineScan {
 
 /**
  * Machine-only inventory for the desktop: what was found, with the saved choices of this PC and
- * the connections its person turned off applied. The recommended brain and each kind of task's
+ * the connections its person turned off applied. The recommended brain and each type of task's
  * primary and fallback are worked out here, by the helpers a project's Friday uses.
  */
 export function scanReport(

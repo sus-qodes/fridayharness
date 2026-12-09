@@ -1,13 +1,14 @@
 /**
- * The approval card (micro; plan §7.5, handoff Part 06 §3, Part 01 §5.2): who asks, for which
- * task, the capability, and the target and purpose in full with visible escapes; a risk badge and
- * the expiry. Allow once (1), Allow for this task… (2, always the full view: the dots say so), Deny
- * (3, an optional reason sent as the decision note). The keys act only while focus is inside the card and no text
- * field has focus; `Enter` only activates the focused button; `Esc` never denies (FD-28).
+ * The approval card (micro; plan §7.5, handoff Part 06 §3, Part 01 §5.2): who asks and for what as
+ * its title ("<agent> wants to run a command"), for which task, the capability, and the target and
+ * purpose in full with visible escapes; a risk badge and the expiry. Allow once (1), Allow for this
+ * task… (2, always the full view: the dots say so), Deny (3, an optional reason sent as the decision
+ * note). The keys act only while focus is inside the card and no text field has focus; `Enter` only
+ * activates the focused button; `Esc` never denies (FD-28).
  *
  * A request for one file outside the task's own, asked for the task (2026-11-18: Friday raises it
  * when an agent it started is stopped at the edge of its files) offers that first: Allow this
- * file… (1), then Just this edit (2). A file is rarely finished in one edit.
+ * file… (1), then Allow this edit (2). A file is rarely finished in one edit.
  */
 import type { ApprovalRow } from '@friday/protocol';
 import { capabilityWords, knownCapability } from '../model/capability-words.js';
@@ -17,7 +18,19 @@ import { button, h, replace, setText } from '../ui/dom.js';
 import { cleanText, timeUntil, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { ARMING_TEXT, armDecisions, type Clock } from './arming.js';
-import { agentKeyOf, agentText, HIDDEN_WARNING, isExpired, nextId, riskBadge, riskOf, taskLine } from './common.js';
+import {
+  agentText,
+  approvalTitle,
+  HIDDEN_ACTION_WARNING,
+  isExpired,
+  nextId,
+  requesterCell,
+  requesterName,
+  riskBadge,
+  riskOf,
+  targetLabel,
+  taskLine,
+} from './common.js';
 import {
   type DecisionOutcome,
   decideApproval,
@@ -62,11 +75,13 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
   const titleId = nextId('approval-title');
 
   const expiry = h('span', { class: 'gv-expiry' });
+  // "<Agent> wants to run a command": written by `render`, as the request can change in place.
+  const title = h('h3', { class: 'gv-card-title', id: titleId });
   const head = h(
     'header',
     { class: 'gv-card-head' },
     h('span', { class: 'gv-card-icon gv-tone-approval' }, icon('shield', 16)),
-    h('h3', { class: 'gv-card-title', id: titleId }, 'Approval request'),
+    title,
     h('span', { class: 'spacer' }),
   );
   const riskSlot = h('span', { class: 'gv-risk-slot' });
@@ -175,11 +190,13 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
     // One confirmation: the desktop shows its own for this reach (`confirm_and_send`), over the
     // window that asked; a browser asks here.
     if (!ctx.platform.desktop) {
+      const target = truncate(cleanText(a.target ?? ''), 300);
       const ok = await ctx.confirm({
-        title: 'Allow this for the whole task?',
+        title: 'Allow for this task?',
         body: [
-          `${capabilityWords(a.capability)}: ${truncate(cleanText(a.target ?? ''), 300)}`,
-          'The agent may then do exactly this again on this task without asking.',
+          approvalTitle(requesterName(ctx.store.select('board'), a), a.capability),
+          ...(target ? [target] : []),
+          'The agent can then repeat exactly this action on this task without asking.',
         ],
         confirmLabel: 'Allow for this task',
       });
@@ -244,12 +261,12 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
         {
           key: '1',
           run: keyed(() => void (forFile(a) ? doAllowTask() : doAllowOnce())),
-          description: 'The first choice: Allow once, or Allow this file…',
+          description: 'Choose the first option (Allow once, or Allow this file…)',
         },
         {
           key: '2',
           run: keyed(() => void (forFile(a) ? doAllowOnce() : doAllowTask())),
-          description: 'The second: Allow for this task…, or Just this edit',
+          description: 'Choose the second option (Allow for this task…, or Allow this edit)',
         },
         { key: '3', run: keyed(openDeny), description: 'Deny' },
       ],
@@ -270,11 +287,11 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
     const now = ctx.now();
     const expired = isExpired(a, now);
     if (expired) {
-      setText(expiry, 'expired');
+      setText(expiry, 'Expired');
       expiry.classList.add('gv-expired');
     } else {
       expiry.classList.remove('gv-expired');
-      setText(expiry, a.expires_at ? `expires ${timeUntil(a.expires_at, now)}` : 'no expiry');
+      setText(expiry, a.expires_at ? `Expires ${timeUntil(a.expires_at, now)}` : 'No expiry');
     }
     actions.hidden = expired || !denyPanel.hidden;
     if (expired) denyPanel.hidden = true;
@@ -290,7 +307,7 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
   const render = (): void => {
     // Which choice comes first, and what each is called for this request.
     const file = forFile(a);
-    setText(onceLabel, file ? 'Just this edit' : 'Allow once');
+    setText(onceLabel, file ? 'Allow this edit' : 'Allow once');
     setText(taskLabel, file ? 'Allow this file…' : 'Allow for this task…');
     setText(onceKey, file ? '2' : '1');
     setText(taskKey, file ? '1' : '2');
@@ -300,10 +317,11 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
     allowTask.classList.toggle('btn-primary', file);
     actions.replaceChildren(...(file ? [allowTask, allowOnce, deny] : [allowOnce, allowTask, deny]));
     replace(riskSlot, riskBadge(a));
-    const agent = agentKeyOf(ctx.store.select('board'), a.requested_by_id) ?? a.requested_by_kind;
+    setText(title, approvalTitle(requesterName(ctx.store.select('board'), a), a.capability));
     replace(
       meta,
-      h('div', { class: 'gv-meta-row' }, h('dt', null, 'Agent'), h('dd', { class: 'mono' }, visible(agent))),
+      // Who asks, by the name the title gives them; the agent's key is in the tooltip.
+      h('div', { class: 'gv-meta-row' }, h('dt', null, 'Agent'), requesterCell(ctx.store.select('board'), a)),
       h(
         'div',
         { class: 'gv-meta-row' },
@@ -314,7 +332,7 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
       h(
         'div',
         { class: 'gv-meta-row' },
-        h('dt', null, 'Asks to'),
+        h('dt', null, 'Action'),
         h(
           'dd',
           { class: knownCapability(a.capability) ? 'gv-asks' : 'mono', title: visible(a.capability) },
@@ -324,9 +342,9 @@ export function approvalCard(ctx: AppContext, approval: ApprovalRow, opts: Appro
     );
     replace(
       body,
-      agentText('Exactly this', a.target, 'gv-target'),
-      agentText('The agent’s reason', a.purpose, 'gv-purpose'),
-      hasHidden(a.capability) ? h('div', { class: 'hidden-warning' }, `What it asks: ${HIDDEN_WARNING}`) : null,
+      agentText(targetLabel(a), a.target, 'gv-target'),
+      agentText('Reason (from the agent)', a.purpose, 'gv-purpose'),
+      hasHidden(a.capability) ? h('div', { class: 'hidden-warning' }, HIDDEN_ACTION_WARNING) : null,
     );
     const why = modalReason(a, 'once');
     pathNote.hidden = why === null;

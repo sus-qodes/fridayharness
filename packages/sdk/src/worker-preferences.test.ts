@@ -99,7 +99,7 @@ describe('a saved worker preference', () => {
     expect(save({ model: 'x', effort: null, extra: true })).toThrow();
     expect(existsSync(file())).toBe(false);
     expect(() => workerPreference('../escape', env)).not.toThrow();
-    expect(() => setWorkerPreference('../escape', { model: 'x', effort: null }, env)).toThrow(/Invalid worker role/);
+    expect(() => setWorkerPreference('../escape', { model: 'x', effort: null }, env)).toThrow(/Invalid agent role/);
   });
 });
 

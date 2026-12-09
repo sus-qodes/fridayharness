@@ -64,8 +64,8 @@ export function plannerSpendingCard(
     aria: { label: 'New daily limit in dollars' },
   });
   const under = h('div', { class: 'pn-spend-under' });
-  const change = button([icon('check', 14), 'Change the limit…'], () => void changeLimit(), { class: 'btn' });
-  const off = button('Turn spending off', () => void turnOff(), { class: 'btn btn-danger' });
+  const change = button([icon('check', 14), 'Change limit…'], () => void changeLimit(), { class: 'btn' });
+  const off = button('Turn off spending', () => void turnOff(), { class: 'btn btn-danger' });
 
   amountInput.addEventListener('input', () => {
     const v = clampNumber(amountInput.value, 0, 100_000);
@@ -82,7 +82,7 @@ export function plannerSpendingCard(
         ? h(
             'div',
             { class: 'pn-qs-limit muted', dataset: { role: 'project-limit' } },
-            `The project’s own limit is ${usd(s.project_usd)} a day: Friday holds planning to that, whatever you allow here. `,
+            `The project’s limit is ${usd(s.project_usd)} a day. Friday keeps planning within it, whatever you allow here. `,
             linkButton(`Raise the project’s limit to ${usd(amount)}`, () => void raiseProject(amount)),
           )
         : null,
@@ -105,15 +105,15 @@ export function plannerSpendingCard(
     renderUnder();
     const wanted = amount;
     // The shell asks in its own dialog; a cancel answers false, and nothing changed.
-    const done = await ctx.act('Change the spending limit', () => native.allowSpending(wanted, provider));
+    const done = await ctx.act('Couldn’t change the spending limit', () => native.allowSpending(wanted, provider));
     busy = false;
     if (done) {
       ctx.toast({
         kind: 'success',
         text:
           wanted > s.project_usd
-            ? `You allow ${usd(wanted)} a day; the project’s limit of ${usd(s.project_usd)} holds`
-            : `Planning may spend up to ${usd(wanted)} a day on this computer`,
+            ? `You allow ${usd(wanted)} a day, but the project’s limit of ${usd(s.project_usd)} applies.`
+            : `Planning can spend up to ${usd(wanted)} a day on this computer.`,
       });
       ctx.refresh();
     }
@@ -126,24 +126,24 @@ export function plannerSpendingCard(
     const ok = await ctx.confirm({
       title: `Raise the project’s limit to ${usd(to)} a day?`,
       body: [
-        'The project’s limit is in .friday/config.yaml, which your team shares: it holds for everyone who plans in this project, each within what they allow on their own computer. Commit the file to share the change.',
-        'Friday reads it when it starts: the new limit holds after a restart.',
+        'The project’s limit is in .friday/config.yaml, which your team shares. It applies to everyone who plans in this project, each within what they allow on their own computer. Commit the file to share the change.',
+        'Friday reads it when it starts, so the new limit applies after a restart.',
       ],
-      confirmLabel: 'Raise it',
+      confirmLabel: 'Raise limit',
     });
     if (!ok) return;
     busy = true;
     const set = await ctx.act(
-      'Raise the project’s limit',
+      'Couldn’t raise the project’s limit',
       () => ctx.api.editSettings({ [`providers.${provider}.daily_budget_usd`]: to }),
-      `The project’s limit is ${usd(to)} a day once Friday restarts`,
+      `The project’s limit is ${usd(to)} a day once Friday restarts.`,
     );
     busy = false;
     if (set && native && !restartBlocked(ctx)) {
       await ctx.act(
-        'Restart Friday',
+        'Couldn’t restart Friday',
         () => native.restart(),
-        (done) => (done ? 'Friday restarts with the new limit' : ''),
+        (done) => (done ? 'Restarting Friday with the new limit…' : ''),
       );
     }
     if (!td.done) {
@@ -155,21 +155,21 @@ export function plannerSpendingCard(
   async function turnOff() {
     if (busy) return;
     const ok = await ctx.confirm({
-      title: 'Turn planning’s spending off on this computer?',
+      title: 'Turn off planning spending on this computer?',
       body: [
-        `Friday stops planning ${whose(s)} until you allow it again. Goals wait for a plan you write yourself.`,
-        'Agents are not affected: what an agent spends is its own limit (Agents → Edit).',
+        `Friday stops planning ${whose(s)} until you allow it again. Until then, each goal needs a plan you write yourself.`,
+        'Agents aren’t affected. Each agent has its own spending limit (Agents > Edit).',
       ],
-      confirmLabel: 'Turn it off',
+      confirmLabel: 'Turn off spending',
       danger: true,
     });
     if (!ok) return;
     busy = true;
     off.disabled = true;
     const r = await ctx.act(
-      'Turn spending off',
+      'Couldn’t turn off spending',
       () => ctx.api.denySpending(provider),
-      'Planning may no longer spend on this computer',
+      'Planning can no longer spend on this computer.',
     );
     busy = false;
     if (td.done) return;
@@ -180,7 +180,7 @@ export function plannerSpendingCard(
   const el = h(
     'div',
     { class: 'pn-quick-setup pn-spending', dataset: { setup: 'spending' } },
-    h('div', { class: 'pn-qs-title' }, 'What planning may spend'),
+    h('div', { class: 'pn-qs-title' }, 'Spending limit'),
     h(
       'div',
       { class: 'row', dataset: { role: 'limit' } },
@@ -189,14 +189,14 @@ export function plannerSpendingCard(
     // Said once, where the figure is (the status above), and as what it is.
     provider === 'claude-code'
       ? note(
-          'The amounts are an estimate: what the planning would cost at list prices. With a Claude subscription nothing extra is billed for it; it counts toward your plan’s usage. Only when Claude Code is signed in with an API key is it what you pay.',
+          'The amounts are estimates of what planning would cost at list prices. With a Claude subscription nothing extra is billed for it. It counts toward your plan’s usage. Only when Claude Code is signed in with an API key is it what you pay.',
         )
       : null,
     s.yours_usd !== null && s.yours_usd > s.project_usd
-      ? note(`You allowed ${usd(s.yours_usd)}; the project’s own limit of ${usd(s.project_usd)} holds.`)
+      ? note(`You allowed ${usd(s.yours_usd)}, but the project’s limit of ${usd(s.project_usd)} applies.`)
       : null,
     note(
-      'When a day’s limit is reached, Friday stops planning and asks you. This limit is yours, kept on this computer.',
+      'When the daily limit is reached, Friday stops planning and asks you. This limit is yours and is kept on this computer.',
     ),
     h('label', { class: 'pn-qs-row' }, h('span', null, 'Daily limit (USD)'), amountInput),
     under,

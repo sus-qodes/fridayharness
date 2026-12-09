@@ -129,7 +129,7 @@ export function mountPalette(ctx: AppContext, container: HTMLElement): Component
     rows = [];
     const children: HTMLElement[] = [];
     if (!ranked.length) {
-      children.push(h('div', { class: 'empty dk-pal-empty' }, query ? 'Nothing matches.' : 'Nothing to show yet.'));
+      children.push(h('div', { class: 'empty dk-pal-empty' }, query ? 'No matching results.' : 'Nothing to show yet.'));
     } else if (!query) {
       // Grouped: Recent, then each group in order.
       let lastGroup = '';
@@ -187,7 +187,7 @@ export function mountPalette(ctx: AppContext, container: HTMLElement): Component
     try {
       await r.entry.run(ctx);
     } catch (e) {
-      ctx.toast({ kind: 'error', text: r.entry.label, detail: (e as Error).message });
+      ctx.toast({ kind: 'error', text: `Couldn’t run “${r.entry.label}”`, detail: (e as Error).message });
     }
   }
 

@@ -94,27 +94,32 @@ describe('the first screen', () => {
       'shop',
       'Connected',
       'Running',
-      'Waiting for you',
+      'Needs input',
       'Search',
       'Messages',
       'More',
       'Settings',
     ]);
     const dock = [...root.querySelectorAll('.dk-dock button')].filter(visible);
-    expect(dock.map((b) => text(b.querySelector('.dk-label')))).toEqual(['New goal', 'Agents', 'Pause', 'Halt']);
+    expect(dock.map((b) => text(b.querySelector('.dk-label')))).toEqual([
+      'New goal',
+      'Agents',
+      'Pause',
+      'Stop all agents',
+    ]);
     const toolbar = [...root.querySelectorAll('.cv-toolbar button')].filter(visible);
     expect(toolbar.map(text)).toEqual([
-      'Fit everything (F)',
+      'Zoom to fit (F)',
       'Zoom out (−)',
-      'Zoom level; press to reset to 100 percent',
+      'Zoom level. Select to reset to 100 percent.',
       'Zoom in (+)',
       'Finished goals',
     ]);
     // The minimap is there for a board that outgrows the window, not for this one.
     expect((root.querySelector('.cv-minimap') as HTMLElement | null)?.hidden ?? true).toBe(true);
     const railHeadings = [...root.querySelectorAll('.sh-rail h2')].filter(visible);
-    expect(railHeadings.map(text)).toEqual(['Waiting for you', 'Getting started']);
-    // 8 (header: project, state dot, Running, Waiting for you, Search, Messages, More, gear)
+    expect(railHeadings.map(text)).toEqual(['Needs input', 'Getting started']);
+    // 8 (header: project, state dot, Running, Needs input, Search, Messages, More, gear)
     // + 4 (dock) + 5 (toolbar: Fit, −, 100 %, +, Finished goals) + 2 (rail headings) = 19. Not
     // counted: the browser's Notch pill (one more, not mounted here), Tidy (only after a drag) and
     // the minimap (only while a card lies outside the view). The review counted 27 before M9k.
@@ -173,7 +178,7 @@ describe('every door that left the first screen still opens (review §6)', () =>
     more.click();
     item('memory').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'memory' });
-    expect(root.querySelector('.sh-drawer[data-kind="memory"] .sh-drawer-title')?.textContent).toBe('Project memory');
+    expect(root.querySelector('.sh-drawer[data-kind="memory"] .sh-drawer-title')?.textContent).toBe('Memory');
     more.click();
     item('graph').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'graph' });
@@ -211,7 +216,7 @@ describe('every door that left the first screen still opens (review §6)', () =>
     expect(listed()).toContain('cmd:reindex-graph');
     type('stop friday');
     expect(listed()).toContain('cmd:stop-friday');
-    type('reset moved');
+    type('reset layout');
     expect(listed()).toContain('cmd:reset-layout');
     // Zoom in and Zoom out left the palette for good: the toolbar, the wheel and the keys zoom.
     type('zoom');
@@ -237,9 +242,9 @@ describe('every door that left the first screen still opens (review §6)', () =>
     expect(settings()).toBe(true);
     ctx.store.patch('ui', { settingsTab: 'sound' });
     expect(settings()).toBe(true);
-    // "Waiting for you" in the header: the list is beside the board.
+    // "Needs input" in the header: the list is beside the board.
     const waiting = [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Waiting for you'),
+      b.textContent?.includes('Needs input'),
     );
     waiting?.click();
     expect(settings()).toBe(false);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeAgent, makeApproval, makeGoal, makeRun, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeApproval, makeGoal, makeHarness, makeRun, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { goalCardHeight, NODE_SIZE } from './board.js';
 import { goalStory, STORY_MAX, storyHeight, storyOfGoal } from './story.js';
 
@@ -49,7 +49,7 @@ describe("a goal's story (2026-11-18)", () => {
   it('says what needs the person first, then who works on what, what waits and why, and what is finished', () => {
     const lines = storyOfGoal(board(), GOAL);
     expect(lines.map((l) => [l.tone, l.text])).toEqual([
-      ['you', 'claude-1 needs you for “Menu screens”'],
+      ['you', 'claude-1 needs your input on “Menu screens”'],
       ['work', 'codex-1 is working on “Settings screens”'],
       ['wait', '“Update the documents” waits for “Settings screens” (codex-1 is working on it)'],
       ['done', 'claude-1 finished “Wizard screens”'],
@@ -81,6 +81,13 @@ describe("a goal's story (2026-11-18)", () => {
       ],
     });
     expect(storyOfGoal(one, GOAL).map((l) => l.text)).toEqual(['claude-1 is working on it']);
+    // An agent the board knows a session of is named by its product, never by its key.
+    const known = makeSnapshot({
+      ...one,
+      agents: [makeAgent({ agent_key: 'claude-1', harness_id: 'h_c1' })],
+      harnesses: [makeHarness({ harness_id: 'h_c1' })],
+    });
+    expect(storyOfGoal(known, GOAL).map((l) => l.text)).toEqual(['Claude Code is working on it']);
     const asked = makeSnapshot({ ...one, goals: [makeGoal({ goal_id: GOAL, mode: 'ask' })] });
     expect(storyOfGoal(asked, GOAL)).toEqual([]);
     expect(storyOfGoal(makeSnapshot({ goals: [makeGoal({ goal_id: GOAL })], tasks: [] }), GOAL)).toEqual([]);
@@ -102,10 +109,13 @@ describe("a goal's story (2026-11-18)", () => {
       })
         .filter((l) => l.taskId === 't1')
         .map((l) => [l.tone, l.text])[0];
-    expect(say({ status: 'VERIFYING' })).toEqual(['work', 'Friday is checking “Wizard”']);
-    expect(say({ status: 'REWORK' })).toEqual(['work', '“Wizard” goes back to claude-1']);
-    expect(say({ status: 'HARNESS_LOST' })).toEqual(['you', 'claude-1 stopped on “Wizard”']);
-    expect(say({ status: 'RUNNING' }, { asked: new Set(['t1']) })).toEqual(['you', 'claude-1 needs you for “Wizard”']);
+    expect(say({ status: 'VERIFYING' })).toEqual(['work', 'Friday is running checks on “Wizard”']);
+    expect(say({ status: 'REWORK' })).toEqual(['work', '“Wizard” goes back to claude-1 for another attempt']);
+    expect(say({ status: 'HARNESS_LOST' })).toEqual(['you', 'claude-1 was interrupted on “Wizard”']);
+    expect(say({ status: 'RUNNING' }, { asked: new Set(['t1']) })).toEqual([
+      'you',
+      'claude-1 needs your input on “Wizard”',
+    ]);
     expect(say({ status: 'CANCELLED' })).toBeUndefined();
     // Kept for an agent the person runs: that is theirs to start.
     expect(
@@ -116,7 +126,7 @@ describe("a goal's story (2026-11-18)", () => {
         waits_for: 'your_turn',
       }),
     ).toEqual(['you', '“Wizard”: kept for antigravity-1, which takes it when you prompt it in its window']);
-    expect(say({ status: 'READY', agent_key: null })).toEqual(['wait', '“Wizard” has not started']);
+    expect(say({ status: 'READY', agent_key: null })).toEqual(['wait', '“Wizard” hasn’t started']);
     // Finished, but its work does not fit the other tasks' yet and went back as often as it may.
     const unfit = { t1: { status: 'conflicted' } } as unknown as Parameters<typeof goalStory>[0]['integrations'];
     expect(say({ status: 'COMPLETED' }, { integrations: unfit })?.[0]).toBe('you');

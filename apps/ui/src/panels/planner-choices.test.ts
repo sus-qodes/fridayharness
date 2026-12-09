@@ -146,11 +146,11 @@ describe('the list of ways to plan', () => {
   it('shows every way with what it is, opens the one in use, and Claude’s two keep their own steps', () => {
     const { el, td } = mount(brain());
     expect([...el.querySelectorAll('.pn-planner')].map((r) => (r as HTMLElement).dataset.planner)).toEqual(ALL);
-    expect(rowOf(el, 'codex').textContent).toContain('signed in as it already is (your ChatGPT plan or key)');
+    expect(rowOf(el, 'codex').textContent).toContain('with its existing sign-in (your ChatGPT plan or key)');
     expect(rowOf(el, 'local').textContent).toContain('nothing leaves the computer');
     // The one in use is open, and says so.
     expect(rowOf(el, 'none').dataset.state).toBe('in_use');
-    expect(rowOf(el, 'none').textContent).toContain('in use');
+    expect(rowOf(el, 'none').textContent).toContain('In use');
     expect(rowOf(el, 'none').querySelector('.pn-planner-body')).not.toBeNull();
     expect(rowOf(el, 'codex').querySelector('.pn-planner-body')).toBeNull();
     // Claude Code and the Anthropic key: the steps they already had, under their rows.
@@ -174,15 +174,15 @@ describe('the list of ways to plan', () => {
     const row = () => rowOf(el, 'codex');
     // The last step waits for the ones before it.
     expect((row().querySelector('[data-action="use"]') as HTMLButtonElement).disabled).toBe(true);
-    expect(row().querySelector('[data-step="project"]')?.textContent).toContain('This project does not allow it yet.');
+    expect(row().querySelector('[data-step="project"]')?.textContent).toContain('This project doesn’t allow it yet.');
     // No key is asked of Codex: it signs in itself.
     expect(row().querySelector('[data-step="key"]')).toBeNull();
     expect(row().querySelector('[data-step="approve"]')?.textContent).toContain(
-      'Friday knows no price for it, so its limit is a number of requests a day',
+      'Friday has no price for it, so its limit is a number of requests a day',
     );
 
     // 1. The project: asked first, said to be shared.
-    buttonBy(row(), 'Allow it for this project').click();
+    buttonBy(row(), 'Allow for this project').click();
     await flush();
     const confirm = ctx.confirms.at(-1);
     expect(confirm?.title).toBe('Allow planning with Codex in this project?');
@@ -195,7 +195,7 @@ describe('the list of ways to plan', () => {
     buttonBy(row(), 'Allow on this computer').click();
     await flush();
     expect(shell?.allowSpending).toHaveBeenCalledWith(0, 'codex', 20);
-    expect(ctx.toasts.at(-1)?.text).toBe('Planning with Codex is allowed on this computer, up to 20 requests a day');
+    expect(ctx.toasts.at(-1)?.text).toBe('Planning with Codex is allowed on this computer, up to 20 requests a day.');
     td.run();
   });
 
@@ -228,7 +228,7 @@ describe('the list of ways to plan', () => {
     openRow(el, 'codex');
     const field = rowOf(el, 'codex').querySelector('[data-step="model"] input') as HTMLInputElement;
     expect(field.value).toBe('gpt-6.1-sol');
-    expect(field.placeholder).toBe('Codex’s own default');
+    expect(field.placeholder).toBe('Codex’s default');
     type(field, '');
     buttonBy(rowOf(el, 'codex').querySelector('[data-step="model"]') as HTMLElement, 'Save').click();
     await flush();
@@ -246,11 +246,11 @@ describe('the list of ways to plan', () => {
     openRow(el, 'openai');
     const row = () => rowOf(el, 'openai');
     expect(row().querySelector('[data-step="key"]')?.textContent).toContain(
-      'Windows’ own password box, never into this page',
+      'You enter it in a Windows password prompt, never on this page',
     );
     // The list is read with the key: not before it is stored.
-    expect(buttonBy(row(), 'List OpenAI’s models').disabled).toBe(true);
-    buttonBy(row(), 'Store the key').click();
+    expect(buttonBy(row(), 'List OpenAI models').disabled).toBe(true);
+    buttonBy(row(), 'Store key').click();
     await flush();
     expect(shell?.storeKey).toHaveBeenCalledWith('openai');
     td.run();
@@ -265,7 +265,7 @@ describe('the list of ways to plan', () => {
     openRow(stored.el, 'openai');
     const r = () => rowOf(stored.el, 'openai');
     expect((r().querySelector('[data-action="use"]') as HTMLButtonElement).disabled).toBe(true);
-    buttonBy(r(), 'List OpenAI’s models').click();
+    buttonBy(r(), 'List OpenAI models').click();
     await flush();
     const picker = r().querySelector('select') as HTMLSelectElement;
     expect([...picker.options].map((o) => o.value)).toEqual(['', 'gpt-6-astra', 'gpt-6.1-sol']);
@@ -297,19 +297,19 @@ describe('the list of ways to plan', () => {
     await flush();
     expect(sent(ctx, '/brain/local-endpoint')).toEqual([{ base_url: 'http://127.0.0.1:1234/v1' }]);
     // A server with no model yet says what to do.
-    buttonBy(row(), 'List this computer’s models').click();
+    buttonBy(row(), 'List local models').click();
     await flush();
-    expect(row().textContent).toContain('download one in Ollama or LM Studio, then read the list again');
+    expect(row().textContent).toContain('Download one in Ollama or LM Studio, then refresh the list');
     expect(shell?.allowSpending).not.toHaveBeenCalled();
     td.run();
   });
 
   it('says a program Friday did not find, and offers nothing that would change a setting for it', () => {
     const { el, ctx, td } = mount(brain({}, { codex: { found: false } }));
-    expect(rowOf(el, 'codex').textContent).toContain('not found');
+    expect(rowOf(el, 'codex').textContent).toContain('Not found');
     openRow(el, 'codex');
     expect(rowOf(el, 'codex').querySelector('[data-step="found"]')?.textContent).toContain(
-      'Friday did not find Codex on this computer when it started. Install Codex and sign in to it',
+      'Friday didn’t find Codex on this computer when it started. Install Codex and sign in.',
     );
     expect(rowOf(el, 'codex').querySelector('[data-action="use"]')).toBeNull();
     expect(rowOf(el, 'codex').querySelector('[data-step="project"]')).toBeNull();
@@ -321,8 +321,10 @@ describe('the list of ways to plan', () => {
     const { el, td } = mount(brain({}, { openai: { allowed: true } }), { desktop: false });
     openRow(el, 'openai');
     const row = rowOf(el, 'openai');
-    expect(row.querySelector('[data-step="key"]')?.textContent).toContain('Open Friday’s desktop app to store it');
-    expect(row.querySelector('[data-step="approve"]')?.textContent).toContain('Open Friday’s desktop app to allow it');
+    expect(row.querySelector('[data-step="key"]')?.textContent).toContain('Open the Friday desktop app to store it');
+    expect(row.querySelector('[data-step="approve"]')?.textContent).toContain(
+      'Open the Friday desktop app to allow it',
+    );
     expect(row.querySelector('[data-step="key"] button')).toBeNull();
     expect(row.querySelector('[data-step="approve"] button')).toBeNull();
     td.run();
@@ -336,7 +338,7 @@ describe('the list of ways to plan', () => {
     const { el, ctx, shell, td } = mount(using, { answers: { 'POST /brain/planner-choice': using } });
     expect(rowOf(el, 'codex').dataset.state).toBe('in_use');
     openRow(el, 'none');
-    buttonBy(rowOf(el, 'none'), 'I’ll write plans myself').click();
+    buttonBy(rowOf(el, 'none'), 'Turn off planning').click();
     await flush();
     expect(sent(ctx, '/brain/planner-choice')).toEqual([{ provider: 'none' }]);
     expect(shell?.restart).toHaveBeenCalledTimes(1);
@@ -378,15 +380,15 @@ describe('how much a planner without a price may do', () => {
     expect(el.querySelector('[data-role="limit"]')?.textContent).toBe(
       'Up to 20 requests a day with Codex, on this computer. Today: 3.',
     );
-    expect(el.textContent).toContain('Friday knows no price for Codex, so it counts requests instead of dollars');
+    expect(el.textContent).toContain('Friday has no price for Codex, so it counts requests instead of dollars');
     expect(el.textContent).not.toContain('$');
-    expect(buttonBy(el, 'Change the limit').disabled).toBe(true);
+    expect(buttonBy(el, 'Change limit').disabled).toBe(true);
     type(el.querySelector('input') as HTMLInputElement, '80');
     // Above the project's own: said, with the way to raise that.
     expect(el.querySelector('[data-role="project-limit"]')?.textContent).toContain(
-      'The project’s own limit is 50 requests a day',
+      'The project’s limit is 50 requests a day',
     );
-    buttonBy(el, 'Change the limit').click();
+    buttonBy(el, 'Change limit').click();
     await flush();
     expect(shell?.allowSpending).toHaveBeenCalledWith(0, 'codex', 80);
     td.run();
@@ -394,9 +396,9 @@ describe('how much a planner without a price may do', () => {
 
   it('turns it off after asking, for the planner that runs', async () => {
     const { el, ctx, td } = card(limited());
-    buttonBy(el, 'Turn it off').click();
+    buttonBy(el, 'Turn off planning').click();
     await flush();
-    expect(ctx.confirms.at(-1)?.title).toBe('Stop planning with Codex on this computer?');
+    expect(ctx.confirms.at(-1)?.title).toBe('Turn off planning with Codex on this computer?');
     expect(sent(ctx, '/brain/deny-remote')).toEqual([{ provider: 'codex' }]);
     td.run();
   });

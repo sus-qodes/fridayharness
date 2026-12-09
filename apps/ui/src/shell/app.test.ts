@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { studioAreas } from '../areas.js';
 import { recordingContext } from '../mascot/testing.js';
 import { ApiError } from '../platform/transport.js';
+import { UNREACHABLE_MESSAGE } from '../sync/sync-engine.js';
 import { makeContext } from '../test/context.js';
 import { makeScenario, makeSnapshot, PID } from '../test/fixtures.js';
 import { h } from '../ui/dom.js';
@@ -14,6 +15,7 @@ import {
   mountShell,
   type ShellHooks,
 } from './app.js';
+import { sentence } from './connection.js';
 import type { AppContext, Toast } from './context.js';
 
 const SESSION_KEY = 'friday.ui.session';
@@ -247,7 +249,7 @@ describe('mountShell', () => {
     expect(r.overlays.querySelector('.sh-modal-host')).not.toBeNull();
     expect(r.overlays.querySelector('.sh-confirm-host')).not.toBeNull();
     expect(r.overlays.querySelector('.sh-toasts')).not.toBeNull();
-    expect(r.rail.getAttribute('aria-label')).toBe('Waiting for you');
+    expect(r.rail.getAttribute('aria-label')).toBe('Needs input');
     expect(root.querySelectorAll('.sh-app')).toHaveLength(1);
     shell.destroy();
     expect(log.slice(7)).toEqual([
@@ -276,7 +278,7 @@ describe('mountShell', () => {
     expect(log).toContain('mount:studio');
     expect(log).toContain('mount:palette');
     expect(log).toContain('start');
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'The dock could not start', detail: 'dock broke' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t start the dock.', detail: 'dock broke' });
     expect(shell.regions.overlays.querySelector('.sh-toast-error')?.textContent).toContain('dock broke');
   });
 
@@ -331,7 +333,7 @@ describe('mountShell', () => {
     try {
       const chip = shell.regions.notch.querySelector('.nt-chip') as HTMLButtonElement;
       expect(chip.hidden).toBe(false);
-      expect(chip.textContent).toBe('3 waiting');
+      expect(chip.textContent).toBe('3 need input');
       // The rail's list is in the page, so a Notch on its own would focus its first row; through
       // the shell it lands where the header's count does: on the rail itself.
       expect(shell.regions.rail.querySelector('.gv-tray button')).not.toBeNull();
@@ -478,7 +480,7 @@ describe('bootBrowser (plan §4.2, §7.1)', () => {
     const { env: e } = env(order, fetchImpl as unknown as typeof fetch, { hash: `#code=${CODE}` });
     const root = h('div');
     expect(await bootBrowserWith(root, fakeAreas([]), e)).toEqual({ kind: 'login', reason: 'used-link' });
-    expect(root.textContent).toContain('This link was already used or has expired; open Friday again.');
+    expect(root.textContent).toContain('This link was already used or has expired. Open Friday again.');
     expect(order).toEqual(['clear', 'exchange']);
   });
 
@@ -557,7 +559,7 @@ describe('bootBrowser (plan §4.2, §7.1)', () => {
     expect(out.kind).toBe('running');
     await vi.advanceTimersByTimeAsync(20_000);
     expect(root.querySelector('.sh-login-card')?.getAttribute('data-reason')).toBe('unreachable');
-    expect(root.textContent).toContain('Friday is not reachable here');
+    expect(root.textContent).toContain(sentence(UNREACHABLE_MESSAGE));
   });
 
   it('applies the saved motion preference to the document', async () => {

@@ -495,7 +495,7 @@ describe('Claude Code in spawn mode', () => {
     expect(questions).toHaveLength(1);
     expect(questions[0]).toMatchObject({ kind: 'recovery_needed' });
     expect(questions[0]?.question).toBe(
-      'cl-cap stopped at its spending limit: this attempt cost $0.52, and reached the limit of $0.5 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
+      'cl-cap stopped at its spending limit. This attempt cost $0.52, and reached the limit of $0.5 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
     );
     expect(JSON.parse(String(questions[0]?.details_json))).toMatchObject({
       reason: 'budget_exceeded',

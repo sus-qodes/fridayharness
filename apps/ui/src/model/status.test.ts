@@ -39,7 +39,7 @@ describe('workerWords', () => {
   });
 
   it('sends nobody to Agents when no task says more', () => {
-    expect(WORKER_BY_ITSELF).toBe('Friday starts a worker by itself when a task needs one.');
+    expect(WORKER_BY_ITSELF).toBe('Friday starts an agent automatically when a task needs one.');
     expect(WORKER_BY_ITSELF).not.toMatch(/Agents/);
   });
 });
@@ -74,7 +74,7 @@ describe('boardWorkerWords', () => {
 describe('notStartedText', () => {
   it('reads Friday’s note after "Not started yet"', () => {
     expect(notStartedText('waits: Friday is starting Codex for it')).toBe(
-      'Not started yet: Friday is starting Codex for it',
+      'Not started yet. Friday is starting Codex for it.',
     );
   });
 });
@@ -86,15 +86,15 @@ describe('waitNoteText', () => {
   it('says "Not started yet" of a task that never started only', () => {
     expect(
       waitNoteText({ status: 'READY', waits_for: 'worker_starting' }, 'Friday is starting Codex for it', false),
-    ).toBe('Not started yet: Friday is starting Codex for it');
+    ).toBe('Not started yet. Friday is starting Codex for it.');
     expect(waitNoteText({ status: 'PROPOSED', waits_for: 'dependencies' }, 'waits: for “Wizard”', false)).toBe(
-      'Not started yet: for “Wizard”',
+      'Not started yet. For “Wizard”.',
     );
     // A daemon that names no kind of wait: as before.
-    expect(waitNoteText({ status: 'READY' }, 'next for claude-1', false)).toBe('Not started yet: next for claude-1');
+    expect(waitNoteText({ status: 'READY' }, 'next for claude-1', false)).toBe('Not started yet. Next for claude-1.');
     // Its tool ran out before the worker took the task up: it has not started, and is on its way.
     expect(waitNoteText({ status: 'READY', waits_for: 'worker_starting' }, MOVING, false)).toBe(
-      `Not started yet: ${MOVING}`,
+      `Not started yet. ${MOVING}.`,
     );
   });
 

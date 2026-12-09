@@ -7,7 +7,8 @@
  * no DOM.
  */
 import type { UiSnapshot } from '@friday/protocol';
-import { statusLook } from '../model/status.js';
+import { agentLabel } from '../model/agent-names.js';
+import { GOAL_WORDS, statusWords, wordsFor } from '../model/status.js';
 import { visible } from '../model/text.js';
 import { type AppContext, type Command, type CommandShow, openDrawer, openModal } from '../shell/context.js';
 import type { ActivityState } from '../store/state.js';
@@ -152,9 +153,12 @@ export function boardEntries(board: UiSnapshot | null, activity: ActivityState |
     out.push({
       id: `agent:${agent.agent_key}`,
       group: 'agent',
-      label: visible(agent.agent_key),
+      // The name every screen gives it ("Claude Code"); its key still finds it.
+      label: agentLabel(board, agent.agent_key, 'Agent'),
       detail: parts.join(' · '),
-      keywords: [agent.role, harness?.vendor ?? '', harness?.name ?? ''].filter(Boolean).map((k) => visible(k)),
+      keywords: [agent.agent_key, agent.role, harness?.vendor ?? '', harness?.name ?? '']
+        .filter(Boolean)
+        .map((k) => visible(k)),
       icon: 'robot',
       run: (ctx) => openDrawer(ctx, { kind: 'terminal', id: agent.agent_key }),
     });
@@ -165,7 +169,7 @@ export function boardEntries(board: UiSnapshot | null, activity: ActivityState |
       id: `task:${task.task_id}`,
       group: 'task',
       label: summaryLabel(task.summary) || shortId(task.task_id),
-      detail: `Task · ${statusLook(task.status).label}${task.agent_key ? ` · ${visible(task.agent_key)}` : ''}`,
+      detail: `Task · ${statusWords(task)}${task.agent_key ? ` · ${agentLabel(board, task.agent_key, '')}` : ''}`,
       keywords: [task.task_id, task.plan_key ?? '', task.kind].filter(Boolean).map((k) => visible(k)),
       icon: 'target',
       run: (ctx) => {
@@ -181,7 +185,7 @@ export function boardEntries(board: UiSnapshot | null, activity: ActivityState |
       id: `goal:${goal.goal_id}`,
       group: 'goal',
       label,
-      detail: `Goal · ${humanize(goal.status)}`,
+      detail: `Goal · ${wordsFor(GOAL_WORDS, goal.status)}`,
       keywords: [goal.goal_id, summaryLabel(goal.request)],
       icon: 'goal',
       // The interface has one selection; the canvas selects and centres the node whose id it holds.
@@ -193,7 +197,7 @@ export function boardEntries(board: UiSnapshot | null, activity: ActivityState |
       out.push({
         id: `goal-plan:${goal.goal_id}`,
         group: 'goal',
-        label: truncate(`Write the plan: ${label}`, LABEL_MAX),
+        label: truncate(`Write plan: ${label}`, LABEL_MAX),
         detail: 'Goal · No plan yet',
         keywords: [goal.goal_id, 'write plan', 'plan editor'],
         icon: 'goal',

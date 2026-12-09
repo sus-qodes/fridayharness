@@ -45,23 +45,23 @@ describe('why the planner could not plan', () => {
 
   it('says each in a sentence a person can act on, with the provider’s words only where nothing better is known', () => {
     expect(plannerTroubleWords('sign_in', 'x')).toContain(
-      'for Claude Code, Codex or Antigravity: open it once and sign in',
+      'For Claude Code, Codex or Antigravity, open the app once and sign in.',
     );
-    expect(plannerTroubleWords('sign_in', 'x')).toContain('for a key: store it again in Settings → Planner');
+    expect(plannerTroubleWords('sign_in', 'x')).toContain('For an API key, save it again in Settings > Planning.');
     // A planner held to requests a day says that limit, not "spending".
     expect(
       plannerTroubleWords(
         'budget',
         "today's limit of 50 requests to the planner is reached (50 made); it starts again tomorrow",
       ),
-    ).toContain('Today’s limit of requests to the planner is reached');
-    expect(plannerTroubleWords('budget', 'x')).toContain('Today’s spending limit for planning is used up');
+    ).toContain('Today’s request limit for the planning model is reached');
+    expect(plannerTroubleWords('budget', 'x')).toContain('Today’s spending limit for planning is reached');
     expect(plannerTroubleWords('limit', 'x')).toContain('once the limit resets');
-    expect(plannerTroubleWords('not_set_up', 'x')).toContain('Settings → Planner');
+    expect(plannerTroubleWords('not_set_up', 'x')).toContain('Settings > Planning');
     expect(plannerTroubleWords('budget', 'x')).toContain('wait until tomorrow');
-    expect(plannerTroubleWords('unreadable', 'x')).toContain('Ask again');
-    expect(plannerTroubleWords('other', '  boom  ')).toContain('The planner could not finish: boom');
-    expect(plannerTroubleWords('other', null)).toBe('The planner could not finish.');
+    expect(plannerTroubleWords('unreadable', 'x')).toContain('Retry');
+    expect(plannerTroubleWords('other', '  boom  ')).toContain('The planning model couldn’t finish. boom');
+    expect(plannerTroubleWords('other', null)).toBe('The planning model couldn’t finish.');
     expect(plannerTroubleWords('other', 'x'.repeat(900)).length).toBeLessThan(340);
   });
 
@@ -88,15 +88,15 @@ describe('who writes the plans, in words (2026-11-17)', () => {
     expect(plannerWords({ provider: 'gemini', model: 'gemini-4-argon' })).toContain('with your Google Gemini API key');
     expect(plannerWords({ provider: 'deepseek', model: 'deepseek-chat' })).toContain('with your DeepSeek API key');
     expect(plannerWords({ provider: 'openrouter', model: 'z-ai/glm-5.3' })).toContain('with your OpenRouter key');
-    expect(plannerWords({ provider: 'none', model: 'auto' })).toBe('You: no planner is chosen');
-    expect(plannerWords({ provider: 'fake', model: 'fake-planner' })).toBe('A test planner (no model)');
+    expect(plannerWords({ provider: 'none', model: 'auto' })).toBe('You (no planning provider selected)');
+    expect(plannerWords({ provider: 'fake', model: 'fake-planner' })).toBe('A test stand-in (no model)');
     // One this interface does not know is shown as it is, cleaned.
     expect(plannerWords({ provider: 'somewhere', model: 'm-1' })).toBe('somewhere · m-1');
   });
 
   it('says where the key stands, and nothing of the key', () => {
     expect(keyWords('stored')).toBe('Stored on this computer');
-    expect(keyWords('environment')).toBe('Taken from this computer’s environment');
+    expect(keyWords('environment')).toBe('From this computer’s environment');
     expect(keyWords('missing')).toBe('Not stored yet');
     expect(keyWords('not needed')).toBe('Not needed');
     expect(keyWords('something new')).toBe('something new');
@@ -120,7 +120,7 @@ describe('planning with Antigravity (2026-12-03)', () => {
     expect(requestsFor('antigravity')).toBe(20);
     expect(requestsFor('codex')).toBe(50);
     expect(planningWords(true)).toBe(
-      'Antigravity is reading your project and writing the plan. It usually takes 1 to 3 minutes; you review it before anything starts.',
+      'Antigravity is reading your project and writing the plan. This usually takes 1 to 3 minutes. You review the plan before anything starts.',
     );
     expect(planningWords(false)).toContain('10 to 30 seconds');
   });

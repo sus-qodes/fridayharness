@@ -29,7 +29,7 @@ export function goalLine(input: string): GoalLine {
   if (n > GOAL_LIMITS.requestMax) {
     return {
       kind: 'invalid',
-      message: `A goal is at most ${GOAL_LIMITS.requestMax} characters here; New goal in the Studio takes the rest.`,
+      message: `A goal can have at most ${GOAL_LIMITS.requestMax} characters here. Use New goal in Friday for a longer one.`,
     };
   }
   return { kind: 'goal', text };

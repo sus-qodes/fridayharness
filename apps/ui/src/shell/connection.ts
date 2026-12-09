@@ -22,7 +22,7 @@ export interface ConnectionView {
   message: string | null;
   /** A second line (the last error), when it adds something. */
   detail: string | null;
-  /** The strip offers "Try again". */
+  /** The strip offers "Retry". */
   retry: boolean;
 }
 
@@ -30,7 +30,12 @@ export interface ConnectionView {
 export const OFFLINE_AFTER_ATTEMPTS = 3;
 
 export const SIGNED_OUT_MESSAGE =
-  'Your session ended: Friday restarted, you logged out, or 12 hours passed. Open Friday again from its shortcut or the desktop app.';
+  'Your session ended because Friday restarted, you signed out, or 12 hours passed. Open Friday again from its shortcut or the desktop app.';
+
+/** The text as a whole sentence: a full stop is added unless it already ends in one. */
+export function sentence(text: string): string {
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
 
 function detailOf(system: SystemState, except: (string | null)[]): string | null {
   const e = system.lastError;
@@ -47,22 +52,23 @@ export function connectionView(system: SystemState): ConnectionView {
     return {
       state: 'stopped',
       label: 'Stopped',
-      message:
+      message: sentence(
         system.lastError && system.lastError !== STALE_PAGE_MESSAGE ? cleanText(system.lastError) : UNREACHABLE_MESSAGE,
+      ),
       detail: null,
       retry: true,
     };
   }
   if (system.lastError === STOPPING_MESSAGE) {
-    return { state: 'stopping', label: 'Stopping', message: `${STOPPING_MESSAGE}.`, detail: null, retry: false };
+    return { state: 'stopping', label: 'Stopping', message: sentence(STOPPING_MESSAGE), detail: null, retry: false };
   }
   if (c === 'live') {
-    // The engine tries a failed read again by itself, with backoff; Try again reads it now.
+    // The engine tries a failed read again by itself, with backoff; Retry reads it now.
     const detail = detailOf(system, [STALE_PAGE_MESSAGE]);
     return {
       state: 'connected',
       label: 'Connected',
-      message: detail ? 'Friday is connected, but the last read of the board failed.' : null,
+      message: detail ? 'Friday is connected, but the last refresh failed.' : null,
       detail,
       retry: !!detail,
     };
@@ -84,13 +90,13 @@ export function connectionView(system: SystemState): ConnectionView {
 
 export interface StripOptions {
   /**
-   * "Try again" (the sync engine's `retry`): starts again after Friday stopped or was not
+   * "Retry" (the sync engine's `retry`): starts again after Friday stopped or was not
    * reachable, and reads the board again while connected after a read failed.
    */
   onRetry?: () => void;
   /**
    * Where the app can start Friday itself (the desktop): what the strip says once Friday stopped,
-   * and what its button reads, in place of "open it again from its shortcut" and "Try again".
+   * and what its button reads, in place of "open it again from its shortcut" and "Retry".
    */
   stopped?: { message: string; action: string };
 }
@@ -99,7 +105,7 @@ export interface StripOptions {
 export function mountConnectionStrip(store: FridayStore, opts: StripOptions = {}): Component {
   const text = h('span', { class: 'sh-strip-text' });
   const detail = h('span', { class: 'sh-strip-detail mono' });
-  const retry = button('Try again', () => opts.onRetry?.(), { class: 'btn sh-strip-retry' });
+  const retry = button('Retry', () => opts.onRetry?.(), { class: 'btn sh-strip-retry' });
   const el = h(
     'div',
     { class: 'sh-strip', role: 'status', aria: { live: 'polite' }, hidden: true },
@@ -114,7 +120,7 @@ export function mountConnectionStrip(store: FridayStore, opts: StripOptions = {}
     el.hidden = !v.message;
     el.dataset.state = v.state;
     setText(text, here ? here.message : (v.message ?? ''));
-    setText(retry, here ? here.action : 'Try again');
+    setText(retry, here ? here.action : 'Retry');
     setText(detail, v.detail ?? '');
     detail.hidden = !v.detail;
     retry.hidden = !(v.retry && opts.onRetry);

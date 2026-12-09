@@ -119,7 +119,7 @@ describe('classifyEscalation', () => {
       READY,
     );
     expect(s.card).toBe('checks');
-    expect(s.title).toBe('A check could not be run on this computer');
+    expect(s.title).toBe('A check couldn’t run on this computer');
     expect(s.actions).toEqual(['rework-task', 'cancel-task', 'later']);
   });
 
@@ -129,7 +129,7 @@ describe('classifyEscalation', () => {
       READY,
     );
     expect(s.card).toBe('setup');
-    expect(s.title).toBe("A task's dependencies were not installed");
+    expect(s.title).toBe('A task’s dependencies weren’t installed');
     expect(s.actions).toEqual(['install-again', 'rework-task', 'cancel-task', 'later']);
     expect(s.choices).toEqual([]);
     expect(s.cliHints).toEqual(['x']);
@@ -190,7 +190,7 @@ describe('classifyEscalation', () => {
 
   it('titles every known kind and humanizes unknown ones', () => {
     expect(classifyEscalation(makeEscalation({ kind: 'integration_conflict' }), READY).title).toBe(
-      'A task’s work clashes with other work of its goal',
+      'A task has a merge conflict with its goal',
     );
     expect(classifyEscalation(makeEscalation({ kind: 'brand_new.kind' }), READY).title).toBe('Brand new kind');
   });
@@ -221,7 +221,7 @@ describe('composeAnswer', () => {
   });
 
   it('lets the agent decide with a fixed sentence', () => {
-    expect(LET_AGENT_DECIDE).toBe('No preference; use your judgement');
+    expect(LET_AGENT_DECIDE).toBe('No preference. Use your judgment.');
   });
 });
 
@@ -297,8 +297,8 @@ describe('the quota question (2026-12-05)', () => {
         host_label: 'Claude Code',
         reset_at: '2026-12-05T15:00:00.000Z',
         simulated: false,
-        why: 'No fallback is available for this kind of task.',
-        fallback: { kind: 'none', reason: 'No fallback is available for this kind of task.' },
+        why: 'No fallback is available for this type of task.',
+        fallback: { kind: 'none', reason: 'No fallback is available for this type of task.' },
         options: [
           { id: 'choose_worker', label: 'Choose another worker' },
           { id: 'wait', label: 'Wait' },
@@ -312,13 +312,13 @@ describe('the quota question (2026-12-05)', () => {
   it('is a recovery question by kind that gets its own card: two buttons, no terminal hints', () => {
     const s = classifyEscalation(quota(), READY);
     expect(s.card).toBe('quota');
-    expect(s.title).toBe('A worker reached its quota');
+    expect(s.title).toBe('An agent reached its usage limit');
     expect(s.actions).toEqual(['choose-worker', 'wait-for-primary', 'later']);
     expect(s.cliHints).toEqual([]);
     expect(s.choices).toEqual([]);
-    expect(s.why).toBe('No fallback is available for this kind of task.');
+    expect(s.why).toBe('No fallback is available for this type of task.');
     expect(s.quota).toEqual({
-      chooseLabel: 'Choose another worker',
+      chooseLabel: 'Choose another agent',
       waitLabel: 'Wait',
       choose: 'choose_worker',
       wait: 'wait',
@@ -354,7 +354,7 @@ describe('the quota question (2026-12-05)', () => {
     expect(byOptions).toMatchObject({ choose: 'Choose another worker', wait: 'Wait', workers: null, host: null });
     const byReason = quotaQuestion(quota({ options: null }));
     expect(byReason).toMatchObject({
-      chooseLabel: 'Choose another worker',
+      chooseLabel: 'Choose another agent',
       waitLabel: 'Wait',
       choose: 'choose_worker',
     });

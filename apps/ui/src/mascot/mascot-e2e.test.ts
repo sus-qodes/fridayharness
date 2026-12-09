@@ -189,7 +189,7 @@ describe('Tier 1: Feature Coverage (In Isolation)', () => {
 
       const title = svg.querySelector('#friday-title');
       const desc = svg.querySelector('#friday-desc');
-      expect(title?.textContent).toBe('Friday Mascot - idle');
+      expect(title?.textContent).toBe('Friday mascot (idle)');
       expect(desc?.textContent).toBe('Yellow duck companion mascot, head and shoulders, standing straight');
       assertZeroEmojis(title?.textContent ?? '');
       assertZeroEmojis(desc?.textContent ?? '');

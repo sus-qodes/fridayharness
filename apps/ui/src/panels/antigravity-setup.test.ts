@@ -89,8 +89,8 @@ describe('antigravity setup', () => {
     await flush();
     expect(ctx.transport.calls[0]?.path).toContain('/agent-setup/antigravity?agent=antigravity-1');
     expect(m.el.textContent).toContain('Antigravity CLI 1.4.4 found');
-    expect(m.el.textContent).toContain('tracked by git');
-    expect(m.el.textContent).toContain('not tracked');
+    expect(m.el.textContent).toContain('Tracked by Git');
+    expect(m.el.textContent).toContain('Not tracked');
     expect(m.el.querySelector('img')).toBeNull();
     expect(m.el.textContent).toContain('⟨U+202E⟩');
     ctx.confirmAnswer = false;
@@ -112,7 +112,7 @@ describe('antigravity setup', () => {
     expect(text).not.toContain('L1 unverified');
     expect(text).not.toContain('ag.trust');
     expect(text).toContain('Nothing needs attention.');
-    expect(m.el.querySelector('details.pn-checks-passed summary')?.textContent).toBe('2 checks with nothing to do');
+    expect(m.el.querySelector('details.pn-checks-passed summary')?.textContent).toBe('2 checks with no action needed');
     expect(m.el.querySelector('details.pn-checks-passed')?.textContent).toContain('hooks run only in a trusted folder');
     expect(text).toContain('reopen the project to load the setup');
     expect(text).toContain('Open this project folder in Antigravity yourself');
@@ -120,8 +120,8 @@ describe('antigravity setup', () => {
     expect(ANTIGRAVITY_FIRST_PROMPT).toBe('/friday');
     expect(text).toContain('each time is one task');
     expect(text).toContain(ANTIGRAVITY_FALLBACK_PROMPT);
-    buttonBy(m.el, 'Copy the folder path').click();
-    buttonBy(m.el, 'Copy the first prompt').click();
+    buttonBy(m.el, 'Copy folder path').click();
+    buttonBy(m.el, 'Copy first prompt').click();
     await flush();
     expect(copied).toEqual(['C:/demo/shop', ANTIGRAVITY_FIRST_PROMPT]);
     m.destroy();
@@ -137,10 +137,10 @@ describe('antigravity setup', () => {
     const m = antigravitySetupModal(ctx, { kind: 'antigravity-setup' }, () => undefined);
     buttonBy(m.el, 'Preview').click();
     await flush();
-    expect(m.el.textContent).toContain('Friday did not find Antigravity on this machine');
+    expect(m.el.textContent).toContain('Friday didn’t find Antigravity on this computer');
     buttonBy(m.el, 'Apply').click();
     await flush();
-    expect(m.el.textContent).toContain('Friday could not check the setup: timed out');
+    expect(m.el.textContent).toContain('Friday couldn’t check the setup. Timed out');
     expect(m.el.textContent).toContain('Nothing to change.');
     m.destroy();
   });
@@ -166,7 +166,7 @@ describe('antigravity setup', () => {
     expect(buttonBy(m.el, 'Preview').disabled).toBe(false);
     type(controlBy(m.el, 'Agent key'), 'dev-1');
     expect(m.el.textContent).toContain(
-      'dev-1 is the name another agent works under; choose another, or the two cannot both take tasks',
+      'dev-1 is already used by another agent. Choose another name, or the two can’t both take tasks.',
     );
     expect(buttonBy(m.el, 'Preview').disabled).toBe(true);
     expect(buttonBy(m.el, 'Apply').disabled).toBe(true);

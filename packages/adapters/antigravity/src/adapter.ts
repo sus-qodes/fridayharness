@@ -117,7 +117,7 @@ export interface AntigravitySpawnOptions {
   hostEnv: NodeJS.ProcessEnv;
   /** Friday's own built hook launcher (`bundledHookPath`), which the attempt's plugin runs. */
   hookLauncher: string;
-  /** The model its person chose from `agy models`; else Antigravity's own choice. */
+  /** The model its person chose from `agy models`; else Antigravity's default. */
   model?: string;
   /**
    * The models this Antigravity offers (`agy models`, read when the agent starts). Declared to
@@ -998,7 +998,7 @@ export class AntigravitySpawnAdapter {
         const minutes = Math.round(limit / 60_000);
         void this.#lost(
           a,
-          `it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent's time limit per try)`,
+          `it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent’s time limit per attempt)`,
           'turn',
         );
       }

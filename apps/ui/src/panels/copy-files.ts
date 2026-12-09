@@ -1,5 +1,5 @@
 /**
- * "Settings files for agents' copies" (2026-11-17): `worktrees.files`. Each agent Friday starts
+ * "Settings files for worktrees" (2026-11-17): `worktrees.files`. Each agent Friday starts
  * works in its own copy of the project, made from version control, and Friday checks combined work
  * in a copy of its own. A settings file the project keeps out of version control (`.env`) is in
  * none of them, so a project whose tests read it failed every check there, though the work was
@@ -71,7 +71,7 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
   const el = h(
     'div',
     { class: 'pn-quick-setup', dataset: { setup: 'copy-files' } },
-    h('div', { class: 'pn-qs-title' }, 'Settings files for agents’ copies'),
+    h('div', { class: 'pn-qs-title' }, 'Settings files for worktrees'),
     body,
   );
 
@@ -98,9 +98,9 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
     try {
       await trustLoosening(ctx, {
         expects: SETTING,
-        missing: 'Giving files to the copies is not among the settings that wait for trust',
-        why: 'Programs an agent runs in its copy can read these files. Agents themselves are kept from opening a .env file.',
-        success: 'Agents’ copies now get the files you chose',
+        missing: 'Copying files to worktrees isn’t among the settings waiting to be allowed.',
+        why: 'Programs an agent runs in its worktree can read these files. Friday keeps the agents themselves from opening a .env file.',
+        success: 'Worktrees now get the files you selected',
       });
     } finally {
       busy = false;
@@ -117,16 +117,16 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
     render();
     try {
       const next = tickedList(view, path);
-      const set = await ctx.act('Change the files for agents’ copies', () =>
+      const set = await ctx.act('Couldn’t change the worktree files', () =>
         ctx.api.editSettings({ [SETTING]: asSetting(next) }),
       );
       if (set) {
         if (next.length) {
           await trustLoosening(ctx, {
             expects: SETTING,
-            missing: 'Giving files to the copies is not among the settings that wait for trust',
-            why: 'Programs an agent runs in its copy can read these files. Agents themselves are kept from opening a .env file.',
-            success: 'Agents’ copies now get the files you chose',
+            missing: 'Copying files to worktrees isn’t among the settings waiting to be allowed.',
+            why: 'Programs an agent runs in its worktree can read these files. Friday keeps the agents themselves from opening a .env file.',
+            success: 'Worktrees now get the files you selected',
           });
         } else {
           await trustWhatStays(ctx);
@@ -143,10 +143,7 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
 
   function render() {
     if (failed) {
-      replace(
-        body,
-        note('Friday could not read which settings files this project has. Reopen this page to try again.'),
-      );
+      replace(body, note('Friday couldn’t read which settings files this project has. Reopen this page to try again.'));
       return;
     }
     if (!view) {
@@ -156,18 +153,18 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
     const rows = copyRows(view);
     if (!rows.length) {
       // Nothing to decide: one line, not a paragraph about a problem this project does not have.
-      replace(body, note('This project has no settings file such as .env that the agents’ copies would lack.'));
+      replace(body, note('This project has no settings file, such as .env, that worktrees would be missing.'));
       return;
     }
     const waiting = rows.some((r) => r.state === 'waiting');
     replace(
       body,
       note(
-        'Each agent Friday starts works in its own copy of your project, and Friday checks combined work in a copy of its own. A copy does not include a settings file such as .env, so tests that read it fail there. Tick the files the copies should get.',
+        'Each agent Friday starts works in its own worktree, an isolated copy of your project, and Friday runs checks on combined changes in a worktree of its own. A worktree doesn’t include a settings file such as .env, so tests that read it fail there. Select the files worktrees should get.',
       ),
       h(
         'div',
-        { class: 'pn-landing-choices', role: 'group', aria: { label: 'Files the copies of the project get' } },
+        { class: 'pn-landing-choices', role: 'group', aria: { label: 'Files copied to worktrees' } },
         rows.map((r) =>
           button(
             [
@@ -175,15 +172,15 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
                 'span',
                 { class: 'pn-landing-label' },
                 r.path,
-                r.state === 'waiting' ? badge('Waits for your approval', 'warn') : null,
-                r.gone ? badge('Not in the project folder now', 'warn') : null,
+                r.state === 'waiting' ? badge('Waiting to be allowed', 'warn') : null,
+                r.gone ? badge('No longer in the project folder', 'warn') : null,
               ),
               h(
                 'span',
                 { class: 'pn-landing-what muted' },
                 r.to === r.path
-                  ? 'The copies get this file as it is.'
-                  : `The copies get this file under the name ${r.to}. Your own ${r.to} stays in your folder only.`,
+                  ? 'Worktrees get this file as it is.'
+                  : `Worktrees get this file under the name ${r.to}. Your own ${r.to} stays in your project folder only.`,
               ),
             ],
             () => void tick(r.path),
@@ -201,7 +198,7 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
         ? h(
             'div',
             { class: 'pn-qs-actions' },
-            button('Approve on this computer', () => void approve(), {
+            button('Allow on this computer', () => void approve(), {
               class: 'btn btn-primary',
               disabled: busy,
               dataset: { action: 'approve-copy-files' },
@@ -209,7 +206,7 @@ export function copyFilesCard(ctx: AppContext, td: Teardown): HTMLElement {
           )
         : null,
       note(
-        'Programs an agent runs in its copy (your tests) can read these files; Friday keeps the agents themselves from opening a .env file. To keep real keys out of the copies, save a version without them as .env.agents.local and tick that one: the copies get it as .env.',
+        'Programs an agent runs in its worktree (your tests) can read these files. Friday keeps the agents themselves from opening a .env file. To keep real keys out of worktrees, save a version without them as .env.agents.local and select that one. Worktrees get it as .env.',
       ),
     );
   }

@@ -318,7 +318,7 @@ describe('mounted Notch in a page: the pill alone (review §4, owner decision 1)
     const { handle, calls, q } = mount(ctx, { mode: 'in-page' });
     expect(handle.el.dataset.state).toBe('compact');
     expect(handle.state()).toMatchObject({ pinned: true, folded: true });
-    expect(q('.nt-chip').textContent).toBe('3 waiting');
+    expect(q('.nt-chip').textContent).toBe('3 need input');
     expect(calls.approval).toHaveLength(0);
     // The pin holds: it never hides while something waits.
     vi.advanceTimersByTime(3 * 3600_000);
@@ -356,7 +356,7 @@ describe('mounted Notch in a page: the pill alone (review §4, owner decision 1)
     const tag = q<HTMLButtonElement>('.nt-compact-open');
     expect(tag.getAttribute('aria-disabled')).toBe('false');
     expect(tag.tabIndex).toBe(0);
-    expect(tag.getAttribute('aria-label')).toBe('Inspect api: Working');
+    expect(tag.getAttribute('aria-label')).toBe('Inspect api: Running');
     expect(q('.nt-tag').textContent).toBe('api');
     tag.click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'inspector', id: 't1' });
@@ -397,8 +397,8 @@ describe('mounted Notch in a page: the pill alone (review §4, owner decision 1)
     const { q } = mount(ctx, { mode: 'in-page', onShowWaiting });
     const chip = q<HTMLButtonElement>('.nt-chip');
     expect(chip.hidden).toBe(false);
-    expect(chip.textContent).toBe('1 waiting');
-    expect(chip.getAttribute('aria-label')).toBe('1 waiting for you: show the list');
+    expect(chip.textContent).toBe('1 needs input');
+    expect(chip.getAttribute('aria-label')).toBe('1 needs input. Show the list.');
     chip.click();
     expect(onShowWaiting).toHaveBeenCalledTimes(1);
     // Without the callback: the Studio's list, its first row focused.
@@ -442,8 +442,8 @@ describe('mounted Notch: waiting items and the pin', () => {
     expect(handle.el.classList.contains('nt-pinned')).toBe(true);
     expect(calls.approval).toHaveLength(1);
     expect(calls.approval[0]?.compact).toBe(true);
-    expect(q('.nt-pager-label').textContent).toBe('Waiting for you · 1 of 3');
-    expect(q<HTMLButtonElement>('.nt-pager-btn[aria-label="Previous waiting item"]').disabled).toBe(true);
+    expect(q('.nt-pager-label').textContent).toBe('Needs input · 1 of 3');
+    expect(q<HTMLButtonElement>('.nt-pager-btn[aria-label="Previous item"]').disabled).toBe(true);
     expect(calls.mascot.at(-1)).toBe(36);
     // The pin holds: no timer collapses or hides it.
     vi.advanceTimersByTime(3 * 3600_000);
@@ -453,15 +453,15 @@ describe('mounted Notch: waiting items and the pin', () => {
   it('pages through the items, building each card from its slot', () => {
     const ctx = makeContext({ snapshot: makeScenario() });
     const { calls, q } = mount(ctx);
-    q<HTMLButtonElement>('[aria-label="Next waiting item"]').click();
+    q<HTMLButtonElement>('[aria-label="Next item"]').click();
     expect(calls.question).toHaveLength(1);
     expect(calls.question[0]?.compact).toBe(true);
     expect(calls.destroyed).toContain('approval');
-    expect(q('.nt-pager-label').textContent).toBe('Waiting for you · 2 of 3');
-    q<HTMLButtonElement>('[aria-label="Next waiting item"]').click();
+    expect(q('.nt-pager-label').textContent).toBe('Needs input · 2 of 3');
+    q<HTMLButtonElement>('[aria-label="Next item"]').click();
     expect(calls.waiting).toHaveLength(1);
     expect(calls.waiting[0]?.t.task_id).toBe('task_00000000000000000000ui0001');
-    expect(q<HTMLButtonElement>('[aria-label="Next waiting item"]').disabled).toBe(true);
+    expect(q<HTMLButtonElement>('[aria-label="Next item"]').disabled).toBe(true);
   });
 
   it('"Later" from a question folds the card and keeps the pin; hover reopens it', () => {
@@ -470,7 +470,7 @@ describe('mounted Notch: waiting items and the pin', () => {
     calls.question[0]?.onLater();
     expect(handle.el.dataset.state).toBe('compact');
     expect(ctx.store.select('ui')).toMatchObject({ notchPinned: true, notchFolded: true });
-    expect(q('.nt-chip').textContent).toBe('1 waiting');
+    expect(q('.nt-chip').textContent).toBe('1 needs input');
     expect(q('.nt-chip').hidden).toBe(false);
     vi.advanceTimersByTime(3600_000);
     expect(handle.el.dataset.state).toBe('compact');
@@ -580,7 +580,7 @@ describe('mounted Notch: waiting items and the pin', () => {
   it('shows a short message when a card cannot be built, and keeps working', () => {
     const ctx = makeContext({ snapshot: makeSnapshot({ approvals: [makeApproval()] }) });
     const { q, handle } = mount(ctx, {}, { slots: fakeSlots({ throwOn: 'approval' }) });
-    expect(q('.nt-item-error').textContent).toContain('open it in the Studio');
+    expect(q('.nt-item-error').textContent).toContain('Open it in Friday');
     expect(handle.el.dataset.state).toBe('expanded');
   });
 });
@@ -607,7 +607,7 @@ describe('mounted Notch: messages, memories to review and an untrusted policy (r
     expect(handle.el.dataset.state).toBe('expanded');
     expect(handle.state()).toMatchObject({ pinned: true, folded: false });
     const notice = q('.nt-notice-message');
-    expect(notice.querySelector('.nt-notice-title')?.textContent).toBe('A message waits for your reply');
+    expect(notice.querySelector('.nt-notice-title')?.textContent).toBe('A message needs your reply');
     expect(notice.querySelector('.nt-notice-line')?.textContent).toContain('claude-1⟨U+202E⟩');
     expect(notice.textContent).toContain('Which plan names?');
     expect(notice.textContent).not.toContain(BIDI);
@@ -616,7 +616,7 @@ describe('mounted Notch: messages, memories to review and an untrusted policy (r
     // With the delivery: the drawer opens on this message, as the rail's row opens it.
     expect(onOpenStudio).toHaveBeenLastCalledWith({ panel: 'inbox', id: 'dlv_req' });
     expect(handle.state()).toMatchObject({ state: 'compact', folded: true, pinned: true });
-    expect(q('.nt-chip').textContent).toBe('1 waiting');
+    expect(q('.nt-chip').textContent).toBe('1 needs input');
     // Replied: the pin drops.
     board(ctx, makeSnapshot());
     expect(handle.state().pinned).toBe(false);
@@ -628,18 +628,18 @@ describe('mounted Notch: messages, memories to review and an untrusted policy (r
     const { handle, q } = mount(ctx, { mode: 'window', onOpenStudio });
     expect(handle.el.dataset.state).toBe('compact');
     expect(handle.state()).toMatchObject({ pinned: true, folded: true });
-    expect(q('.nt-chip').textContent).toBe('2 waiting');
+    expect(q('.nt-chip').textContent).toBe('2 need input');
     vi.advanceTimersByTime(3 * 3600_000);
     expect(handle.el.dataset.state).toBe('compact');
     // Opened by hand, the card shows both notices with their doors.
     handle.open();
-    expect(q('.nt-pager-label').textContent).toBe('Waiting for you · 1 of 2');
+    expect(q('.nt-pager-label').textContent).toBe('Needs input · 1 of 2');
     expect(q('.nt-notice-memory .nt-notice-title').textContent).toBe('2 memories need review');
     q<HTMLButtonElement>('.nt-notice-memory .nt-notice-door').click();
     expect(onOpenStudio).toHaveBeenLastCalledWith({ panel: 'memory', tab: 'review' });
     handle.open();
-    q<HTMLButtonElement>('[aria-label="Next waiting item"]').click();
-    expect(q('.nt-notice-policy .nt-notice-title').textContent).toBe('Project settings wait for your trust');
+    q<HTMLButtonElement>('[aria-label="Next item"]').click();
+    expect(q('.nt-notice-policy .nt-notice-title').textContent).toBe('Project settings need your approval');
     q<HTMLButtonElement>('.nt-studio').click();
     expect(onOpenStudio).toHaveBeenLastCalledWith({ panel: 'settings', tab: 'policy' });
     // A later arrival of the same quiet kinds keeps the card closed too.
@@ -765,10 +765,13 @@ describe('mounted Notch: the expanded card', () => {
     expect(q('.nt-dot').dataset.tone).toBe('good');
     expect(handle.el.querySelector('.nt-routing')).toBeNull();
     expect(ctx.transport.to('GET', '/models')).toHaveLength(0);
-    expect(q('.nt-studio').getAttribute('aria-label')).toBe('Open this in Studio (Space)');
+    expect(q('.nt-studio').getAttribute('aria-label')).toBe('Open in Friday (Space)');
     expect(q('.nt-banner').hidden).toBe(false);
-    expect(q('.nt-banner-status').textContent).toBe('Working');
+    expect(q('.nt-banner-status').textContent).toBe('Running');
     expect(q('.nt-banner-tag').textContent).toBe('api');
+    // The agent by its product name, as every screen names it; its key is in the tooltip.
+    expect(q('.nt-meta-agent').textContent).toBe('Claude Code');
+    expect(q('.nt-meta-agent').title).toBe('Agent key: claude-1');
     expect(q('.nt-meta-checks').textContent).toBe('No checks run yet');
     expect(q('.nt-banner').classList.contains('nt-banner-slim')).toBe(true);
     expect(q('.nt-mute').getAttribute('aria-pressed')).toBe('false');
@@ -790,7 +793,7 @@ describe('mounted Notch: the expanded card', () => {
     const ctx = makeContext({ snapshot: makeScenario() });
     const onOpenStudio = vi.fn();
     const { q } = mount(ctx, { mode: 'window', onOpenStudio });
-    q<HTMLButtonElement>('[aria-label="Next waiting item"]').click();
+    q<HTMLButtonElement>('[aria-label="Next item"]').click();
     q<HTMLButtonElement>('.nt-studio').click();
     expect(onOpenStudio).toHaveBeenCalledWith({ task_id: 'task_00000000000000000000api001' });
     expect(ctx.store.select('ui').modal).toBeNull();
@@ -838,7 +841,7 @@ describe('mounted Notch: the expanded card', () => {
     expect(mute.textContent).toBe('Muted');
     const [settings, , studio] = [...handle.el.querySelectorAll<HTMLButtonElement>('.nt-foot-btn')];
     expect(settings?.textContent).toBe('Settings');
-    expect(studio?.textContent).toBe('Open Studio');
+    expect(studio?.textContent).toBe('Open Friday');
     settings?.click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', drawer: null });
     handle.open();
@@ -851,8 +854,8 @@ describe('mounted Notch: the expanded card', () => {
     const { handle, q } = mount(ctx);
     expect(handle.el.dataset.state).toBe('expanded');
     const fold = q<HTMLButtonElement>('.nt-fold');
-    expect(fold.getAttribute('aria-label')).toBe('Fold back up (Esc)');
-    expect(fold.title).toBe('Fold back up (Esc)');
+    expect(fold.getAttribute('aria-label')).toBe('Collapse (Esc)');
+    expect(fold.title).toBe('Collapse (Esc)');
     expect(fold.closest('.nt-foot')).not.toBeNull();
     fold.focus();
     fold.click();
@@ -875,6 +878,35 @@ describe('mounted Notch: the expanded card', () => {
     expect(handle.state()).toMatchObject({ state: 'compact', folded: false, pinned: false });
   });
 
+  it('names the agent of a notice as every screen does, and builds the notice again when that name changes', async () => {
+    const one = makeSnapshot({
+      agents: [makeAgent({ agent_id: 'agent_c2', agent_key: 'claude-2', harness_id: 'h_c2' })],
+      harnesses: [makeHarness({ harness_id: 'h_c2' })],
+      tasks: [
+        makeTask({
+          task_id: 'task_v1',
+          status: 'READY_FOR_VERIFICATION',
+          agent_key: 'claude-2',
+          summary: 'Add the API',
+        }),
+      ],
+    });
+    const ctx = makeContext({ snapshot: one });
+    const { handle, q } = mount(ctx);
+    handle.open();
+    expect(q('.nt-notice-verify .nt-notice-line').textContent).toBe('Claude Code · Add the API');
+    // A second Claude Code joins, with the earlier key: this one is now the second of its product.
+    ctx.store.setState({
+      board: {
+        ...one,
+        agents: [...one.agents, makeAgent({ agent_id: 'agent_c1', agent_key: 'claude-1', harness_id: 'h_c1' })],
+        harnesses: [...one.harnesses, makeHarness({ harness_id: 'h_c1' })],
+      },
+    });
+    await flushPromises();
+    expect(q('.nt-notice-verify .nt-notice-line').textContent).toBe('Claude Code 2 · Add the API');
+  });
+
   it('says it is your turn in Antigravity, and frees the task for another agent on one click (2026-11-17)', async () => {
     const snapshot = makeSnapshot({
       harnesses: [makeHarness({ harness_id: 'h_ag', vendor: 'antigravity', attach_mode: 'attach' })],
@@ -892,16 +924,16 @@ describe('mounted Notch: the expanded card', () => {
     const { handle, q } = mount(ctx);
     handle.open();
     const notice = q('.nt-notice-turn');
-    expect(notice.querySelector('.nt-notice-title')?.textContent).toBe('Your turn in Antigravity');
+    expect(notice.querySelector('.nt-notice-title')?.textContent).toBe('Start this task in Antigravity');
     expect(notice.querySelector('.nt-notice-line')?.textContent).toBe(
-      'antigravity-1 takes this task when you type /friday there · Write the README',
+      'Antigravity starts this task when you type /friday there · Write the README',
     );
     const buttons = [...notice.querySelectorAll<HTMLButtonElement>('button')];
-    expect(buttons.map((b) => b.textContent)).toEqual(['Open the task', 'Let another agent take it']);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Open task', 'Unassign']);
     buttons[1]?.click();
     for (let i = 0; i < 12; i++) await Promise.resolve();
     expect(ctx.transport.to('POST', '/tasks/task_turn1/unreserve')).toHaveLength(1);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Free for another agent' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task unassigned. Another agent can take it.' });
   });
 
   it('in the notch window Settings names its drawer for the Studio (deep review R7)', () => {

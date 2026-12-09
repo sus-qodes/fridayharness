@@ -13,7 +13,7 @@ describe('the workers Friday starts by itself, as the daemon knows of them', () 
     expect(await board.ensureWorker({ taskId: 'task_1' })).toEqual({
       started: false,
       agent_key: null,
-      blocked: { code: 'no_launcher', text: 'this Friday does not start workers by itself' },
+      blocked: { code: 'no_launcher', text: 'this Friday doesn’t start agents by itself' },
     });
 
     const asked: unknown[] = [];
@@ -36,7 +36,7 @@ describe('the workers Friday starts by itself, as the daemon knows of them', () 
     expect(await board.ensureWorker({ taskId: 'task_1' })).toEqual({
       started: false,
       agent_key: null,
-      blocked: { code: 'start_failed', text: 'Friday could not start a worker: no such host' },
+      blocked: { code: 'start_failed', text: 'Friday couldn’t start an agent (no such host)' },
     });
     // An earlier launcher leaving does not take a later one out.
     leave();

@@ -32,19 +32,18 @@ export const requestsFor = (id: string) => (id === 'antigravity' ? ANTIGRAVITY_R
 
 /** What each way to plan is, in a line under its name. */
 const WHAT: Record<string, string> = {
-  'claude-code': 'The Claude Code installed on this computer, signed in as it already is. No key.',
-  codex:
-    'The Codex installed on this computer, signed in as it already is (your ChatGPT plan or key). No key to store.',
+  'claude-code': 'The Claude Code installed on this computer, with its existing sign-in. No API key needed.',
+  codex: 'The Codex installed on this computer, with its existing sign-in (your ChatGPT plan or key). No key to store.',
   antigravity:
-    'The Antigravity installed on this computer, signed in as it already is. It reads a copy of your project, then plans: about 1 to 3 minutes, and it uses your Antigravity plan’s limits. It plans from the last saved version of your project.',
+    'The Antigravity installed on this computer, with its existing sign-in. It reads a copy of your project, then plans. This takes about 1 to 3 minutes and counts toward your Antigravity plan’s usage limit. It plans from your project’s last commit.',
   anthropic: 'Claude, with your own Anthropic API key.',
   openai: 'An OpenAI model, with your own OpenAI API key.',
   gemini: 'A Gemini model, with your own Google Gemini API key.',
   deepseek: 'A DeepSeek model, with your own DeepSeek API key.',
   openrouter: 'Any model OpenRouter offers, with your own OpenRouter key.',
   local:
-    'A model that runs on this computer (Ollama, LM Studio). Free, and nothing leaves the computer; plans are simpler.',
-  none: 'Friday asks no model. Each goal waits for a plan you write in the plan editor.',
+    'A model that runs on this computer (Ollama, LM Studio). Free, and nothing leaves the computer. Plans are simpler.',
+  none: 'Planning is off. You write the plan for each goal in the plan editor.',
 };
 
 /** The planner that counts: this person's choice, else the project's; the running one on an older Friday. */
@@ -88,9 +87,9 @@ export function plannerChoices(
   const el = h(
     'div',
     { class: 'pn-quick-setup', dataset: { setup: 'planners' } },
-    h('div', { class: 'pn-qs-title' }, 'Who writes your plans'),
+    h('div', { class: 'pn-qs-title' }, 'Planning provider'),
     note(
-      'Friday writes a plan for each goal, and you review it before anything starts. Choose who writes it: this is your own choice, kept on this computer.',
+      'Friday writes a plan for each goal, and you review it before anything starts. Choose what writes it. This choice is yours and is kept on this computer.',
     ),
     list,
   );
@@ -120,7 +119,7 @@ export function plannerChoices(
   async function restart(why: string) {
     if (!native || restartBlocked(ctx)) return;
     await ctx.act(
-      'Restart Friday',
+      'Couldn’t restart Friday',
       () => native.restart(),
       (done) => (done ? why : ''),
     );
@@ -135,13 +134,13 @@ export function plannerChoices(
           `To plan, Friday sends the goal and a summary of the project to ${o.kind === 'program' ? `${o.label}’s service, through the ${o.label} installed here` : o.label}.`,
           'Whether a project allows that is the project’s own setting, in .friday/config.yaml, which your team shares. Turning it on changes that file. Each person still allows it on their own computer.',
         ],
-        confirmLabel: 'Allow it for this project',
+        confirmLabel: 'Allow for this project',
       });
       if (!ok) return;
       await ctx.act(
-        `Allow planning with ${o.label}`,
+        `Couldn’t allow planning with ${o.label}`,
         () => ctx.api.editSettings({ [`providers.${o.id}.allow_remote`]: true }),
-        'The project allows it',
+        'Allowed for this project',
       );
     });
 
@@ -149,8 +148,8 @@ export function plannerChoices(
   const storeKey = (o: PlannerOptionView) =>
     work(async () => {
       if (!native) return;
-      const done = await ctx.act(`Store the ${o.label} key`, () => native.storeKey(o.id));
-      if (done) ctx.toast({ kind: 'success', text: `The ${o.label} key is stored on this computer` });
+      const done = await ctx.act(`Couldn’t store the ${o.label} key`, () => native.storeKey(o.id));
+      if (done) ctx.toast({ kind: 'success', text: `The ${o.label} key is stored on this computer.` });
     });
 
   /** 3. This computer allows it, in the app's own dialog, with its requests a day. */
@@ -158,11 +157,11 @@ export function plannerChoices(
     work(async () => {
       if (!native) return;
       const calls = requests.get(o.id) ?? Math.min(requestsFor(o.id), o.project_calls ?? requestsFor(o.id));
-      const done = await ctx.act(`Allow planning with ${o.label}`, () => native.allowSpending(0, o.id, calls));
+      const done = await ctx.act(`Couldn’t allow planning with ${o.label}`, () => native.allowSpending(0, o.id, calls));
       if (done) {
         ctx.toast({
           kind: 'success',
-          text: `Planning with ${o.label} is allowed on this computer, up to ${calls} requests a day`,
+          text: `Planning with ${o.label} is allowed on this computer, up to ${calls} requests a day.`,
         });
       }
     });
@@ -175,12 +174,12 @@ export function plannerChoices(
       // Antigravity's own list (`agy models`, no model call), as the Start dialog reads it.
       const got =
         o.id === 'antigravity'
-          ? await ctx.act('Read the models', async () => ({
+          ? await ctx.act('Couldn’t load the models', async () => ({
               models: ((await ctx.api.agentHosts(true)).hosts.find((x) => x.host === 'antigravity')?.models ?? []).map(
                 (m) => m.id,
               ),
             }))
-          : await ctx.act('Read the models', () => ctx.api.plannerModels(o.id));
+          : await ctx.act('Couldn’t load the models', () => ctx.api.plannerModels(o.id));
       if (got) models.set(o.id, got.models);
       else models.delete(o.id);
     });
@@ -188,9 +187,9 @@ export function plannerChoices(
   const chooseModel = (o: PlannerOptionView, model: string | null) =>
     work(async () => {
       await ctx.act(
-        'Choose the model',
+        'Couldn’t save the planning model',
         () => ctx.api.choosePlannerModel(model, o.id),
-        model ? `${o.label} plans with ${plain(model, 80)}` : `${o.label} plans with its own default model`,
+        model ? `${o.label} plans with ${plain(model, 80)}.` : `${o.label} plans with its default model.`,
       );
     });
 
@@ -198,14 +197,14 @@ export function plannerChoices(
   const use = (o: PlannerOptionView) =>
     work(async () => {
       const chosen = await ctx.act(
-        o.kind === 'none' ? 'Write plans myself' : `Plan with ${o.label}`,
+        o.kind === 'none' ? 'Couldn’t turn off planning' : `Couldn’t use ${o.label} for planning`,
         () => ctx.api.choosePlanner(o.id),
-        o.kind === 'none' ? 'You write the plans: Friday asks no model' : undefined,
+        o.kind === 'none' ? 'Planning is off. You write the plans yourself.' : undefined,
       );
       if (!chosen) return;
       if (chosen.provider !== o.id) {
         await restart(
-          o.kind === 'none' ? 'Friday restarts without a planner' : `Friday restarts to plan with ${o.label}`,
+          o.kind === 'none' ? 'Restarting Friday with planning off…' : `Restarting Friday to plan with ${o.label}…`,
         );
       }
     });
@@ -214,9 +213,9 @@ export function plannerChoices(
     work(async () => {
       const value = field.value.trim();
       const set = await ctx.act(
-        'Set the address',
+        'Couldn’t save the address',
         () => ctx.api.setLocalPlannerAddress(value || null),
-        'The address is set: Friday uses it when it restarts',
+        'Address saved. Friday uses it after a restart.',
       );
       if (set) models.delete('local');
     });
@@ -224,13 +223,13 @@ export function plannerChoices(
   function stateBadge(state: RowState, o: PlannerOptionView): HTMLElement | null {
     switch (state) {
       case 'in_use':
-        return badge('in use', 'good');
+        return badge('In use', 'good');
       case 'restart':
-        return badge('restart needed', 'warn');
+        return badge('Restart needed', 'warn');
       case 'set_up':
-        return badge('not ready yet', 'warn');
+        return badge('Not ready', 'warn');
       case 'not_found':
-        return badge('not found', 'muted', `Friday did not find ${o.label} on this computer when it started`);
+        return badge('Not found', 'muted', `Friday didn’t find ${o.label} on this computer when it started.`);
       default:
         return null;
     }
@@ -243,7 +242,7 @@ export function plannerChoices(
       // Codex lists no models to an outsider: its own default, or a name the person types.
       const field = input({
         value: o.model ?? '',
-        placeholder: 'Codex’s own default',
+        placeholder: 'Codex’s default',
         class: 'input pn-planner-model-name',
         aria: { label: `Model for ${o.label}` },
         maxLength: 100,
@@ -251,7 +250,7 @@ export function plannerChoices(
       return h(
         'div',
         { class: 'pn-planner-step', dataset: { step: 'model' } },
-        h('span', { class: 'pn-planner-step-what' }, 'Model: leave empty for the one your account uses by default.'),
+        h('span', { class: 'pn-planner-step-what' }, 'Leave the model empty to use your account’s default.'),
         h(
           'div',
           { class: 'row' },
@@ -264,7 +263,7 @@ export function plannerChoices(
     const own = o.id === 'antigravity';
     const options = [
       own
-        ? { value: '', label: 'Antigravity’s own choice' }
+        ? { value: '', label: 'Antigravity’s default' }
         : { value: '', label: o.model ? 'Choose another…' : 'Choose a model…', disabled: true },
       ...[...new Set([...(o.model ? [o.model] : []), ...(listed ?? [])])].map((m) => ({
         value: m,
@@ -285,8 +284,8 @@ export function plannerChoices(
         o.model
           ? `Model: ${plain(o.model, 100)}.`
           : own
-            ? 'Model: Antigravity’s own choice, unless you pick one.'
-            : 'Choose the model that writes the plans.',
+            ? 'Model: Antigravity’s default, unless you pick one.'
+            : 'Choose the planning model.',
       ),
       h(
         'div',
@@ -294,25 +293,25 @@ export function plannerChoices(
         listed ? picker : null,
         button(
           listed === null
-            ? 'Reading…'
+            ? 'Loading…'
             : listed
-              ? 'Read the list again'
+              ? 'Refresh list'
               : o.kind === 'local'
-                ? 'List this computer’s models'
-                : `List ${o.label}’s models`,
+                ? 'List local models'
+                : `List ${o.label} models`,
           () => void loadModels(o),
           {
             class: 'btn',
             disabled: busy || listed === null || needsKey,
-            ...(needsKey ? { title: 'Store the key first: the list is read with it' } : {}),
+            ...(needsKey ? { title: 'Store the key first. The list is loaded with it.' } : {}),
           },
         ),
       ),
       listed && listed.length === 0
         ? note(
             o.kind === 'local'
-              ? 'The server lists no model yet: download one in Ollama or LM Studio, then read the list again.'
-              : 'The service listed no model for this key.',
+              ? 'The server lists no models yet. Download one in Ollama or LM Studio, then refresh the list.'
+              : 'The service listed no models for this key.',
           )
         : null,
     );
@@ -333,7 +332,7 @@ export function plannerChoices(
       h(
         'span',
         { class: 'pn-planner-step-what' },
-        'Where the model server listens. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1. Only an address of this computer is taken.',
+        'Where the model server listens. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1. Only an address on this computer is accepted.',
       ),
       h(
         'div',
@@ -359,9 +358,9 @@ export function plannerChoices(
       out.push(
         step(
           'found',
-          `Friday did not find ${o.label} on this computer when it started. Install ${o.label} and sign in to it; if you just did, restart Friday so it looks again.`,
+          `Friday didn’t find ${o.label} on this computer when it started. Install ${o.label} and sign in. If you just did, restart Friday so it checks again.`,
           native
-            ? button([icon('rework', 14), 'Restart Friday'], () => void work(() => restart('Friday is restarting')), {
+            ? button([icon('rework', 14), 'Restart Friday'], () => void work(() => restart('Restarting Friday…')), {
                 class: 'btn',
                 disabled: busy,
               })
@@ -374,8 +373,8 @@ export function plannerChoices(
       out.push(
         step(
           'project',
-          'This project does not allow it yet.',
-          button('Allow it for this project…', () => void allowForProject(o), { class: 'btn', disabled: busy }),
+          'This project doesn’t allow it yet.',
+          button('Allow for this project…', () => void allowForProject(o), { class: 'btn', disabled: busy }),
         ),
       );
     }
@@ -384,10 +383,10 @@ export function plannerChoices(
         step(
           'key',
           native
-            ? 'Your key is not stored yet. It goes into Windows’ own password box, never into this page.'
-            : 'Your key is not stored yet. Open Friday’s desktop app to store it: a key is never typed into a browser page.',
+            ? 'Your key isn’t stored yet. You enter it in a Windows password prompt, never on this page.'
+            : 'Your key isn’t stored yet. Open the Friday desktop app to store it. A key is never typed into a browser page.',
           native
-            ? button([icon('shield', 14), 'Store the key…'], () => void storeKey(o), { class: 'btn', disabled: busy })
+            ? button([icon('shield', 14), 'Store key…'], () => void storeKey(o), { class: 'btn', disabled: busy })
             : null,
         ),
       );
@@ -410,8 +409,8 @@ export function plannerChoices(
         step(
           'approve',
           native
-            ? 'It is not allowed on this computer yet. Friday knows no price for it, so its limit is a number of requests a day (a plan is usually one or two).'
-            : 'It is not allowed on this computer yet. Open Friday’s desktop app to allow it: that is this computer’s own step.',
+            ? 'It isn’t allowed on this computer yet. Friday has no price for it, so its limit is a number of requests a day (a plan is usually one or two).'
+            : 'It isn’t allowed on this computer yet. Open the Friday desktop app to allow it. This step is done on each computer.',
           native
             ? h(
                 'div',
@@ -434,11 +433,11 @@ export function plannerChoices(
       out.push(
         step(
           'restart',
-          'Friday picks it up when it restarts.',
+          'Friday uses it after a restart.',
           native
             ? button(
                 [icon('rework', 14), 'Restart Friday'],
-                () => void work(() => restart(`Friday restarts to plan with ${o.label}`)),
+                () => void work(() => restart(`Restarting Friday to plan with ${o.label}…`)),
                 { class: 'btn btn-primary', disabled: busy },
               )
             : null,
@@ -453,7 +452,7 @@ export function plannerChoices(
             class: 'btn btn-primary',
             disabled: busy || !ready,
             dataset: { action: 'use' },
-            ...(ready ? {} : { title: 'Take the steps above first' }),
+            ...(ready ? {} : { title: 'Complete the steps above first' }),
           }),
         ),
       );
@@ -481,14 +480,14 @@ export function plannerChoices(
       if (o.kind === 'none') {
         body =
           state === 'in_use'
-            ? [note('You write the plans. Choose another way above to let Friday write them.')]
+            ? [note('Planning is off. You write the plans yourself. Choose a provider above to turn on planning.')]
             : state === 'restart'
               ? steps(o, state)
               : [
                   h(
                     'div',
                     { class: 'pn-actions pn-actions-start' },
-                    button('I’ll write plans myself', () => void use(o), {
+                    button('Turn off planning', () => void use(o), {
                       class: 'btn',
                       disabled: busy,
                       dataset: { action: 'use' },
@@ -549,8 +548,8 @@ export function plannerRequestsCard(
     aria: { label: 'New number of requests a day' },
   });
   const under = h('div', { class: 'pn-spend-under' });
-  const change = button([icon('check', 14), 'Change the limit…'], () => void changeLimit(), { class: 'btn' });
-  const off = button('Turn it off', () => void turnOff(), { class: 'btn btn-danger' });
+  const change = button([icon('check', 14), 'Change limit…'], () => void changeLimit(), { class: 'btn' });
+  const off = button('Turn off planning', () => void turnOff(), { class: 'btn btn-danger' });
   field.addEventListener('input', () => {
     const v = clampNumber(field.value, 1, 10_000);
     if (v !== null) amount = Math.round(v);
@@ -564,7 +563,7 @@ export function plannerRequestsCard(
         ? h(
             'div',
             { class: 'pn-qs-limit muted', dataset: { role: 'project-limit' } },
-            `The project’s own limit is ${lim.project} requests a day: Friday holds planning to that, whatever you allow here. `,
+            `The project’s limit is ${lim.project} requests a day. Friday keeps planning within it, whatever you allow here. `,
             linkButton(`Raise the project’s limit to ${amount}`, () => void raiseProject(amount)),
           )
         : null,
@@ -578,12 +577,12 @@ export function plannerRequestsCard(
     busy = true;
     renderUnder();
     const wantedNow = amount;
-    const done = await ctx.act('Change the limit', () => native.allowSpending(0, b.provider, wantedNow));
+    const done = await ctx.act('Couldn’t change the limit', () => native.allowSpending(0, b.provider, wantedNow));
     busy = false;
     if (done) {
       ctx.toast({
         kind: 'success',
-        text: `Planning with ${label} may make up to ${wantedNow} requests a day on this computer`,
+        text: `Planning with ${label} can make up to ${wantedNow} requests a day on this computer.`,
       });
       ctx.refresh();
     }
@@ -595,24 +594,24 @@ export function plannerRequestsCard(
     const ok = await ctx.confirm({
       title: `Raise the project’s limit to ${to} requests a day?`,
       body: [
-        'The project’s limit is in .friday/config.yaml, which your team shares: it holds for everyone who plans in this project, each within what they allow on their own computer.',
-        'Friday reads it when it starts: the new limit holds after a restart.',
+        'The project’s limit is in .friday/config.yaml, which your team shares. It applies to everyone who plans in this project, each within what they allow on their own computer.',
+        'Friday reads it when it starts, so the new limit applies after a restart.',
       ],
-      confirmLabel: 'Raise it',
+      confirmLabel: 'Raise limit',
     });
     if (!ok) return;
     busy = true;
     const set = await ctx.act(
-      'Raise the project’s limit',
+      'Couldn’t raise the project’s limit',
       () => ctx.api.editSettings({ [`providers.${b.provider}.daily_calls`]: to }),
-      `The project’s limit is ${to} requests a day once Friday restarts`,
+      `The project’s limit is ${to} requests a day once Friday restarts.`,
     );
     busy = false;
     if (set && native && !restartBlocked(ctx)) {
       await ctx.act(
-        'Restart Friday',
+        'Couldn’t restart Friday',
         () => native.restart(),
-        (done) => (done ? 'Friday restarts with the new limit' : ''),
+        (done) => (done ? 'Restarting Friday with the new limit…' : ''),
       );
     }
     if (!td.done) {
@@ -624,21 +623,21 @@ export function plannerRequestsCard(
   async function turnOff() {
     if (busy) return;
     const ok = await ctx.confirm({
-      title: `Stop planning with ${label} on this computer?`,
+      title: `Turn off planning with ${label} on this computer?`,
       body: [
-        `Friday stops planning with ${label} until you allow it again. Goals wait for a plan you write yourself.`,
-        'Agents are not affected.',
+        `Friday stops planning with ${label} until you allow it again. Until then, each goal needs a plan you write yourself.`,
+        'Agents aren’t affected.',
       ],
-      confirmLabel: 'Turn it off',
+      confirmLabel: 'Turn off planning',
       danger: true,
     });
     if (!ok) return;
     busy = true;
     off.disabled = true;
     const done = await ctx.act(
-      'Turn planning off',
+      'Couldn’t turn off planning',
       () => ctx.api.denySpending(b.provider),
-      `Planning with ${label} is off on this computer`,
+      `Planning with ${label} is off on this computer.`,
     );
     busy = false;
     if (td.done) return;
@@ -649,14 +648,14 @@ export function plannerRequestsCard(
   const el = h(
     'div',
     { class: 'pn-quick-setup pn-spending', dataset: { setup: 'requests' } },
-    h('div', { class: 'pn-qs-title' }, 'How much planning may do'),
+    h('div', { class: 'pn-qs-title' }, 'Request limit'),
     h(
       'div',
       { class: 'row', dataset: { role: 'limit' } },
       h('span', null, `Up to ${lim.limit} requests a day with ${label}, on this computer. Today: ${lim.today}.`),
     ),
     note(
-      `Friday knows no price for ${label}, so it counts requests instead of dollars: a plan is usually one or two. What it costs you is on ${label}’s own account page. When a day’s limit is reached, Friday stops planning and asks you.`,
+      `Friday has no price for ${label}, so it counts requests instead of dollars. A plan is usually one or two requests. Your costs are shown on ${label}’s account page. When the daily limit is reached, Friday stops planning and asks you.`,
     ),
     h('label', { class: 'pn-qs-row' }, h('span', null, 'Requests a day'), field),
     under,

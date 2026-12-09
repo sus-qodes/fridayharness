@@ -11,7 +11,7 @@
 
 import { h } from '../ui/dom.js';
 import { plural } from '../ui/format.js';
-import { badge, plain } from './common.js';
+import { badge, plain, sentence } from './common.js';
 
 export interface SetupCheck {
   id: string;
@@ -49,20 +49,20 @@ export function achievedWords(achieved: string | undefined, host: string): { tex
     case 'l1 degraded':
       return {
         tone: 'warn',
-        text: `Connected, with gaps: part of Friday’s checks is not in place for ${host}. See what needs attention.`,
+        text: `Connected, with gaps. Part of Friday’s enforcement isn’t in place for ${host}. See what needs attention.`,
       };
     case 'l1 unverified':
       return {
         tone: 'warn',
-        text: `Connected. Friday’s checks are in place; ${host} does not say what it does when a check cannot run, so Friday marks its work “Unverified” until it has seen one work.`,
+        text: `Connected. Friday’s enforcement is in place, but ${host} doesn’t say what it does when a permission check can’t run. Friday shows “Enforcement not confirmed” until it has seen one work.`,
       };
     case 'l0 observed':
       return {
         tone: 'warn',
-        text: `Connected, but Friday can only watch ${host}: it cannot stop an action before it happens.`,
+        text: `Connected, but monitoring only. Friday can’t stop an action of ${host} before it happens.`,
       };
     case 'not attached':
-      return { tone: 'danger', text: `Not connected yet: the setup is not complete. See what needs attention.` };
+      return { tone: 'danger', text: `Not connected yet. The setup isn’t complete. See what needs attention.` };
     default:
       return { tone: 'muted', text: plain(String(achieved), 80) };
   }
@@ -74,12 +74,12 @@ export function achievedWords(achieved: string | undefined, host: string): { tex
  */
 export function fixWords(fix: string, host: string): string {
   const f = fix.trim();
-  if (/friday harness config/i.test(f)) return 'Apply this setup again: Preview, then Apply.';
-  if (/"friday run"/i.test(f)) return 'Start Friday again, then Preview.';
+  if (/friday harness config/i.test(f)) return 'Apply this setup again. Select Preview, then Apply.';
+  if (/"friday run"/i.test(f)) return 'Start Friday again, then select Preview.';
   if (/pnpm build|"friday setup"/i.test(f))
-    return 'Friday is not completely installed on this computer: install it again.';
-  if (/^install claude code/i.test(f)) return 'Install Claude Code, then Preview again.';
-  if (/^update claude code/i.test(f)) return 'Update Claude Code, then Preview again.';
+    return 'Friday isn’t completely installed on this computer. Install it again.';
+  if (/^install claude code/i.test(f)) return 'Install Claude Code, then select Preview again.';
+  if (/^update claude code/i.test(f)) return 'Update Claude Code, then select Preview again.';
   if (/accept the trust prompt/i.test(f)) return `Open ${host} on this folder once and accept its trust prompt.`;
   return plain(f, 400);
 }
@@ -89,7 +89,7 @@ const needsAttention = (c: SetupCheck): boolean => {
   return tone === 'danger' || tone === 'warn';
 };
 
-const said = (c: SetupCheck): string => plain(c.message ?? c.detail ?? '', 600) || 'This check gave no detail.';
+const said = (c: SetupCheck): string => plain(c.message ?? c.detail ?? '', 600) || 'This check gave no details.';
 
 /** The health check of a setup: one sentence, what needs attention, and what passed folded away. */
 export function setupChecksView(
@@ -102,8 +102,8 @@ export function setupChecksView(
       'div',
       { class: 'muted pn-checks' },
       doctor?.error
-        ? `Friday could not check the setup: ${plain(doctor.error, 400)}`
-        : 'Friday could not check the setup.',
+        ? `Friday couldn’t check the setup. ${sentence(plain(doctor.error, 400))}`
+        : 'Friday couldn’t check the setup.',
     );
   }
   const checks = Array.isArray(doctor.checks) ? doctor.checks : [];
@@ -133,7 +133,7 @@ export function setupChecksView(
             return h(
               'li',
               { class: 'pn-item', title: plain(c.id, 120) },
-              badge(danger ? 'Needs fixing' : 'Worth a look', danger ? 'danger' : 'warn'),
+              badge(danger ? 'Needs fixing' : 'Warning', danger ? 'danger' : 'warn'),
               h('span', { class: 'pn-grow' }, said(c)),
               c.fix ? h('div', { class: 'muted pn-check-fix' }, `What to do: ${fixWords(c.fix, host)}`) : null,
             );
@@ -146,7 +146,7 @@ export function setupChecksView(
       ? h(
           'details',
           { class: 'pn-checks-passed' },
-          h('summary', null, `${plural(rest.length, 'check')} with nothing to do`),
+          h('summary', null, `${plural(rest.length, 'check')} with no action needed`),
           h(
             'ul',
             { class: 'pn-list' },

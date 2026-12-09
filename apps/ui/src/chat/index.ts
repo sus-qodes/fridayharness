@@ -9,7 +9,7 @@
  *
  * What links here: `openConversation` (shell/context.ts) shows the Chat on a conversation from
  * anywhere; `openGoalConversation` (`links.ts`) does it for a goal, at that goal's message. The
- * header says where each tool stands in a few words ("Claude: ready", `hosts.ts`).
+ * header says where each tool stands in a few words ("Claude Code: idle", `hosts.ts`).
  */
 import type { AgentProcess, ConversationTurn } from '@friday/protocol';
 import { visible } from '../model/text.js';
@@ -65,18 +65,18 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
     // The desktop app asks in its own dialog before running work is stopped; a browser asks here.
     if (!ctx.platform.desktop) {
       const ok = await ctx.confirm({
-        title: 'Stop this work?',
+        title: 'Stop working on this message?',
         body: [
-          `“${truncate(cleanText(turn.text), 160)}” stops for good: it will not run again.`,
-          'Its folder and what was done so far are kept. Messages that wait behind it start next.',
+          `“${truncate(cleanText(turn.text), 160)}” will stop and won’t run again.`,
+          'Its worktree and the changes made so far are kept. Queued messages start next.',
         ],
         confirmLabel: 'Stop',
-        cancelLabel: 'Keep it running',
+        cancelLabel: 'Keep running',
         danger: true,
       });
       if (!ok) return;
     }
-    await ctx.act('Stop the work', () => model.cancel(turn.id));
+    await ctx.act('Couldn’t stop the task', () => model.cancel(turn.id));
   }
 
   const list = chatList({
@@ -90,11 +90,11 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
 
   const timeline = chatTimeline(ctx, {
     onStop: stop,
-    onCancel: (turn) => ctx.act('Cancel the message', () => model.cancel(turn.id)),
+    onCancel: (turn) => ctx.act('Couldn’t cancel the message', () => model.cancel(turn.id)),
     // The same text, taken up the same way and about the same earlier turn, as a new message: the
     // old one stays as it ended. Without `from_turn`, "Make this change." would name no change.
     onRetry: (turn) =>
-      ctx.act('Send the message again', () =>
+      ctx.act('Couldn’t resend the message', () =>
         model.send({
           text: turn.text,
           mode: turn.mode ?? 'ask',
@@ -111,9 +111,9 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
         return;
       }
       return ctx.act(
-        mode === 'do' ? 'Make this change' : 'Make a plan',
+        mode === 'do' ? 'Couldn’t request the change' : 'Couldn’t request the plan',
         () => model.send({ text: ACT_TEXT[mode], mode, from_turn: reply.id }),
-        mode === 'do' ? 'Sent: one agent makes this change' : 'Sent: Friday writes a plan for you to approve',
+        mode === 'do' ? 'Sent. One agent is making this change.' : 'Sent. Friday is writing a plan for you to approve.',
       );
     },
     onRetryRead: () => void model.refresh(),
@@ -136,10 +136,10 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
     },
   });
 
-  const title = h('h1', { class: 'ch-title' }, 'New conversation');
+  const title = h('h1', { class: 'ch-title' }, 'New chat');
   const sub = h('div', { class: 'ch-head-sub muted' });
-  // Where each tool stands, in words ("Claude: ready", "Codex: back at 3:00 pm").
-  const headStatus = h('ul', { class: 'ch-head-status', hidden: true, aria: { label: 'Your tools' } });
+  // Where each tool stands, in words ("Claude Code: idle", "Codex: available at 3:00 PM").
+  const headStatus = h('ul', { class: 'ch-head-status', hidden: true, aria: { label: 'Agent status' } });
   const head = h('header', { class: 'ch-head' }, h('div', { class: 'ch-head-text' }, title, sub), headStatus);
 
   const emptySlot = h('div', { class: 'ch-empty-box' });
@@ -147,18 +147,18 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
     'div',
     { class: 'ch-empty' },
     chatArt(),
-    h('h2', { class: 'ch-greeting' }, 'Ask about this project, or say what to change.'),
+    h('h2', { class: 'ch-greeting' }, 'Ask about this project or describe a change.'),
     h(
       'p',
       { class: 'ch-greeting-sub muted' },
-      'Ask only reads and answers. Do makes one change in its own copy of the project. Plan splits a goal into tasks you approve first.',
+      'Ask only reads and answers. Do makes one change in an isolated copy of the project. Plan splits a goal into tasks you approve first.',
     ),
     emptySlot,
   );
   const foot = h('div', { class: 'ch-foot' });
   const main = h(
     'section',
-    { class: 'ch-main', aria: { label: 'Conversation' } },
+    { class: 'ch-main', aria: { label: 'Chat' } },
     head,
     h('div', { class: 'ch-body' }, timeline.el, empty),
     foot,
@@ -204,7 +204,7 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
     el.dataset.state = settling ? 'settling' : isNew ? 'new' : 'open';
 
     const summary = model.summary;
-    setText(title, summary ? conversationTitle(summary) : isNew ? 'New conversation' : 'Conversation');
+    setText(title, summary ? conversationTitle(summary) : isNew ? 'New chat' : 'Chat');
     timeline.render(state);
   }
 

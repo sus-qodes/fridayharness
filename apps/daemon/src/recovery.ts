@@ -109,6 +109,13 @@ export const QUOTA_OPTIONS = [
 /** What `ensureWorker` answers when nothing is wrong and the worker is only not there yet. */
 const WORKER_ON_ITS_WAY = new Set(['stopping', 'not_ready', 'paused', 'question', 'worktree', 'worker_limit']);
 
+/** A reason written to follow other words, as a sentence of its own: first letter raised, one full stop. */
+function asSentence(text: string): string {
+  const said = text.trim();
+  const first = said.charAt(0).toUpperCase() + said.slice(1);
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
 export interface RecoverySettings {
   maxRetries: number;
   maxSameErrorRetries: number;
@@ -284,9 +291,9 @@ export class RecoveryManager {
         : missingCode
           ? missingCode
           : ranElsewhere
-            ? `its last attempt worked in ${ranElsewhere}, which is not a checkout of this clone, so changes it did not commit to a branch this clone has are not here; a backup does not copy a main checkout. Continue in this clone as it is with "friday recover ${taskId} --action reassign"`
+            ? `its last attempt worked in ${ranElsewhere}, which is not a checkout of this clone, so changes it didn’t commit to a branch this clone has aren’t here. A backup doesn’t copy a main checkout. Continue in this clone as it is with "friday recover ${taskId} --action reassign"`
             : alive === true && !workerStopped
-              ? `its host process (pid ${harness?.host_pid}) is still running on this machine, so it may still be writing`
+              ? `its agent’s process (pid ${harness?.host_pid}) is still running on this computer, so it may still be writing`
               : exhausted
                 ? `it has had ${attempts} attempt(s), and recovery.max_retries is ${settings.maxRetries}`
                 : repeating
@@ -309,7 +316,7 @@ export class RecoveryManager {
         ? await claimedNotOn(project.root, run, tree.base_commit, branchHere)
         : [];
     const next = task.status === 'COMPLETED' ? 'integrate it here ("friday integrate")' : 'verify it here';
-    const fromBase = `the next attempt starts over in this clone from the task's base, without the earlier attempts' work${restoredHere ? `; the uncommitted work a backup recorded is kept as a preserved state` : ''}`;
+    const fromBase = `the next attempt starts over in this clone from the task’s base, without the earlier attempts' work${restoredHere ? `, and the uncommitted work a backup recorded is kept as a preserved state` : ''}`;
     const options: RecoveryAssessment['options'] = [
       {
         action: 'reconnect',
@@ -324,16 +331,16 @@ export class RecoveryManager {
         available: movable && missingCode === null,
         recommended: active && lost && !windowOpen && whyHuman === null,
         reason: missingCode
-          ? `this clone has no ${branch}: restore a backup that holds it, or fetch it from a clone that has it, first`
+          ? `this clone has no ${branch}. Restore a backup that holds it, or fetch it from a clone that has it, first`
           : elsewhere
             ? restoredHere
               ? `the next attempt continues in a worktree of this clone, from ${branch} with the uncommitted work a backup recorded`
-              : `the next attempt continues from ${branch} in this clone; uncommitted work in the other clone's worktree is not included`
+              : `the next attempt continues from ${branch} in this clone, and uncommitted work in the other clone’s worktree isn’t included`
             : worktree?.exists
-              ? 'the next attempt continues in the same worktree and branch; uncommitted work is preserved first'
+              ? 'the next attempt continues in the same worktree and branch, and uncommitted work is preserved first'
               : ranElsewhere
-                ? `the next attempt works in this clone as it is; changes that were only in ${ranElsewhere} are not included`
-                : 'the task goes back to READY for the next agent; what this attempt changed in the project folder is saved first, and the next attempt continues from it',
+                ? `the next attempt works in this clone as it is, and changes that were only in ${ranElsewhere} aren’t included`
+                : 'the task is queued again for the next agent. What this attempt changed in the project folder is saved first, and the next attempt continues from it',
       },
       {
         action: 'restart',
@@ -342,8 +349,8 @@ export class RecoveryManager {
         reason: missingCode
           ? fromBase
           : elsewhere
-            ? `the next attempt starts over in this clone, from the last commit of ${branch}${restoredHere ? '; the uncommitted work a backup recorded is kept as a preserved state' : ''}`
-            : 'the next attempt starts from the last commit; uncommitted work is preserved first',
+            ? `the next attempt starts over in this clone, from the last commit of ${branch}${restoredHere ? ', and the uncommitted work a backup recorded is kept as a preserved state' : ''}`
+            : 'the next attempt starts from the last commit, and uncommitted work is preserved first',
       },
       {
         action: 'rebind',
@@ -352,18 +359,18 @@ export class RecoveryManager {
         reason: !elsewhere
           ? 'its work is in this clone already'
           : !settled
-            ? 'only work claimed, or verified and not yet integrated, is brought here as it is; an attempt still under way is reassigned or restarted'
+            ? 'only work claimed, or verified and not yet integrated, is brought here as it is. An attempt still under way is reassigned or restarted'
             : branchHere === null
-              ? `this clone has no ${branch}: restore a backup that holds it, or fetch it from the clone that has it, first`
+              ? `this clone has no ${branch}. Restore a backup that holds it, or fetch it from the clone that has it, first`
               : notHere.length
-                ? `the claim lists changes ${branch} does not hold here (${notHere.slice(0, 5).join(', ')}${notHere.length > 5 ? ` and ${notHere.length - 5} more` : ''}), and no backup's record of its uncommitted work is here, so verifying it here would judge other code than the claim describes. Restore a backup that recorded that work; if it is lost, record it ("friday verify ${taskId} --result failed --note ...") and rework the task`
-                : `its work is brought into a worktree of this clone from ${branch}${restoredHere ? ' with the uncommitted work a backup recorded' : ''}, and the task stays ${task.status}; then ${next}`,
+                ? `the claim lists changes ${branch} does not hold here (${notHere.slice(0, 5).join(', ')}${notHere.length > 5 ? ` and ${notHere.length - 5} more` : ''}), and no backup’s record of its uncommitted work is here, so verifying it here would judge other code than the claim describes. Restore a backup that recorded that work. If it is lost, record it ("friday verify ${taskId} --result failed --note ...") and retry the task`
+                : `its work is brought into a worktree of this clone from ${branch}${restoredHere ? ' with the uncommitted work a backup recorded' : ''}, and the task stays ${task.status}. Then ${next}`,
       },
       {
         action: 'needs_human',
         available: !TERMINAL.includes(task.status),
         recommended: active && lost && !windowOpen && whyHuman !== null,
-        reason: whyHuman ?? 'a human decides what happens next',
+        reason: whyHuman ?? 'you decide what happens next',
       },
       { action: 'cancel', available: !TERMINAL.includes(task.status), recommended: false, reason: 'stop the task' },
     ];
@@ -748,7 +755,7 @@ export class RecoveryManager {
         return this.#ask(
           t,
           base,
-          `This task went back to ${tool} ${back} times after waiting for it, and ${tool} reached its quota again each time.`,
+          `This task went back to ${tool} ${back} times after waiting for it, and ${tool} reached its usage limit again each time.`,
         );
       }
       return this.#record({
@@ -756,13 +763,13 @@ export class RecoveryManager {
         action: 'wait',
         to: null,
         by: 'person',
-        reason: 'its person chose to wait for the primary',
+        reason: 'you chose to wait for the first agent',
       });
     }
     const routing = this.#routing;
     let why: string;
     if (state.quota.transferred(this.pid, id)) {
-      why = 'It already moved to another tool once after a quota, and Friday moves a task only once by itself.';
+      why = 'It already moved to another agent once after a usage limit, and Friday moves a task only once by itself.';
     } else if (!frozen || !routing) {
       why = 'No fallback was on record for this attempt.';
     } else if (frozen.kind === 'none') {
@@ -829,7 +836,7 @@ export class RecoveryManager {
       kind: 'recovery_needed',
       goal_id: t.goal_id ?? null,
       task_id: t.task_id,
-      question: `${d.simulated ? 'Simulated: ' : ''}${tool} reached its quota while it worked on this task, and is back at ${back}. ${d.reason} The work so far is kept. Choose another worker to continue it now, or wait for ${tool}.`,
+      question: `${d.simulated ? 'Simulated: ' : ''}${tool} reached its usage limit while it worked on this task, and is back at ${back}. ${d.reason} The work so far is kept. Choose another agent to continue it now, or wait for ${tool}.`,
       options: QUOTA_OPTIONS.map((o) => o.label),
       details: {
         reason: QUOTA_QUESTION_REASON,
@@ -865,23 +872,23 @@ export class RecoveryManager {
     const tool = connectionLabel(connection);
     const routing = this.#routing;
     const pool = routing?.quotaPools()[quotaPool(connection, model)];
-    if (pool) return `${tool} reached its quota too, and is back at ${clockTime(pool.until, now)}.`;
+    if (pool) return `${tool} reached its usage limit too, and is back at ${clockTime(pool.until, now)}.`;
     const a = state.readiness.assess(this.pid, connection, null, now);
     if (a.bench_until && Date.parse(a.bench_until) > Date.parse(now)) {
       const bench = a.stages.find((x) => x.stage === 'benched');
       return String(bench?.detail ?? '').startsWith('quota:')
-        ? `${tool} reached its quota too, and is back at ${clockTime(a.bench_until, now)}.`
-        : `${tool} stopped working, and Friday gives it no work until ${clockTime(a.bench_until, now)}.`;
+        ? `${tool} reached its usage limit too, and is back at ${clockTime(a.bench_until, now)}.`
+        : `${tool} stopped working, and Friday assigns it no work until ${clockTime(a.bench_until, now)}.`;
     }
     if (routing?.closedNow(connection, model) === 'setup.disabled') {
-      return `${tool} is turned off in Friday's setup on this computer.`;
+      return `${tool} is turned off in Friday’s setup on this computer.`;
     }
     // Something seen to fail, not something not seen yet: a worker that is only on its way (Friday
     // has just started, or is starting one) is not out.
     if (a.blocking?.status === 'failed') {
       return a.blocking.stage === 'authenticated'
-        ? `${tool} is not signed in on this computer.`
-        : `${tool} cannot take work on this computer now.`;
+        ? `${tool} isn’t signed in on this computer.`
+        : `${tool} can’t take work on this computer now.`;
     }
     return null;
   }
@@ -949,10 +956,10 @@ export class RecoveryManager {
     const base = { task_id: d.task_id, run_id: d.run_id, host: d.host, until: d.until, simulated: d.simulated };
     if (/^recovery action /i.test(answer)) return null;
     if (/^wait\b/i.test(answer)) {
-      return this.#record({ ...base, action: 'wait', to: null, by: 'person', reason: 'its person chose to wait' });
+      return this.#record({ ...base, action: 'wait', to: null, by: 'person', reason: 'you chose to wait' });
     }
     const chosen = /^choose(?:[_ ]another)?(?:[_ ]worker)?\s*[:=]?\s*(.*)$/i.exec(answer);
-    if (!chosen) return this.#ask(t, base, `Friday could not read the answer “${answer.slice(0, 80)}”.`);
+    if (!chosen) return this.#ask(t, base, `Friday couldn’t read the answer “${answer.slice(0, 80)}”.`);
     const routing = this.#routing;
     const offers = routing?.workerChoices(t.task_id, { host: d.host, model: null }) ?? [];
     const name = (chosen[1] ?? '').trim().toLowerCase();
@@ -965,8 +972,8 @@ export class RecoveryManager {
         : { ok: false as const, reason: '' };
     if (!check.ok) {
       const why = name
-        ? `${chosen[1]?.trim()} cannot take this task now.${check.reason ? ` ${check.reason}` : ''}`
-        : 'No other worker can take this task now.';
+        ? `${chosen[1]?.trim()} can’t take this task now.${check.reason ? ` ${check.reason}` : ''}`
+        : 'No other agent can take this task now.';
       return this.#ask(t, base, why);
     }
     return this.#record({
@@ -974,7 +981,7 @@ export class RecoveryManager {
       action: 'route',
       to: check.route,
       by: 'person',
-      reason: `its person chose ${connectionLabel(check.route.connection)}`,
+      reason: `you chose ${connectionLabel(check.route.connection)}`,
     });
   }
 
@@ -1025,7 +1032,7 @@ export class RecoveryManager {
     const declined = runs
       .slice(runs.findIndex((r) => r.run_id === d.run_id) + 1)
       .some((r) => r.status === 'DECLINED' && r.outcome === 'declined' && (r.ended_at ?? r.created_at) >= d.at);
-    if (declined) return asks(`${tool} was given this task and did not start it.`);
+    if (declined) return asks(`${tool} was assigned this task and didn’t start it.`);
     const live = (key: string | null) => (key ? this.#agentOn(to.connection, key) : null);
     if (t.status === 'READY' && t.reserved_for_agent_key) {
       const holder = live(t.reserved_for_agent_key);
@@ -1050,8 +1057,8 @@ export class RecoveryManager {
       if (!ensured.blocked || WORKER_ON_ITS_WAY.has(ensured.blocked.code)) return '';
       return asks(
         ensured.blocked.code === 'no_launcher'
-          ? `No ${tool} worker is connected, and this Friday starts none by itself.`
-          : `${tool} could not be started: ${ensured.blocked.text}.`,
+          ? `No ${tool} agent is connected, and this Friday starts none by itself.`
+          : `${tool} couldn’t be started. ${asSentence(ensured.blocked.text)}`,
       );
     }
     let task = state.q.task(this.pid, id);
@@ -1060,21 +1067,21 @@ export class RecoveryManager {
       const why =
         d.by === 'reset'
           ? `quota: ${tool} is back and continues from the work so far`
-          : `quota: ${connectionLabel(d.host)} reached its quota; ${tool} continues from the work so far`;
+          : `quota: ${connectionLabel(d.host)} reached its usage limit, and ${tool} continues from the work so far`;
       await this.#perform(id, 'reassign', SYSTEM, why);
       task = state.q.task(this.pid, id);
     }
     if (task.status !== 'READY' || theirs(task)) return '';
     // Its route does not let it start on this worker, and nothing above says the tool is only out
     // for a while: its person decides, since no later look would find it any different.
-    if (this.#routing?.fitFor(task, seat.agent.agent_id)?.blocked) return asks(`${tool} cannot take this task now.`);
+    if (this.#routing?.fitFor(task, seat.agent.agent_id)?.blocked) return asks(`${tool} can’t take this task now.`);
     try {
       const r = state.delegateTask(this.pid, SYSTEM, id, {
         agent_key: seat.agent.agent_key,
         reason:
           d.by === 'reset'
-            ? `${tool} is back after its quota`
-            : `continues after a quota: ${connectionLabel(d.host)} reached its quota`,
+            ? `${tool} is back after its usage limit`
+            : `continues after ${connectionLabel(d.host)} reached its usage limit`,
         scores: [],
       });
       const how = r.mode !== 'assigned' ? 'kept' : d.by === 'reset' ? 'resume' : 'transfer';

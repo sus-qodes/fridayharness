@@ -1,6 +1,6 @@
 /**
  * The tools of this project in a few plain words each (2026-12-05, docs/CHAT_PLAN.md point 19):
- * "Claude: ready", "Codex: back at 3:00 pm", "Antigravity: starting". One item per tool that is
+ * "Claude Code: idle", "Codex: available at 3:00 PM", "Antigravity: starting". One item per tool that is
  * connected, being started, or kept out of work for now; never a count of what it read or wrote.
  *
  * Pure: from the board's agents and `host_blocks`, and the processes Friday started itself. What
@@ -15,20 +15,18 @@ export type HostTone = 'ready' | 'working' | 'starting' | 'resting' | 'blocked' 
 
 export interface HostStatus {
   host: string;
-  /** The tool by a short name ("Claude"). */
+  /** The tool by its product name ("Claude Code"). */
   name: string;
-  /** Where it stands ("ready", "back at 3:00 pm"). */
+  /** Where it stands ("idle", "available at 3:00 PM"). */
   words: string;
   tone: HostTone;
   /** The longer line for whoever wants to know why; null when the words say it all. */
   detail: string | null;
 }
 
-/** Short names for the line; every other tool goes by the name its app has. */
-const SHORT: Record<string, string> = { 'claude-code': 'Claude' };
-
+/** Every tool goes by the name its app has ("Claude Code"). */
 export function toolName(host: string): string {
-  return SHORT[host] ?? hostName(host);
+  return hostName(host);
 }
 
 /** An agent in one of these is not at a live session now. */
@@ -36,20 +34,20 @@ const AWAY: ReadonlySet<string> = new Set(['DISCONNECTED', 'UNHEALTHY', 'TERMINA
 /** An agent in one of these has work in hand. */
 const AT_WORK: ReadonlySet<string> = new Set(['ASSIGNED', 'BUSY', 'WAITING']);
 
-/** A time of day as this computer writes it, with "am" and "pm" in small letters ("3:00 pm"). */
+/** A time of day as this computer writes it ("3:00 PM"). */
 function timeOfDay(t: Date): string {
-  return t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, (m) => m.toLowerCase());
+  return t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 /**
- * When a tool that is left out comes back: "back at 3:00 pm", with the day when that is not today
- * ("back Tue at 3:00 pm"); "resting for now" when Friday knows no time.
+ * When a tool that is left out comes back: "available at 3:00 PM", with the day when that is not
+ * today ("available Tue at 3:00 PM"); "unavailable for now" when Friday knows no time.
  */
 export function backWords(until: string | null, now: number): string {
   const t = until ? new Date(until) : null;
-  if (!t || Number.isNaN(t.getTime())) return 'resting for now';
-  if (t.toDateString() === new Date(now).toDateString()) return `back at ${timeOfDay(t)}`;
-  return `back ${t.toLocaleDateString([], { weekday: 'short' })} at ${timeOfDay(t)}`;
+  if (!t || Number.isNaN(t.getTime())) return 'unavailable for now';
+  if (t.toDateString() === new Date(now).toDateString()) return `available at ${timeOfDay(t)}`;
+  return `available ${t.toLocaleDateString([], { weekday: 'short' })} at ${timeOfDay(t)}`;
 }
 
 /** A bench that keeps the whole tool out: one on every model, or a used-up quota. */
@@ -78,7 +76,7 @@ const COMING_UP: ReadonlySet<string> = new Set(['starting', 'running']);
  * that is being started and has not connected yet.
  *
  * A tool turned off in this PC's setup (`hosts_off`) gets no work, so one that is connected says
- * that and never "ready"; with nobody connected it says nothing, like any tool that is not there.
+ * that and never "idle"; with nobody connected it says nothing, like any tool that is not there.
  *
  * A process is `starting` for a few milliseconds only: the launcher calls it `running` as soon as
  * the program is up, long before its agent has connected. So a tool with a process that runs and
@@ -119,7 +117,7 @@ export function hostStatuses(
           name,
           words: 'turned off',
           tone: 'off',
-          detail: `${hostName(host)} is turned off in Friday's setup on this computer, so Friday gives it no work. Turn it on there to use it.`,
+          detail: `${hostName(host)} is turned off in Friday’s setup on this computer, so Friday doesn’t assign it tasks. Turn it on there to use it.`,
         });
       }
       continue;
@@ -145,9 +143,9 @@ export function hostStatuses(
       continue;
     }
     const states = live.get(host) ?? [];
-    if (states.includes('AVAILABLE')) out.push({ host, name, words: 'ready', tone: 'ready', detail: null });
+    if (states.includes('AVAILABLE')) out.push({ host, name, words: 'idle', tone: 'ready', detail: null });
     else if (states.some((s) => AT_WORK.has(s))) {
-      out.push({ host, name, words: 'working', tone: 'working', detail: null });
+      out.push({ host, name, words: 'running', tone: 'working', detail: null });
     } else if (states.length > 0 || starting.has(host)) {
       out.push({ host, name, words: 'starting', tone: 'starting', detail: null });
     }
@@ -156,7 +154,7 @@ export function hostStatuses(
   return out.sort((a, b) => place(a.host) - place(b.host) || a.name.localeCompare(b.name));
 }
 
-/** "Claude: ready". */
+/** "Claude Code: idle". */
 export function hostLine(s: Pick<HostStatus, 'name' | 'words'>): string {
   return `${s.name}: ${s.words}`;
 }

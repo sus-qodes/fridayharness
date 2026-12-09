@@ -10,6 +10,7 @@
  */
 
 import type { EscalationView, RoutingOfferView } from '@friday/protocol';
+import { agentKeyTip, agentName } from '../model/agent-names.js';
 import {
   classifyEscalation,
   composeAnswer,
@@ -27,12 +28,21 @@ import { MERGE_WORDS, WORKER_BY_ITSELF, wordsFor, workerWords } from '../model/s
 import { hasHidden, visible } from '../model/text.js';
 import { cancelTask } from '../shell/cancel-task.js';
 import { type AppContext, type Component, openDrawer, openModal } from '../shell/context.js';
-import { append, button, h, replace, setText } from '../ui/dom.js';
+import { append, button, h, type Props, replace, setText } from '../ui/dom.js';
 import { cleanText, stripEscapes, timeAgo, truncate } from '../ui/format.js';
 import type { Binding } from '../ui/keys.js';
 import { icon } from '../ui/svg.js';
 import { ARMING_TEXT, type ArmingController, armDecisions, type Clock } from './arming.js';
-import { agentKeyOf, agentText, decisionText, HIDDEN_WARNING, nextId, taskLine, taskOf } from './common.js';
+import {
+  agentKeyOf,
+  agentNameOf,
+  agentText,
+  decisionText,
+  HIDDEN_WARNING,
+  nextId,
+  taskLine,
+  taskOf,
+} from './common.js';
 
 export interface QuestionCardOptions {
   /** The Notch's smaller card. */
@@ -66,10 +76,20 @@ interface Kit {
   opts: QuestionCardOptions;
 }
 
+/** Who asks, by name: an agent as every screen names it ("Claude Code"), its key when the board does not know it. */
 function askerText(ctx: AppContext, e: EscalationView, spec: QuestionSpec): string {
-  if (spec.asker === 'agent') return agentKeyOf(ctx.store.select('board'), e.requested_by_id) ?? 'an agent';
-  if (spec.asker === 'master_brain') return 'Friday’s planner';
+  const board = ctx.store.select('board');
+  if (spec.asker === 'agent') return agentNameOf(board, agentKeyOf(board, e.requested_by_id), 'an agent');
+  if (spec.asker === 'master_brain') return 'the planning model';
   return 'Friday';
+}
+
+/** The asker's name on the card: monospaced only when it is an agent's key as written; the key of a named agent in the tooltip. */
+function askerProps(ctx: AppContext, e: EscalationView, spec: QuestionSpec): Props {
+  const board = ctx.store.select('board');
+  const key = spec.asker === 'agent' ? agentKeyOf(board, e.requested_by_id) : null;
+  if (!key) return {};
+  return agentName(board, key) ? agentKeyTip(board, key) : { class: 'mono' };
 }
 
 /** The label of a reply box: who reads what is typed there, with visible escapes. */
@@ -126,7 +146,7 @@ export function questionCard(ctx: AppContext, escalation: EscalationView, opts: 
     'p',
     { class: 'gv-from' },
     'From ',
-    h('strong', { class: 'mono' }, visible(askerText(ctx, e, spec))),
+    h('strong', askerProps(ctx, e, spec), visible(askerText(ctx, e, spec))),
     e.task_id ? [' · ', taskLine(board, e.task_id)] : null,
   );
 
@@ -241,7 +261,7 @@ function cliHints(spec: QuestionSpec): HTMLElement | null {
   return h(
     'details',
     { class: 'gv-cli' },
-    h('summary', null, 'The same from a terminal'),
+    h('summary', null, 'Terminal commands'),
     h('ul', null, ...spec.cliHints.map((x) => h('li', { class: 'mono' }, truncate(visible(x), 300)))),
   );
 }
@@ -250,7 +270,7 @@ async function answer(kit: Kit, text: string, sent: string, button?: HTMLButtonE
   if (!text.trim()) return false;
   if (button) button.disabled = true;
   setText(kit.status, 'Sending…');
-  const r = await kit.ctx.act('Answer the question', () => kit.ctx.api.answer(kit.e.escalation_id, text));
+  const r = await kit.ctx.act('Couldn’t send the answer', () => kit.ctx.api.answer(kit.e.escalation_id, text));
   if (r === undefined) {
     if (button) button.disabled = false;
     setText(kit.status, '');
@@ -303,7 +323,7 @@ function freeBody(kit: Kit): Built {
     id: noteId,
     rows: 2,
     maxLength: 4000,
-    placeholder: spec.choices.length ? 'Or write your own answer…' : 'Your answer…',
+    placeholder: spec.choices.length ? 'Or write your own answer' : 'Write an answer',
   });
   const send = decisionButton(
     'Send',
@@ -311,7 +331,7 @@ function freeBody(kit: Kit): Built {
     async (b) => {
       const text = composeAnswer(selected === null ? null : (spec.choices[selected] ?? null), note.value);
       if (!text) {
-        setText(kit.status, 'Pick an option or write an answer first.');
+        setText(kit.status, 'Select an option or write an answer first.');
         return;
       }
       await answer(kit, text, 'Answer sent', b);
@@ -321,7 +341,7 @@ function freeBody(kit: Kit): Built {
   send.append(' ', h('span', { class: 'kbd', aria: { hidden: 'true' } }, 'Ctrl+Enter'));
   send.setAttribute('aria-keyshortcuts', 'Control+Enter');
   const letDecide = decisionButton('Let the agent decide', kit, async (b) => {
-    await answer(kit, LET_AGENT_DECIDE, 'The agent decides', b);
+    await answer(kit, LET_AGENT_DECIDE, 'The agent will decide', b);
   });
 
   const select = (i: number | null): void => {
@@ -361,7 +381,7 @@ function freeBody(kit: Kit): Built {
       ...context(spec),
       chips.length
         ? h('div', { class: 'gv-chips', role: 'radiogroup', aria: { label: 'Options' }, id: groupId }, ...chips)
-        : h('p', { class: 'muted gv-no-options' }, 'No options were given: write an answer.'),
+        : h('p', { class: 'muted gv-no-options' }, 'No options were given. Write an answer.'),
       h(
         'div',
         { class: 'field gv-write-in-field' },
@@ -387,8 +407,8 @@ function waitingHint(kit: Kit): HTMLElement | null {
   const harness = board?.harnesses.find((x) => x.harness_id === task.assigned_harness_id);
   const text =
     harness?.attach_mode === 'spawn'
-      ? 'This agent stopped its turn to wait. Your answer starts it again in its session.'
-      : 'This agent works in an editor. After answering, ask it there to check its Friday inbox.';
+      ? 'This agent paused and needs your input. Your answer resumes it in the same session.'
+      : 'This agent runs in an editor. After you answer, ask it there to check its Friday inbox.';
   return h('p', { class: 'field-hint' }, text);
 }
 
@@ -402,7 +422,7 @@ function recoveryBody(kit: Kit): Built {
   if (spec.taskId && d.reason === 'budget_exceeded' && d.scope === 'agent') {
     const taskId = spec.taskId;
     const raise = button(
-      [icon('rework', 14), 'Raise the limit and continue…'],
+      [icon('rework', 14), 'Raise limit and continue…'],
       () => openModal(ctx, { kind: 'raise-limit', id: taskId }),
       { class: 'btn btn-primary' },
     );
@@ -413,7 +433,7 @@ function recoveryBody(kit: Kit): Built {
         h(
           'p',
           { class: 'field-hint' },
-          'Nothing runs again on its own here: another try at the same limit would stop at the same place.',
+          'Friday won’t retry this automatically. Another attempt at the same limit would stop at the same place.',
         ),
         h('div', { class: 'gv-actions' }, raise, other),
       ]),
@@ -430,11 +450,11 @@ function recoveryBody(kit: Kit): Built {
   return {
     body: present([
       ...context(spec),
-      typeof d.preserved_ref === 'string' ? agentText('Earlier work kept at', d.preserved_ref) : null,
+      typeof d.preserved_ref === 'string' ? agentText('Earlier changes saved at', d.preserved_ref) : null,
       h(
         'p',
         { class: 'field-hint' },
-        'The recovery dialog shows each option with why it is or is not available. The question closes once a recovery runs.',
+        'The recovery dialog shows each option and why it is or isn’t available. This question closes once a recovery runs.',
       ),
       spec.taskId ? h('div', { class: 'gv-actions' }, recover) : null,
       cliHints(spec),
@@ -469,7 +489,7 @@ function routingBlockedBody(kit: Kit): Built {
   const runOn = h(
     'div',
     { class: 'gv-run-on', aria: { live: 'polite' } },
-    taskId ? h('p', { class: 'muted' }, 'Looking for an agent that can take it…') : null,
+    taskId ? h('p', { class: 'muted' }, 'Looking for an agent that can run it…') : null,
   );
   const whyBox = h('div', { class: 'gv-routing-why', hidden: true });
   const pinBox = h('div', { class: 'gv-pin', hidden: true });
@@ -493,14 +513,14 @@ function routingBlockedBody(kit: Kit): Built {
           'p',
           null,
           offers.length
-            ? 'None of the connected agents can take it, whoever it is given to.'
-            : 'No worker is connected for it yet.',
+            ? 'None of the connected agents can run it, whichever one it’s assigned to.'
+            : 'No agent is connected for it yet.',
         ),
         h('p', { class: 'gv-worker', dataset: { state: worker?.state ?? 'none' } }, worker?.text ?? WORKER_BY_ITSELF),
         h(
           'div',
           { class: 'gv-actions' },
-          button('See connected agents', () => openDrawer(ctx, { kind: 'agents' }), { class: 'btn btn-ghost' }),
+          button('View agents', () => openDrawer(ctx, { kind: 'agents' }), { class: 'btn btn-ghost' }),
         ),
       );
       return;
@@ -521,8 +541,8 @@ function routingBlockedBody(kit: Kit): Built {
     'Choose a model…',
     async () => {
       pinBox.hidden = false;
-      replace(pinBox, h('p', { class: 'muted' }, 'Reading the models…'));
-      const r = await ctx.act('Read the models', () => ctx.api.models());
+      replace(pinBox, h('p', { class: 'muted' }, 'Loading models…'));
+      const r = await ctx.act('Couldn’t load the models', () => ctx.api.models());
       const models = usableModels(r?.models);
       if (!r || !models.length) {
         replace(
@@ -530,7 +550,7 @@ function routingBlockedBody(kit: Kit): Built {
           h(
             'p',
             { class: 'muted' },
-            r ? 'Friday knows no model an agent here can run.' : 'The models could not be read.',
+            r ? 'No model is available that an agent on this computer can run.' : 'Couldn’t load the models.',
           ),
         );
         return;
@@ -553,17 +573,19 @@ function routingBlockedBody(kit: Kit): Built {
           const kind = all.checked && task?.kind ? task.kind : null;
           b.disabled = true;
           const ok = await ctx.act(
-            'Choose a model',
+            'Couldn’t set the model',
             () =>
               ctx.api.pin(
                 kind
                   ? { scope: 'kind', target: kind, model, note: 'chosen for a task that had no agent' }
                   : { scope: 'task', target: taskId, model, note: 'chosen for a task that had no agent' },
               ),
-            kind ? `${modelName(model)} for every ${kindWord(kind)} task` : `${modelName(model)} for this task`,
+            kind
+              ? `${modelName(model)} is set for every ${kindWord(kind)} task`
+              : `${modelName(model)} is set for this task`,
           );
           b.disabled = false;
-          if (ok) kit.done(`${modelName(model)} is chosen; the question closes when the task starts.`);
+          if (ok) kit.done(`${modelName(model)} is set. This question closes when the task starts.`);
         },
         'btn btn-primary',
       );
@@ -577,13 +599,13 @@ function routingBlockedBody(kit: Kit): Built {
               'label',
               { class: 'check gv-pin-all', for: allId },
               all,
-              h('span', null, `Use it for every ${kindWord(task.kind)} task, not only this one`),
+              h('span', null, `Use it for every ${kindWord(task.kind)} task, not just this one`),
             )
           : null,
         h(
           'p',
           { class: 'muted gv-pin-home' },
-          'Only an agent that can run the model takes the work. Choices are kept in Settings → Models.',
+          'Only an agent that can run the model gets the task. Your choices are saved in Settings > Models.',
         ),
       );
       kit.arming().check();
@@ -591,14 +613,14 @@ function routingBlockedBody(kit: Kit): Built {
     { class: 'btn' },
   );
   const why = button(
-    'Why',
+    'Show why',
     async () => {
       whyBox.hidden = false;
-      replace(whyBox, h('p', { class: 'muted' }, 'Asking routing…'));
-      const r = await ctx.act('Explain routing', () =>
+      replace(whyBox, h('p', { class: 'muted' }, 'Loading the explanation…'));
+      const r = await ctx.act('Couldn’t load the explanation', () =>
         ctx.api.get<RoutingExplain>(`/routing/explain/${encodeURIComponent(taskId)}`),
       );
-      replace(whyBox, r ? explainView(r) : h('p', { class: 'muted' }, 'Routing did not answer.'));
+      replace(whyBox, r ? explainView(r) : h('p', { class: 'muted' }, 'Couldn’t load the explanation.'));
     },
     { class: 'btn btn-ghost' },
   );
@@ -623,19 +645,26 @@ function giveButton(kit: Kit, taskId: string, offer: RoutingOfferView): HTMLButt
   const { ctx } = kit;
   const own = offer.attach_mode !== 'spawn';
   // What happens on the click is in the label: the arming of a decision owns the button's tooltip.
-  const how = own ? ', your editor' : offer.free ? '' : ', busy now';
+  const board = ctx.store.select('board');
+  // The agent by the name every screen gives it; one the board does not know yet by its key and app.
+  const known = agentName(board, offer.agent_key);
+  const name = known ?? visible(offer.agent_key);
+  const how = own ? 'your editor' : offer.free ? '' : 'busy now';
+  const label = known
+    ? `${known}${how ? ` (${how})` : ''}`
+    : `${name} (${hostLabel(offer.host)}${how ? `, ${how}` : ''})`;
   return decisionButton(
-    `${visible(offer.agent_key)} (${hostLabel(offer.host)}${how})`,
+    label,
     kit,
     async (btn) => {
       btn.disabled = true;
-      const r = await ctx.act('Give the task to an agent', () => ctx.api.assign(taskId, offer.agent_key));
+      const r = await ctx.act('Couldn’t assign the task', () => ctx.api.assign(taskId, offer.agent_key));
       if (!r) {
         btn.disabled = false;
         return;
       }
       if (r.mode === 'assigned') {
-        kit.done(`Given to ${visible(offer.agent_key)}: it starts now.`);
+        kit.done(`Assigned to ${name}. It starts now.`);
         return;
       }
       // Kept for the agent: the question closes by itself when the task starts there.
@@ -643,8 +672,8 @@ function giveButton(kit: Kit, taskId: string, offer: RoutingOfferView): HTMLButt
       setText(
         kit.status,
         own
-          ? `Kept for ${visible(offer.agent_key)}: take it there, in ${hostLabel(offer.host)}, with /friday.`
-          : `Kept for ${visible(offer.agent_key)}: it starts when that agent is free.`,
+          ? `Reserved for ${name}. Start it in ${hostLabel(offer.host)} with /friday.`
+          : `Reserved for ${name}. It starts when that agent is idle.`,
       );
     },
     'btn btn-primary',
@@ -660,13 +689,13 @@ function hostBlockRows(kit: Kit): HTMLElement[] {
       async () => {
         lift.disabled = true;
         const done = await ctx.act(
-          b.kind === 'sign_in' ? 'Try the sign-in again' : 'Try the host again',
+          b.kind === 'sign_in' ? 'Couldn’t check the sign-in again' : 'Couldn’t retry the agent',
           () => ctx.api.clearReadiness(b.host, b.model),
           (answer) => liftedWords(b, answer),
         );
         if (done) {
           ctx.refresh();
-          kit.status.textContent = 'Friday offers the task again now; this question closes when it starts.';
+          kit.status.textContent = 'Friday is offering the task again. This question closes when it starts.';
         } else lift.disabled = false;
       },
       { class: b.kind === 'sign_in' ? 'btn btn-primary' : 'btn' },
@@ -701,15 +730,15 @@ function routingBody(kit: Kit): Built {
   const whyBox = h('div', { class: 'gv-routing-why', hidden: true });
   const pinBox = h('div', { class: 'gv-pin', hidden: true });
   const why = button(
-    'Why',
+    'Show why',
     async () => {
       whyBox.hidden = false;
-      replace(whyBox, h('p', { class: 'muted' }, 'Asking routing…'));
-      const r = await ctx.act('Explain routing', () =>
+      replace(whyBox, h('p', { class: 'muted' }, 'Loading the explanation…'));
+      const r = await ctx.act('Couldn’t load the explanation', () =>
         ctx.api.get<RoutingExplain>(`/routing/explain/${encodeURIComponent(taskId)}`),
       );
       if (!r) {
-        replace(whyBox, h('p', { class: 'muted' }, 'Routing did not answer.'));
+        replace(whyBox, h('p', { class: 'muted' }, 'Couldn’t load the explanation.'));
         return;
       }
       replace(whyBox, explainView(r));
@@ -717,13 +746,13 @@ function routingBody(kit: Kit): Built {
     { class: 'btn btn-ghost' },
   );
   const pinOpen = button(
-    'Pin a model for this task',
+    'Choose a model…',
     async () => {
       pinBox.hidden = false;
-      replace(pinBox, h('p', { class: 'muted' }, 'Reading the models…'));
-      const r = await ctx.act('Read the models', () => ctx.api.models());
+      replace(pinBox, h('p', { class: 'muted' }, 'Loading models…'));
+      const r = await ctx.act('Couldn’t load the models', () => ctx.api.models());
       if (!r) {
-        replace(pinBox, h('p', { class: 'muted' }, 'The models could not be read.'));
+        replace(pinBox, h('p', { class: 'muted' }, 'Couldn’t load the models.'));
         return;
       }
       const selectId = nextId('pin-model');
@@ -733,19 +762,19 @@ function routingBody(kit: Kit): Built {
         ...r.models.map((m) => h('option', { value: m.id }, visible(m.id))),
       );
       const pin = decisionButton(
-        'Pin',
+        'Use this model',
         kit,
         async (b) => {
           const model = select.value;
           if (!model) return;
           b.disabled = true;
           const ok = await ctx.act(
-            'Pin a model',
+            'Couldn’t set the model',
             () => ctx.api.pin({ scope: 'task', target: taskId, model, note: 'pinned from a routing question' }),
-            `Pinned ${model} for this task`,
+            `${model} is set for this task`,
           );
           b.disabled = false;
-          if (ok) kit.done(`Pinned ${model}; the question closes when the task gets a run.`);
+          if (ok) kit.done(`${model} is set. This question closes when the task starts.`);
         },
         'btn btn-primary',
       );
@@ -756,10 +785,10 @@ function routingBody(kit: Kit): Built {
           ? [
               h('label', { class: 'field-label', for: selectId }, 'Model'),
               h('div', { class: 'row' }, select, pin),
-              // The card keeps its own Pin (review §5); the pins' home is Settings → Routing (M9k.4).
-              h('p', { class: 'muted gv-pin-home' }, 'Pins are kept in Settings → Models.'),
+              // The card keeps its own model choice (review §5); the choices' home is Settings > Models (M9k.4).
+              h('p', { class: 'muted gv-pin-home' }, 'Your choices are saved in Settings > Models.'),
             ]
-          : h('p', { class: 'muted' }, 'Friday knows no models to pin.'),
+          : h('p', { class: 'muted' }, 'No models are available to choose.'),
       );
     },
     { class: 'btn' },
@@ -790,10 +819,10 @@ function explainView(r: RoutingExplain): HTMLElement {
       'p',
       null,
       d.blocked
-        ? h('span', { class: 'badge badge-danger' }, 'blocked')
-        : h('span', { class: 'badge badge-good' }, 'can start'),
+        ? h('span', { class: 'badge badge-danger' }, 'Blocked')
+        : h('span', { class: 'badge badge-good' }, 'Can start'),
       ' ',
-      cleanText(String(d.reason ?? 'no reason given')),
+      cleanText(String(d.reason ?? 'No reason given')),
     ),
     d.model ? h('p', { class: 'mono' }, `Model: ${visible(String(d.model))}`) : null,
     Array.isArray(d.constraints) && d.constraints.length
@@ -829,7 +858,7 @@ function cancelTaskButton(kit: Kit): HTMLButtonElement {
         { line: taskLine(ctx.store.select('board'), taskId) },
       );
       b.disabled = false;
-      if (done) kit.done('Task cancelled');
+      if (done) kit.done('Task canceled');
     },
     'btn btn-danger',
   );
@@ -840,14 +869,14 @@ function cancelTaskButton(kit: Kit): HTMLButtonElement {
 /**
  * A file in the project folder that the person changed themselves and that the goal's finished
  * work changes too. Friday never writes over it, and the agent that works in that folder does not
- * start its task until the person has chosen, per file: **Keep mine**, **Take the finished one**
- * (their own version is saved first, and **Put mine back** restores it), or **Show both** to
+ * start its task until the person has chosen, per file: **Keep mine**, **Use finished version**
+ * (their own version is saved first, and **Restore mine** restores it), or **Show both** to
  * compare before choosing. When every file is decided the question closes by itself.
  */
 function folderBody(kit: Kit): Built {
   const { spec, ctx } = kit;
   const taskId = spec.taskId ?? '';
-  const list = h('div', { class: 'gv-folder-files' }, h('p', { class: 'muted' }, 'Reading the files…'));
+  const list = h('div', { class: 'gv-folder-files' }, h('p', { class: 'muted' }, 'Loading the files…'));
   const row = (f: { path: string; mine: string | null; theirs: string | null }): HTMLElement => {
     const state = h('span', { class: 'gv-folder-state muted', role: 'status' });
     const both = h('div', { class: 'gv-folder-both', hidden: true });
@@ -859,20 +888,26 @@ function folderBody(kit: Kit): Built {
         return;
       }
       setText(state, said);
-      if (r.remaining === 0) kit.done('Every file is decided: the agent in your folder can take its task now');
+      if (r.remaining === 0)
+        kit.done('Every file is decided. The agent in your project folder can start its task now.');
     };
     const mine = button(
       'Keep mine',
-      () => void act('Keep my version', () => ctx.api.settleFolderFile(taskId, f.path, 'mine'), 'Yours is kept.'),
+      () =>
+        void act(
+          'Couldn’t keep your version',
+          () => ctx.api.settleFolderFile(taskId, f.path, 'mine'),
+          'Yours is kept.',
+        ),
       {
         class: 'btn',
       },
     );
     const theirs = button(
-      'Take the finished one',
+      'Use finished version',
       () =>
         void act(
-          'Take the finished version',
+          'Couldn’t use the finished version',
           () => ctx.api.settleFolderFile(taskId, f.path, 'theirs'),
           'Replaced with the finished version. Yours is saved.',
         ).then(() => {
@@ -888,23 +923,27 @@ function folderBody(kit: Kit): Built {
         if (!both.hidden && !both.childElementCount) {
           both.append(
             agentText('Yours', f.mine ?? '(you deleted this file)'),
-            agentText('The finished version', f.theirs ?? '(the finished work has no such file)'),
+            agentText('Finished version', f.theirs ?? '(the finished changes don’t include this file)'),
           );
         }
       },
       { class: 'btn btn-ghost' },
     );
     const back = button(
-      'Put mine back',
+      'Restore mine',
       () => {
         back.disabled = true;
         void ctx
-          .act('Put my version back', () => ctx.api.restoreFolderFile(taskId, f.path), 'Your version is back')
+          .act(
+            'Couldn’t restore your version',
+            () => ctx.api.restoreFolderFile(taskId, f.path),
+            'Your version is restored',
+          )
           .then((r) => {
             back.disabled = false;
             if (r) {
               back.hidden = true;
-              setText(state, 'Yours is back in place.');
+              setText(state, 'Yours is restored.');
             }
           });
       },
@@ -932,13 +971,13 @@ function folderBody(kit: Kit): Built {
                 h(
                   'p',
                   { class: 'muted' },
-                  'No file is in the way any more: the agent in your folder can take its task.',
+                  'No file is in conflict anymore. The agent in your project folder can start its task.',
                 ),
               ]),
         );
       },
       () => {
-        replace(list, h('p', { class: 'field-error' }, 'The files could not be read. Close this and open it again.'));
+        replace(list, h('p', { class: 'field-error' }, 'Couldn’t load the files. Close this and open it again.'));
       },
     );
   }
@@ -948,13 +987,13 @@ function folderBody(kit: Kit): Built {
       h(
         'p',
         { class: 'gv-question-text' },
-        'You changed a file in your project folder that this goal’s finished work also changes. Friday did not touch yours, and the agent in your folder waits until you choose which version it works with.',
+        'You changed a file in your project folder that this goal’s finished changes also modify. Friday didn’t touch yours, and the agent in your project folder is waiting for you to choose which version it works with.',
       ),
       list,
       h(
         'p',
         { class: 'field-hint' },
-        'Taking the finished one saves yours first, so you can put it back. After you have chosen for every file, prompt the agent in your editor again.',
+        'Using the finished version saves yours first, so you can restore it. After you’ve chosen for every file, prompt the agent in your editor again.',
       ),
       taskId ? h('div', { class: 'gv-actions' }, cancel) : null,
     ]),
@@ -969,29 +1008,29 @@ function folderBody(kit: Kit): Built {
  * program it names is not installed, or the check is misspelt. Nothing of the agent's work was
  * judged. Before, the task went back to its agent, which cannot install a program for the person,
  * until it read "keeps failing verification". The card says what could not start and leads to
- * where checks are changed; once that is put right, **Send it back to the agent** has its next
+ * where checks are changed; once that is put right, **Retry task** has its next
  * result checked.
  */
 function checksBody(kit: Kit): Built {
   const { spec, ctx } = kit;
   const taskId = spec.taskId ?? '';
-  const rework = decisionButton('Send it back to the agent', kit, async (b) => {
+  const rework = decisionButton('Retry task', kit, async (b) => {
     b.disabled = true;
     const r = await ctx.act(
-      'Send the task back',
+      'Couldn’t retry the task',
       () =>
         ctx.api.taskAction(
           taskId,
           'rework',
           'Sent back by a person. The project check that could not be started is put right: report the work as done again so it is checked; change nothing that was not asked for.',
         ),
-      'Sent back to the agent',
+      'Retrying the task',
     );
     b.disabled = false;
-    if (r) kit.done('Sent back to the agent');
+    if (r) kit.done('Retrying the task');
   });
   const open = button(
-    [icon('gear', 14), 'Open the checks'],
+    [icon('gear', 14), 'Open Settings > Checks'],
     () => openDrawer(ctx, { kind: 'settings', tab: 'checks' }),
     { class: 'btn btn-primary' },
   );
@@ -1001,7 +1040,7 @@ function checksBody(kit: Kit): Built {
       h(
         'p',
         { class: 'gv-question-text' },
-        'This task was not really checked: a check of this project could not be started on this computer. That is the setup, not the work of the agent.',
+        'This task wasn’t actually checked. One of this project’s checks couldn’t start on this computer. That’s a setup problem, not a problem with the agent’s changes.',
       ),
       spec.why
         ? h('p', { class: 'gv-why' }, h('span', { class: 'gv-k' }, 'What happened: '), decisionText(spec.why))
@@ -1009,7 +1048,7 @@ function checksBody(kit: Kit): Built {
       h(
         'p',
         { class: 'field-hint' },
-        'Install the program the check needs, or correct the check in Settings. Then send the task back: the agent reports it again and it is checked. Friday sends nothing back on its own here: another try would end the same way.',
+        'Install the program the check needs, or fix the check in Settings > Checks. Then retry the task. The agent reports it again and Friday runs the checks. Friday won’t retry this automatically, because another attempt would end the same way.',
       ),
       taskId ? h('div', { class: 'gv-actions' }, open, rework, cancel) : null,
     ]),
@@ -1028,7 +1067,7 @@ export function repairRequest(lockfile: string): string {
  * The project's lockfile no longer matches its `package.json`, so the install every task folder
  * starts with fails. In the trial only the agents were told, four times in one goal; each then
  * installed by itself. The card says it once, in a person's words, and leads with the way out:
- * **Have an agent repair it** starts a goal for exactly that file. "Not now" is remembered for
+ * **Repair with an agent** starts a goal for exactly that file. "Not now" is remembered for
  * this state of the package list.
  */
 function installBody(kit: Kit): Built {
@@ -1037,12 +1076,12 @@ function installBody(kit: Kit): Built {
   const lockfile = typeof d.lockfile === 'string' && d.lockfile.trim() ? d.lockfile : 'package-lock.json';
   const missing = Array.isArray(d.missing) ? d.missing.filter((m): m is string => typeof m === 'string') : [];
   const repair = decisionButton(
-    'Have an agent repair it',
+    'Repair with an agent',
     kit,
     async (b) => {
       b.disabled = true;
       const plan = ctx.store.select('board')?.brain?.planner_available ?? false;
-      const goal = await ctx.act('Start the repair', () =>
+      const goal = await ctx.act('Couldn’t start the repair', () =>
         ctx.api.createGoal({
           request: repairRequest(lockfile),
           constraints: [],
@@ -1056,44 +1095,44 @@ function installBody(kit: Kit): Built {
         return;
       }
       // The goal exists whatever follows: the question is closed with what was done.
-      await ctx.act('Close the question', () =>
+      await ctx.act('Couldn’t close the question', () =>
         ctx.api.answer(e.escalation_id, `An agent was asked to repair it (goal ${goal.goal_id}).`),
       );
       ctx.refresh();
       if (!plan && goal.goal_id) openModal(ctx, { kind: 'plan-editor', id: goal.goal_id, mode: 'first' });
       kit.done(
         plan
-          ? 'A goal to repair it was started: approve its plan when it is ready'
-          : 'A goal to repair it was created: write its one task in the editor',
+          ? 'Started a goal to repair it. Approve its plan when it’s ready.'
+          : 'Created a goal to repair it. Write its one task in the plan editor.',
       );
     },
     'btn btn-primary',
   );
   const skip = decisionButton('Not now', kit, async (b) => {
     b.disabled = true;
-    const r = await ctx.act('Close the question', () => ctx.api.answer(e.escalation_id, 'Not now.'));
+    const r = await ctx.act('Couldn’t close the question', () => ctx.api.answer(e.escalation_id, 'Not now.'));
     b.disabled = false;
-    if (r) kit.done('Left as it is. Friday asks again only when the package list changes');
+    if (r) kit.done('Left as is. Friday asks again only when the package list changes.');
   });
   return {
     body: present([
       h(
         'p',
         { class: 'gv-question-text' },
-        `Every task starts by installing this project’s packages in a folder of its own, and that install now fails: ${truncate(cleanText(lockfile), 120)} does not match package.json.`,
+        `Every task starts by installing this project’s packages in its own worktree, and that install now fails. ${truncate(cleanText(lockfile), 120)} doesn’t match package.json.`,
       ),
       missing.length
         ? h(
             'p',
             { class: 'gv-why' },
-            h('span', { class: 'gv-k' }, 'npm said: '),
+            h('span', { class: 'gv-k' }, 'npm output: '),
             decisionText(truncate(missing.join('; '), 500)),
           )
         : null,
       h(
         'p',
         { class: 'field-hint' },
-        'Each agent then installs by itself, in its own way, which costs minutes on every task, or fails. An agent can repair the file in one small goal; nothing else is changed.',
+        'Each agent then installs on its own, in its own way, which adds minutes to every task or fails. An agent can repair the file in one small goal. Nothing else is changed.',
       ),
       h('div', { class: 'gv-actions' }, repair, skip),
     ]),
@@ -1117,7 +1156,7 @@ export function installEvidence(evidence: string[]): { command: string | null; o
  * keeps failing verification" after the agent had been sent back to fail the same way; the planner
  * now stops at the first such failure and asks. The card says so in a person's words and leads with
  * the way out: **Install again** (after fixing what kept it from installing: the network, a
- * registry, a lockfile), then **Send it back to the agent**, whose next result is checked in the
+ * registry, a lockfile), then **Retry task**, whose next result is checked in the
  * installed folder. A failed task cannot be checked again as it stands, so there is no such button.
  */
 function setupBody(kit: Kit): Built {
@@ -1129,18 +1168,18 @@ function setupBody(kit: Kit): Built {
   const result = h('div', { class: 'gv-setup-result', role: 'status' });
   let installed = false;
 
-  const rework = decisionButton('Send it back to the agent', kit, async (b) => {
+  const rework = decisionButton('Retry task', kit, async (b) => {
     b.disabled = true;
     const reason = installed
       ? 'The dependencies are installed in the task folder now. The earlier check most likely failed for want of them: run the checks, fix what still fails, and finish.'
       : 'Sent back by a person. The dependencies of the task folder were not installed, so a check may fail for that reason.';
     const r = await ctx.act(
-      'Send the task back',
+      'Couldn’t retry the task',
       () => ctx.api.taskAction(taskId, 'rework', reason),
-      'Sent back to the agent',
+      'Retrying the task',
     );
     b.disabled = false;
-    if (r) kit.done('Sent back to the agent');
+    if (r) kit.done('Retrying the task');
   });
 
   const install = decisionButton(
@@ -1149,7 +1188,7 @@ function setupBody(kit: Kit): Built {
     async (b) => {
       b.disabled = true;
       setText(kit.status, 'Installing… (this can take a few minutes)');
-      const r = await ctx.act('Install again', () => ctx.api.setupWorktree(taskId));
+      const r = await ctx.act('Couldn’t install the dependencies', () => ctx.api.setupWorktree(taskId));
       b.disabled = false;
       setText(kit.status, '');
       if (r === undefined) return;
@@ -1163,7 +1202,7 @@ function setupBody(kit: Kit): Built {
           h(
             'p',
             { class: 'gv-setup-ok' },
-            'Installed. Send the task back to its agent: its next result is checked in the installed folder.',
+            'Installed. Retry the task. The agent’s next result is checked in the installed worktree.',
           ),
         );
         return;
@@ -1175,17 +1214,17 @@ function setupBody(kit: Kit): Built {
           'p',
           { class: 'field-error' },
           s
-            ? `The install did not finish: ${truncate(cleanText(s.reason), 300)}.`
-            : 'Nothing was installed: this project declares no install for a task folder.',
+            ? `The install didn’t finish (${truncate(cleanText(s.reason), 300)}).`
+            : 'Nothing was installed. This project doesn’t define an install step for worktrees.',
         ),
-        s?.output_tail ? agentText('What the install printed', s.output_tail.slice(-1500)) : null,
+        s?.output_tail ? agentText('Install output', s.output_tail.slice(-1500)) : null,
       );
     },
     'btn btn-primary',
   );
 
   const open = root
-    ? button([icon('expand', 14), 'Open the folder in VS Code'], () => ctx.platform.openInEditor(root), {
+    ? button([icon('expand', 14), 'Open in VS Code'], () => ctx.platform.openInEditor(root), {
         class: 'btn btn-ghost',
       })
     : null;
@@ -1196,15 +1235,13 @@ function setupBody(kit: Kit): Built {
       h(
         'p',
         { class: 'gv-question-text' },
-        'This task failed its checks, and the dependencies of its folder were not installed. That is most likely a setup problem, not the work of the agent.',
+        'This task failed its checks, and the dependencies in its worktree weren’t installed. That’s most likely a setup problem, not a problem with the agent’s changes.',
       ),
-      spec.why
-        ? h('p', { class: 'gv-why' }, h('span', { class: 'gv-k' }, 'The install: '), decisionText(spec.why))
-        : null,
+      spec.why ? h('p', { class: 'gv-why' }, h('span', { class: 'gv-k' }, 'Install: '), decisionText(spec.why)) : null,
       h(
         'p',
         { class: 'field-hint' },
-        'Fix what kept it from installing (the network, a registry, a lockfile), then install again. Friday sends nothing back on its own here: another try would fail the same way.',
+        'Fix what kept it from installing (the network, a registry, a lockfile), then install again. Friday won’t retry this automatically, because another attempt would fail the same way.',
       ),
       taskId ? h('div', { class: 'gv-actions' }, install, rework, open, cancel) : null,
       result,
@@ -1213,9 +1250,9 @@ function setupBody(kit: Kit): Built {
         { class: 'gv-details' },
         h('summary', null, 'Details'),
         h('p', { class: 'muted' }, decisionText(spec.question)),
-        first.command ? agentText('The install command', first.command) : null,
-        first.output ? agentText('What the install printed', first.output) : null,
-        root ? agentText('The task folder', root) : null,
+        first.command ? agentText('Install command', first.command) : null,
+        first.output ? agentText('Install output', first.output) : null,
+        root ? agentText('Worktree', root) : null,
       ),
       cliHints(spec),
     ]),
@@ -1250,37 +1287,42 @@ function integrationBody(kit: Kit): Built {
       if (!taskId) return;
       b.disabled = true;
       const r = await ctx.act(
-        'Send it back to the agent',
+        'Couldn’t send the task back to its agent',
         () => ctx.api.sendBackToAgent(taskId),
-        'Sent back to its agent',
+        'Changes requested',
       );
       b.disabled = false;
-      if (r) kit.done('Sent back to its agent');
+      if (r) kit.done('Changes requested');
     },
     'btn btn-primary',
   );
-  const again = decisionButton('Try again', kit, (b) => integrate(kit, b, false), ownCopy ? 'btn' : 'btn btn-primary');
-  const repair = decisionButton('I repaired it myself', kit, (b) => integrate(kit, b, true));
+  const again = decisionButton(
+    'Retry merge',
+    kit,
+    (b) => integrate(kit, b, false),
+    ownCopy ? 'btn' : 'btn btn-primary',
+  );
+  const repair = decisionButton('Merge my repair', kit, (b) => integrate(kit, b, true));
   const cancelGoal = decisionButton(
     'Cancel goal',
     kit,
     async (b) => {
       if (!goalId) return;
       const ok = await ctx.confirm({
-        title: 'Cancel the goal?',
+        title: 'Cancel this goal?',
         body: [
-          'Every open task of the goal is cancelled. The goal branch and its commits are kept.',
+          'Every open task of the goal is canceled. The goal branch and its commits are kept.',
           'Nothing is merged into your branches.',
         ],
         confirmLabel: 'Cancel goal',
-        cancelLabel: 'Keep it',
+        cancelLabel: 'Keep goal',
         danger: true,
       });
       if (!ok) return;
       b.disabled = true;
-      const r = await ctx.act('Cancel the goal', () => ctx.api.cancelGoal(goalId), 'Goal cancelled');
+      const r = await ctx.act('Couldn’t cancel the goal', () => ctx.api.cancelGoal(goalId), 'Goal canceled');
       b.disabled = false;
-      if (r) kit.done('Goal cancelled');
+      if (r) kit.done('Goal canceled');
     },
     'btn btn-danger',
   );
@@ -1338,7 +1380,7 @@ function integrationBody(kit: Kit): Built {
           h(
             'div',
             { class: 'gv-meta-row' },
-            h('dt', null, 'Task folder'),
+            h('dt', null, 'Worktree'),
             h('dd', { class: 'mono' }, visible(root ?? '—')),
           ),
         ),
@@ -1347,8 +1389,8 @@ function integrationBody(kit: Kit): Built {
         'p',
         { class: 'field-hint' },
         ownCopy
-          ? 'Friday already sent this back to its agent and it still does not fit. The agent can try once more: it gets the other tasks’ work in its own copy, with both versions marked where they collide. Nothing is merged into your own branches.'
-          : 'This work was made in your project folder, so no agent has a copy of its own to merge it in. Repair it there, or cancel the goal. Nothing is merged into your own branches.',
+          ? 'Friday already sent this back to its agent, and it still conflicts. The agent can try once more. It gets the other tasks’ changes in its own worktree, with both versions marked where they conflict. Nothing is merged into your own branches.'
+          : 'These changes were made in your project folder, so no agent has a worktree of its own to merge them in. Repair it there, or cancel the goal. Nothing is merged into your own branches.',
       ),
       h(
         'div',
@@ -1374,7 +1416,9 @@ async function integrate(kit: Kit, b: HTMLButtonElement, repaired: boolean): Pro
     kit.status,
     repaired ? 'Merging your repair… (checks may take a while)' : 'Merging… (checks may take a while)',
   );
-  const r = await ctx.act(repaired ? 'Merge the repair' : 'Merge again', () => ctx.api.integrate(taskId, repaired));
+  const r = await ctx.act(repaired ? 'Couldn’t merge the repair' : 'Couldn’t merge', () =>
+    ctx.api.integrate(taskId, repaired),
+  );
   b.disabled = false;
   if (!r) {
     setText(kit.status, '');
@@ -1385,7 +1429,7 @@ async function integrate(kit: Kit, b: HTMLButtonElement, repaired: boolean): Pro
   else {
     setText(
       kit.status,
-      `${wordsFor(MERGE_WORDS, s ?? 'failed')}: ${cleanText(r.integration?.summary ?? 'see the task')}`,
+      `${wordsFor(MERGE_WORDS, s ?? 'failed')} (${cleanText(r.integration?.summary ?? 'see the task')}).`,
     );
     ctx.refresh();
   }
@@ -1398,13 +1442,19 @@ function unansweredBody(kit: Kit): Built {
   const d = (kit.e.details ?? {}) as Record<string, unknown>;
   const original = spec.evidence[0] ?? null;
   const replyId = nextId('reply');
-  const reply = h('textarea', { class: 'textarea', id: replyId, rows: 3, maxLength: 4000, placeholder: 'Your reply…' });
+  const reply = h('textarea', {
+    class: 'textarea',
+    id: replyId,
+    rows: 3,
+    maxLength: 4000,
+    placeholder: 'Write a reply',
+  });
   const send = decisionButton(
     'Send reply',
     kit,
     async (b) => {
       if (!reply.value.trim()) {
-        setText(kit.status, 'Write the reply first.');
+        setText(kit.status, 'Write a reply first.');
         return;
       }
       await answer(kit, reply.value.trim(), 'Reply sent to the waiting agent', b);
@@ -1418,7 +1468,7 @@ function unansweredBody(kit: Kit): Built {
         ? h(
             'div',
             { class: 'gv-field' },
-            h('div', { class: 'gv-field-label' }, 'Their request'),
+            h('div', { class: 'gv-field-label' }, 'Original request'),
             h('blockquote', { class: 'gv-quote' }, cleanText(original)),
           )
         : null,
@@ -1458,11 +1508,7 @@ function quotaBody(kit: Kit): Built {
   const { spec, ctx } = kit;
   const quota = spec.quota;
   if (!quota) return brainBody(kit);
-  const tool = quota.hostLabel
-    ? visible(quota.hostLabel)
-    : quota.host
-      ? hostName(quota.host)
-      : 'the worker that ran it';
+  const tool = quota.hostLabel ? visible(quota.hostLabel) : quota.host ? hostName(quota.host) : 'the agent that ran it';
   const back = clockWords(quota.resetAt, new Date(ctx.now()));
   const pickBox = h('div', { class: 'gv-run-on', hidden: true, aria: { live: 'polite' } });
   // Every button that answers, those of the list included: the card turns them all off once answered.
@@ -1480,8 +1526,8 @@ function quotaBody(kit: Kit): Built {
     send(
       quota.wait,
       back
-        ? `Friday waits: the task continues by itself when ${tool} is back at ${back}.`
-        : `Friday waits: the task continues by itself when ${tool} is back.`,
+        ? `Friday is waiting. The task continues automatically when ${tool} is available again at ${back}.`
+        : `Friday is waiting. The task continues automatically when ${tool} is available again.`,
       b,
     ),
   );
@@ -1495,8 +1541,8 @@ function quotaBody(kit: Kit): Built {
       send(
         quotaChoice(quota, connection),
         name
-          ? `Friday moves the task to ${name}, with the work done so far. It asks again if ${name} cannot take it.`
-          : 'Friday looks for another worker that is not charged per use, and asks again if none can take it.',
+          ? `Friday is moving the task to ${name}, with the changes made so far. It asks again if ${name} can’t run it.`
+          : 'Friday is looking for another agent that isn’t charged per use, and asks again if none can run it.',
         b,
       );
 
@@ -1518,8 +1564,8 @@ function quotaBody(kit: Kit): Built {
         if (pickBox.childElementCount) return;
         if (!workers.length) {
           // None could take it when Friday asked. That may have changed since (a sign-in, a tool
-          // turned on in setup): "Look again" lets Friday check now.
-          const again = decisionButton('Look again', kit, choose(null, null));
+          // turned on in setup): "Refresh" lets Friday check now.
+          const again = decisionButton('Refresh', kit, choose(null, null));
           kit.arming().register(again);
           decisions.push(again);
           replace(
@@ -1527,7 +1573,7 @@ function quotaBody(kit: Kit): Built {
             h(
               'p',
               null,
-              'No other worker could take this task when Friday asked. Sign in to another tool with your plan, or turn one on in Friday’s setup, then look again. Or wait.',
+              'No other agent could run this task when Friday checked. Sign in to another agent with your plan, or turn one on in Friday’s setup, then refresh. Or wait.',
             ),
             h('div', { class: 'gv-actions' }, again),
           );
@@ -1550,7 +1596,7 @@ function quotaBody(kit: Kit): Built {
             h('p', { class: 'field-label' }, 'Continue it on'),
             h('div', { class: 'gv-actions' }, ...buttons),
             workers.some((w) => w.metered)
-              ? h('p', { class: 'field-hint' }, 'A worker marked "Charged per use" costs money for what it does.')
+              ? h('p', { class: 'field-hint' }, 'An agent marked "Charged per use" costs money for what it does.')
               : null,
           );
         }
@@ -1571,8 +1617,8 @@ function quotaBody(kit: Kit): Built {
         'p',
         { class: 'field-hint gv-quota-reset', dataset: { known: back ? 'true' : 'false' } },
         back
-          ? `Wait: the task continues by itself when ${tool} is back at ${back}. The work so far is kept either way.`
-          : `Wait: the task continues by itself when ${tool} is back. The work so far is kept either way.`,
+          ? `If you wait, the task continues automatically when ${tool} is available again at ${back}. The changes so far are kept either way.`
+          : `If you wait, the task continues automatically when ${tool} is available again. The changes so far are kept either way.`,
       ),
       pickBox,
     ]),
@@ -1584,8 +1630,8 @@ function quotaBody(kit: Kit): Built {
 
 /**
  * The planner could not plan a goal: what happened in a person's words, then the buttons that fit.
- * "Try again" (with an optional note) while a planner is ready, which answers the question so the
- * daemon plans from the answer; "Write the plan myself" always; "Planner settings" where the cause
+ * "Retry" (with an optional note) while a planner is ready, which answers the question so the
+ * daemon plans from the answer; "Write plan…" always; "Open Settings > Planning" where the cause
  * is fixed there. The daemon's own sentence, with its ids, is under "Details".
  */
 function plannerFailureBody(kit: Kit, goalId: string): Built {
@@ -1601,7 +1647,7 @@ function plannerFailureBody(kit: Kit, goalId: string): Built {
     h(
       'p',
       { class: 'gv-question-text' },
-      revising ? 'Friday could not change the plan of this goal.' : 'Friday could not plan this goal.',
+      revising ? 'Friday couldn’t revise this goal’s plan.' : 'Friday couldn’t plan this goal.',
     ),
     goal ? h('p', { class: 'gv-from' }, 'Goal: ', truncate(cleanText(goal.request), 300)) : null,
     h('p', { class: 'gv-why' }, plannerTroubleWords(trouble, spec.why)),
@@ -1613,20 +1659,20 @@ function plannerFailureBody(kit: Kit, goalId: string): Built {
       id: noteId,
       rows: 2,
       maxLength: 2000,
-      placeholder: 'For example: keep it to two tasks',
+      placeholder: 'For example, keep it to two tasks',
     });
     const again = decisionButton(
-      'Try again',
+      'Retry',
       kit,
       async (b) => {
         b.disabled = true;
-        setText(kit.status, 'Asking the planner again… (a model call can take a minute)');
+        setText(kit.status, 'Planning again… (a model call can take a minute)');
         // Answering settles the question, and the daemon plans from the answer (ADR-0015).
-        const r = await ctx.act('Ask the planner again', () =>
+        const r = await ctx.act('Couldn’t retry planning', () =>
           ctx.api.answer(kit.e.escalation_id, note.value.trim() || 'Try again.'),
         );
         b.disabled = false;
-        if (r) kit.done('The planner was asked again: its plan appears on the board for you to review.');
+        if (r) kit.done('Planning again. The plan appears on the Canvas for you to review.');
         else setText(kit.status, '');
       },
       'btn btn-primary',
@@ -1635,7 +1681,7 @@ function plannerFailureBody(kit: Kit, goalId: string): Built {
       h(
         'div',
         { class: 'field' },
-        h('label', { class: 'field-label', for: noteId }, 'Anything the planner should know (optional)'),
+        h('label', { class: 'field-label', for: noteId }, 'Anything the planning model should know (optional)'),
         note,
       ),
     );
@@ -1644,14 +1690,14 @@ function plannerFailureBody(kit: Kit, goalId: string): Built {
   }
   row.append(
     button(
-      revising ? 'Write the change myself' : 'Write the plan myself',
+      revising ? 'Edit plan…' : 'Write plan…',
       () => openModal(ctx, { kind: 'plan-editor', id: goalId, mode: revising ? 'revision' : 'first' }),
       { class: ready ? 'btn' : 'btn btn-primary' },
     ),
   );
   if (!ready || fixedInSettings(trouble)) {
     row.append(
-      button('Planner settings', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
+      button('Open Settings > Planning', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
         class: 'btn btn-ghost',
       }),
     );
@@ -1691,26 +1737,26 @@ function brainBody(kit: Kit): Built {
       id: noteId,
       rows: 3,
       maxLength: 2000,
-      placeholder: 'What the next version of the plan should do differently…',
+      placeholder: 'What the next version of the plan should do differently',
     });
     const revise = decisionButton(
-      'Revise with a note',
+      'Revise plan',
       kit,
       async (b) => {
         b.disabled = true;
-        setText(kit.status, 'Asking the planner for a new version of the plan… (a model call can take a minute)');
+        setText(kit.status, 'Requesting a new version of the plan… (a model call can take a minute)');
         // Answering settles the question, and the daemon revises the goal's plan from the answer
         // (ADR-0015); a separate replan would leave the question open.
         const text = note.value.trim() || 'Revise the plan.';
-        const r = await ctx.act('Revise the plan', () => ctx.api.answer(kit.e.escalation_id, text));
+        const r = await ctx.act('Couldn’t revise the plan', () => ctx.api.answer(kit.e.escalation_id, text));
         b.disabled = false;
-        if (r) kit.done('A new version of the plan was requested: it appears on the board for you to review.');
+        if (r) kit.done('A new version of the plan was requested. It appears on the Canvas for you to review.');
         else setText(kit.status, '');
       },
       'btn btn-primary',
     );
     body.push(
-      h('div', { class: 'field' }, h('label', { class: 'field-label', for: noteId }, 'Note for the revision'), note),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: noteId }, 'Note for the new version'), note),
     );
     row.append(revise);
     decisions.push(revise);
@@ -1718,7 +1764,7 @@ function brainBody(kit: Kit): Built {
   if (spec.actions.includes('write-revision') && spec.goalId) {
     const goalId = spec.goalId;
     row.append(
-      button('Write a revision', () => openModal(ctx, { kind: 'plan-editor', id: goalId, mode: 'revision' }), {
+      button('Edit plan…', () => openModal(ctx, { kind: 'plan-editor', id: goalId, mode: 'revision' }), {
         class: 'btn btn-primary',
       }),
     );
@@ -1727,17 +1773,21 @@ function brainBody(kit: Kit): Built {
       h(
         'p',
         { class: 'field-hint' },
-        `No planner is ready${reason ? `: ${cleanText(reason)}` : ''}. Write the revision yourself.`,
+        `Planning isn’t available${reason ? ` (${cleanText(reason)})` : ''}. Edit the plan yourself.`,
       ),
     );
   }
   if (spec.actions.includes('rework-task') && spec.taskId) {
     const taskId = spec.taskId;
-    const rework = decisionButton('Rework the task', kit, async (b) => {
+    const rework = decisionButton('Request changes', kit, async (b) => {
       b.disabled = true;
-      const r = await ctx.act('Rework the task', () => ctx.api.taskAction(taskId, 'rework'), 'Sent back for rework');
+      const r = await ctx.act(
+        'Couldn’t request changes',
+        () => ctx.api.taskAction(taskId, 'rework'),
+        'Changes requested',
+      );
       b.disabled = false;
-      if (r) kit.done('Sent back for rework');
+      if (r) kit.done('Changes requested');
     });
     row.append(rework);
     decisions.push(rework);
@@ -1749,7 +1799,7 @@ function brainBody(kit: Kit): Built {
   }
   if (spec.actions.includes('planner-settings')) {
     row.append(
-      button('Planner settings', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
+      button('Open Settings > Planning', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
         class: 'btn btn-ghost',
       }),
     );
@@ -1761,14 +1811,14 @@ function brainBody(kit: Kit): Built {
       id: replyId,
       rows: 3,
       maxLength: 4000,
-      placeholder: 'Your answer…',
+      placeholder: 'Write an answer',
     });
     const send = decisionButton(
       'Send answer',
       kit,
       async (b) => {
         if (!reply.value.trim()) {
-          setText(kit.status, 'Write the answer first.');
+          setText(kit.status, 'Write an answer first.');
           return;
         }
         await answer(kit, reply.value.trim(), 'Answer recorded', b);
@@ -1779,7 +1829,7 @@ function brainBody(kit: Kit): Built {
       h(
         'div',
         { class: 'field' },
-        h('label', { class: 'field-label', for: replyId }, replyLabel('Friday’s planner')),
+        h('label', { class: 'field-label', for: replyId }, replyLabel('the planning model')),
         reply,
       ),
     );

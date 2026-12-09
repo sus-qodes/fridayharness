@@ -46,7 +46,7 @@ describe('dock', () => {
     const labels = [...(dock?.el.querySelectorAll('button') ?? [])].map(
       (b) => b.getAttribute('aria-label') ?? b.querySelector('.dk-label')?.textContent,
     );
-    expect(labels).toEqual(['New goal', 'Agents', 'Pause', 'Halt']);
+    expect(labels).toEqual(['New goal', 'Agents', 'Pause', 'Stop all agents']);
     q('dk-new-goal').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'new-goal' });
     q('dk-agents').click();
@@ -65,7 +65,9 @@ describe('dock', () => {
 
   it('says what Pause does and that Halt is the other switch', () => {
     const { q } = setup();
-    expect(q('dk-pause').title).toContain('running agents stop at their next step; Halt stops them now');
+    expect(q('dk-pause').title).toContain(
+      'running agents stop at their next step. To stop them now, use Stop all agents.',
+    );
     expect(q('dk-halt-btn').title).toContain('now');
   });
 

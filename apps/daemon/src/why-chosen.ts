@@ -13,10 +13,10 @@ import type { FridayState } from '@friday/state';
 function agentWords(reason: string, role: string | null): string | null {
   if (/^the role it names/.test(reason))
     return role ? `it does ${role} work` : 'it does the kind of work the task needs';
-  if (/^a small, low-risk task/.test(reason)) return 'a small task: the least costly agent that can do it';
+  if (/^a small, low-risk task/.test(reason)) return 'a small task, so the least costly agent that can do it';
   if (/^reserved for this agent/.test(reason)) return 'it worked on this task before';
   if (/^no agent that starts by itself is free/.test(reason))
-    return 'the only free agent: it takes the task when you prompt it';
+    return 'the only free agent, which takes the task when you prompt it';
   if (/starts by itself/.test(reason)) return 'free, and it starts by itself';
   if (/^highest score/.test(reason)) return 'the best fit of the free agents';
   return null;
@@ -38,7 +38,7 @@ export function whyChosen(
       limit: 1,
     })[0];
     const by = assigned?.actor.kind;
-    if (by === 'human') agent = 'you gave it this task';
+    if (by === 'human') agent = 'you assigned it this task';
     else if (by === 'agent') agent = 'it took the task itself';
     else {
       const decided = state.q
@@ -57,7 +57,7 @@ export function whyChosen(
         : undefined;
       model =
         pin?.scope === 'project'
-          ? 'you chose it for every task (Settings → Models)'
+          ? 'you chose it for every task (Settings > Models)'
           : pin?.scope === 'task'
             ? 'you chose it for this task'
             : pin?.scope === 'kind'

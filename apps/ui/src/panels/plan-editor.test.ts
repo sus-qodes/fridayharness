@@ -48,7 +48,7 @@ describe('plan editor, first plan', () => {
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID, mode: 'first' }, () => {
       closed += 1;
     });
-    expect(m.title).toBe('Write the plan');
+    expect(m.title).toBe('Write plan');
     expect(controlBy(m.el, 'Objective').value).toBe('Add Stripe subscriptions and keep one-time checkout working');
     type(controlBy<HTMLTextAreaElement>(m.el, 'Summary'), 'API first, then the page');
     fillTask(tasksOf(m.el)[0] as HTMLElement, {
@@ -57,11 +57,11 @@ describe('plan editor, first plan', () => {
       criteria: 'tests pass\n\n',
       write: 'backend/**',
     });
-    buttonBy(m.el, 'Add a task').click();
+    buttonBy(m.el, 'Add task').click();
     const second = tasksOf(m.el)[1] as HTMLElement;
     fillTask(second, { summary: 'Add the page', criteria: 'page renders', write: 'frontend/**' });
     check(second.querySelector('.pn-deps input') as HTMLInputElement, true);
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     const call = ctx.transport.to('POST', PLANS)[0];
     expect(call?.body).toEqual({
@@ -131,20 +131,22 @@ describe('plan editor, first plan', () => {
       criteria: 'ok',
       write: 'backend/**',
     });
-    buttonBy(m.el, 'Add a task').click();
+    buttonBy(m.el, 'Add task').click();
     const second = tasksOf(m.el)[1] as HTMLElement;
     fillTask(second, { key: 'docs', summary: 'Write the docs', criteria: 'ok', write: 'docs/**' });
     const assign = controlBy<HTMLSelectElement>(second, 'Assign to');
-    // Friday decides by default; every agent it knows is offered, connected or not.
+    // Auto by default; every agent Friday knows is offered, connected or not.
     expect(assign.value).toBe('');
     expect(Array.from(assign.options).map((o) => o.textContent)).toEqual([
-      'Friday decides (an agent of its role)',
-      'claude-1 · Claude Code',
-      'dev-1 · Antigravity · not open now',
+      'Auto (an agent with this role)',
+      'Claude Code',
+      'Antigravity · not open now',
     ]);
     choose(assign, 'dev-1');
-    expect(second.textContent).toContain('waits until you type /friday in Antigravity');
-    buttonBy(m.el, 'Propose the plan').click();
+    expect(second.textContent).toContain(
+      'Reserved for Antigravity when the plan is approved. The task starts after you type /friday in Antigravity.',
+    );
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     const call = ctx.transport.to('POST', PLANS)[0];
     expect(call).toBeDefined();
@@ -176,7 +178,7 @@ describe('plan editor, first plan', () => {
     expect(only?.querySelector('.pn-scope')?.textContent).toContain('**');
     // The first task follows nothing, so it is not asked what it depends on.
     expect(only?.querySelector('.pn-deps')).toBeNull();
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     expect(m.el.querySelector('.pn-errors-page')?.hasAttribute('hidden')).toBe(true);
     expect(ctx.transport.to('POST', PLANS)[0]?.body).toEqual({
@@ -214,7 +216,7 @@ describe('plan editor, first plan', () => {
   it('adds a task after the one before it, free to change the whole project', () => {
     const ctx = firstPlanContext();
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID }, () => undefined);
-    buttonBy(m.el, 'Add a task').click();
+    buttonBy(m.el, 'Add task').click();
     const second = tasksOf(m.el)[1] as HTMLElement;
     // "First this, then that": it follows the first, so the two may touch the same files.
     const dep = second.querySelector('.pn-deps input') as HTMLInputElement;
@@ -262,17 +264,17 @@ describe('plan editor, first plan', () => {
     const advanced = task.querySelector('details.pn-task-advanced') as HTMLDetailsElement;
     expect(advanced.open).toBe(false);
     expect(advanced.querySelector('summary')?.textContent).toBe('Advanced');
-    for (const label of ['Key', 'Kind', 'Role', 'Priority', 'Risk']) {
+    for (const label of ['Key', 'Type', 'Role', 'Priority', 'Risk']) {
       expect(advanced.contains(controlBy(task, label)), label).toBe(true);
     }
-    expect(advanced.textContent).toContain('Files it may read');
+    expect(advanced.textContent).toContain('Files it can read');
     // What a person fills in stays in view.
     for (const label of ['Summary', 'Description', 'Acceptance criteria', 'Assign to']) {
       expect(advanced.contains(controlBy(task, label)), label).toBe(false);
     }
     expect(advanced.contains(task.querySelectorAll('.pn-scope')[0] as Node)).toBe(false);
     type(controlBy(task, 'Role'), 'Not A Role');
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     expect(ctx.transport.to('POST', PLANS)).toHaveLength(0);
     expect(advanced.open).toBe(true);
@@ -286,13 +288,13 @@ describe('plan editor, first plan', () => {
     // The editor opens on a plan that could be sent: what the checks catch is what is taken out of it.
     type(controlBy<HTMLTextAreaElement>(m.el, 'Summary'), '');
     buttonBy(tasksOf(m.el)[0] as HTMLElement, 'Remove **').click();
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     expect(ctx.transport.to('POST', PLANS)).toHaveLength(0);
     const page = m.el.querySelector('.pn-errors-page') as HTMLElement;
     expect(page.hidden).toBe(false);
     expect(page.textContent).toMatch(/the summary needs at least 5 characters/);
-    expect(page.textContent).toMatch(/must say which files it may change/);
+    expect(page.textContent).toMatch(/must list the files it can change/);
     const summary = controlBy<HTMLTextAreaElement>(m.el, 'Summary');
     expect(summary.getAttribute('aria-invalid')).toBe('true');
     // Live once tried: fixing a field clears its error.
@@ -306,19 +308,19 @@ describe('plan editor, first plan', () => {
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID }, () => undefined);
     type(controlBy<HTMLTextAreaElement>(m.el, 'Summary'), 'Two tasks');
     fillTask(tasksOf(m.el)[0] as HTMLElement, { summary: 'Backend', criteria: 'ok', write: 'backend/**' });
-    buttonBy(m.el, 'Add a task').click();
+    buttonBy(m.el, 'Add task').click();
     const second = tasksOf(m.el)[1] as HTMLElement;
     fillTask(second, { summary: 'Backend db', criteria: 'ok', write: 'backend/db/**' });
     // An added task follows the one before it; taken out of that order, the two run side by side.
     check(second.querySelector('.pn-deps input') as HTMLInputElement, false);
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     expect(ctx.transport.to('POST', PLANS)).toHaveLength(0);
     expect(m.el.textContent).toMatch(
       /can run at the same time but would change the same files \(backend\/\*\* \/ backend\/db\/\*\*\)/,
     );
     // The way out is said with it: a few shared files are fine when each task has its own.
-    expect(m.el.textContent).toContain('may share a few files');
+    expect(m.el.textContent).toContain('Two tasks can share a few files');
     expect(m.el.querySelectorAll('.pn-scope.pn-invalid')).toHaveLength(2);
     m.destroy();
   });
@@ -337,16 +339,16 @@ describe('plan editor, first plan', () => {
     });
     type(controlBy<HTMLTextAreaElement>(m.el, 'Summary'), 'One task');
     fillTask(tasksOf(m.el)[0] as HTMLElement, { summary: 'Backend', criteria: 'ok', write: 'backend/**' });
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     const server = Array.from(m.el.querySelectorAll('.pn-errors')).find((e) =>
-      e.textContent?.includes('Friday refused it'),
+      e.textContent?.includes('Friday couldn’t accept the plan'),
     ) as HTMLElement;
     expect(server.hidden).toBe(false);
     expect(server.textContent).toContain('must declare scope.write');
     expect(server.textContent).toContain(HOSTILE);
     expect(m.el.querySelector('img')).toBeNull();
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Propose the plan' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t propose the plan' });
     expect(closed).toBe(false);
     m.destroy();
   });
@@ -354,8 +356,8 @@ describe('plan editor, first plan', () => {
   it('renames dependencies with the key and offers only earlier keys', () => {
     const ctx = firstPlanContext();
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID }, () => undefined);
-    buttonBy(m.el, 'Add a task').click();
-    buttonBy(m.el, 'Add a task').click();
+    buttonBy(m.el, 'Add task').click();
+    buttonBy(m.el, 'Add task').click();
     const [first, second, third] = tasksOf(m.el) as HTMLElement[];
     expect(first?.querySelectorAll('.pn-deps input')).toHaveLength(0);
     expect(third?.querySelectorAll('.pn-deps input')).toHaveLength(2);
@@ -394,8 +396,8 @@ describe('plan editor, first plan', () => {
     buttonBy(m.el, 'Import JSON').click();
     const area = m.el.querySelector('.pn-json') as HTMLTextAreaElement;
     area.value = '{broken';
-    buttonBy(m.el, 'Load this JSON').click();
-    expect(m.el.querySelector('.pn-json-status')?.textContent).toMatch(/^Not loaded: not valid JSON/);
+    buttonBy(m.el, 'Load JSON').click();
+    expect(m.el.querySelector('.pn-json-status')?.textContent).toMatch(/^Couldn’t load the plan\. Not valid JSON/);
     area.value = JSON.stringify({
       summary: `Imported ${ZW}`,
       tasks: [
@@ -403,8 +405,10 @@ describe('plan editor, first plan', () => {
         { key: 'b', summary: 'B', kind: 'nonsense', depends_on: ['a'] },
       ],
     });
-    buttonBy(m.el, 'Load this JSON').click();
-    expect(m.el.querySelector('.pn-json-status')?.textContent).toMatch(/kind "nonsense" is not known/);
+    buttonBy(m.el, 'Load JSON').click();
+    expect(m.el.querySelector('.pn-json-status')?.textContent).toMatch(
+      /Loaded with notes\. Task "b" has an unknown kind "nonsense"/,
+    );
     expect(tasksOf(m.el)).toHaveLength(2);
     expect(controlBy(tasksOf(m.el)[0] as HTMLElement, 'Summary').value).toBe(HOSTILE);
     expect(m.el.querySelector('img')).toBeNull();
@@ -419,7 +423,7 @@ describe('plan editor, first plan', () => {
       },
     });
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID }, () => undefined);
-    expect(m.el.textContent).toContain('Reading the goal');
+    expect(m.el.textContent).toContain('Loading the goal');
     await flush();
     expect(controlBy(m.el, 'Objective').value).toBe('Read from the daemon');
     m.destroy();
@@ -458,29 +462,31 @@ describe('plan editor, revision', () => {
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID, mode: 'revision' }, () => {
       closed += 1;
     });
-    expect(m.title).toBe('Revise the plan');
+    expect(m.title).toBe('Edit active plan');
     const items = Array.from(m.el.querySelectorAll('.pn-existing-item')) as HTMLElement[];
     expect(items).toHaveLength(3);
-    expect(items[0]?.textContent).toContain('Rework with a note');
-    expect(items[1]?.textContent).toContain('Drop it (not started)');
-    expect(items[2]?.textContent).toContain('kept as it is');
+    expect(items[0]?.textContent).toContain('Request changes');
+    expect(items[1]?.textContent).toContain('Drop task (not started)');
+    expect(items[2]?.textContent).toContain('Unchanged');
     expect(m.el.querySelector('img')).toBeNull();
-    type(controlBy<HTMLTextAreaElement>(m.el, 'Summary of the revision'), 'Retry the API');
+    type(controlBy<HTMLTextAreaElement>(m.el, 'Summary of changes'), 'Retry the API');
     check(items[0]?.querySelector('label.check input') as HTMLInputElement, true);
     type(items[0]?.querySelector('textarea') as HTMLTextAreaElement, 'use the new client');
     check(items[1]?.querySelector('label.check input') as HTMLInputElement, true);
     type(items[1]?.querySelector('.pn-existing-extra input') as HTMLInputElement, 'merged into api');
     const changes = m.el.querySelector('.pn-changes')?.textContent ?? '';
-    expect(changes).toContain('Rework "api" Add the API: use the new client');
+    expect(changes).toContain('Request changes to "api" Add the API: use the new client');
     expect(changes).toContain('Drop "ui"');
     expect(changes).toContain('Keep 1 task as it is');
     ctx.confirmAnswer = false;
-    buttonBy(m.el, 'Propose the revision').click();
+    buttonBy(m.el, 'Propose changes').click();
     await flush();
-    expect(ctx.confirms[0]?.body).toEqual(expect.arrayContaining([expect.stringContaining('Rework "api"')]));
+    expect(ctx.confirms[0]?.body).toEqual(
+      expect.arrayContaining([expect.stringContaining('Request changes to "api"')]),
+    );
     expect(ctx.transport.to('POST', PLANS)).toHaveLength(0);
     ctx.confirmAnswer = true;
-    buttonBy(m.el, 'Propose the revision').click();
+    buttonBy(m.el, 'Propose changes').click();
     await flush();
     expect(ctx.transport.to('POST', PLANS)[0]?.body).toEqual({
       draft: {
@@ -498,15 +504,15 @@ describe('plan editor, revision', () => {
   it('adds new tasks that may depend on existing ones, and checks the rules', async () => {
     const ctx = revisionContext();
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID, mode: 'revision' }, () => undefined);
-    buttonBy(m.el, 'Add a task').click();
+    buttonBy(m.el, 'Add task').click();
     const t = tasksOf(m.el)[0] as HTMLElement;
     expect(controlBy(t, 'Key').value).toBe('task-1');
     const deps = Array.from(t.querySelectorAll('.pn-deps label')).map((l) => l.textContent ?? '');
     expect(deps).toHaveLength(3);
     expect(deps[0]).toContain('api');
     fillTask(t, { summary: 'More frontend', criteria: 'ok', write: 'frontend/src/**' });
-    type(controlBy<HTMLTextAreaElement>(m.el, 'Summary of the revision'), 'Add a task');
-    buttonBy(m.el, 'Propose the revision').click();
+    type(controlBy<HTMLTextAreaElement>(m.el, 'Summary of changes'), 'Add a task');
+    buttonBy(m.el, 'Propose changes').click();
     await flush();
     expect(m.el.textContent).toMatch(/can run at the same time/);
     expect(ctx.confirms).toHaveLength(0);
@@ -516,11 +522,11 @@ describe('plan editor, revision', () => {
   it('refuses a rework note that is too short', async () => {
     const ctx = revisionContext();
     const m = planEditorModal(ctx, { kind: 'plan-editor', id: GID, mode: 'revision' }, () => undefined);
-    type(controlBy<HTMLTextAreaElement>(m.el, 'Summary of the revision'), 'Retry the API');
+    type(controlBy<HTMLTextAreaElement>(m.el, 'Summary of changes'), 'Retry the API');
     const item = m.el.querySelector('.pn-existing-item') as HTMLElement;
     check(item.querySelector('label.check input') as HTMLInputElement, true);
     type(item.querySelector('textarea') as HTMLTextAreaElement, 'no');
-    buttonBy(m.el, 'Propose the revision').click();
+    buttonBy(m.el, 'Propose changes').click();
     await flush();
     expect(item.querySelector('textarea')?.getAttribute('aria-invalid')).toBe('true');
     expect(item.textContent).toContain('the note needs at least 3 characters');
@@ -551,7 +557,7 @@ describe('a draft that is not proposed yet (review of 2026-11-16)', () => {
     expect(ctx.confirms[0]).toMatchObject({
       title: 'Close the plan editor?',
       confirmLabel: 'Close',
-      cancelLabel: 'Keep writing',
+      cancelLabel: 'Keep editing',
     });
     expect([ctx.confirms[0]?.body].flat().join(' ')).toContain('Your draft is kept for this goal');
     ctx.confirmAnswer = true;
@@ -606,7 +612,7 @@ describe('a draft that is not proposed yet (review of 2026-11-16)', () => {
       criteria: 'tests pass',
       write: 'backend/**',
     });
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     expect(ctx.transport.to('POST', `/goals/${GID}/plans`)).toHaveLength(1);
     expect(closed()).toBe(1);
@@ -742,11 +748,11 @@ describe('a proposed plan, changed before it is approved (2026-11-17)', () => {
     const { ctx, m, closed } = open(null, proposedFirst, {
       [`POST ${PLANS}`]: makePlan({ status: 'PROPOSED', version: 2 }),
     });
-    expect(m.title).toBe('Edit the proposed plan');
+    expect(m.title).toBe('Edit proposed plan');
     expect(m.el.textContent).toContain(
-      'This is version 1 as it was proposed. Change what you like: proposing it replaces that version',
+      'This is version 1 as it was proposed. Change what you like. Proposing it replaces that version',
     );
-    expect(m.el.textContent).not.toContain('approve or reject it on the board');
+    expect(m.el.textContent).not.toContain('Approve or reject it on the Canvas');
     expect(controlBy<HTMLTextAreaElement>(m.el, 'Summary').value).toBe(`Two steps ${HOSTILE}`);
     expect(m.el.querySelector('img')).toBeNull();
     const [api, page] = tasksOf(m.el) as [HTMLElement, HTMLElement];
@@ -760,7 +766,7 @@ describe('a proposed plan, changed before it is approved (2026-11-17)', () => {
     expect(await m.beforeClose()).toBe(true);
     expect(ctx.confirms).toHaveLength(0);
     type(controlBy(api, 'Summary'), 'Add the API and its tests');
-    buttonBy(m.el, 'Propose the plan').click();
+    buttonBy(m.el, 'Propose plan').click();
     await flush();
     const sent = ctx.transport.to('POST', PLANS)[0]?.body as { draft: { tasks: { summary: string }[] } } | undefined;
     expect(sent?.draft.tasks.map((t) => t.summary)).toEqual(['Add the API and its tests', 'Add the page']);
@@ -816,11 +822,11 @@ describe('a proposed plan, changed before it is approved (2026-11-17)', () => {
       ],
     });
     const { m } = open(active, revision);
-    expect(m.title).toBe('Edit the proposed plan');
+    expect(m.title).toBe('Edit proposed plan');
     expect(m.el.textContent).toContain('This is version 2 as it was proposed.');
-    expect(controlBy<HTMLTextAreaElement>(m.el, 'Summary of the revision').value).toBe('Fix the API and add its tests');
+    expect(controlBy<HTMLTextAreaElement>(m.el, 'Summary of changes').value).toBe('Fix the API and add its tests');
     // The rework it proposed is ticked with its note, and its new task is there to change.
-    const note = m.el.querySelector('textarea[aria-label="Rework note for api"]') as HTMLTextAreaElement;
+    const note = m.el.querySelector('textarea[aria-label="Change request for api"]') as HTMLTextAreaElement;
     expect(note.value).toBe('handle empty carts');
     const added = Array.from(m.el.querySelectorAll('.pn-tasks > .pn-task')) as HTMLElement[];
     expect(added).toHaveLength(1);

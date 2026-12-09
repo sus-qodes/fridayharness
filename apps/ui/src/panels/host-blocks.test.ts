@@ -44,16 +44,20 @@ describe('what keeps a host out, in words', () => {
   });
 
   it('says what to do about each', () => {
-    expect(blockSentence(signIn)).toContain('Claude Code is not signed in, so Friday gives it no work');
-    expect(blockSentence(signIn)).toContain('then say so here');
-    expect(liftLabel(signIn)).toBe('I signed in: try again');
+    expect(blockSentence(signIn)).toContain('Claude Code isn’t signed in, so Friday doesn’t assign it tasks');
+    expect(blockSentence(signIn)).toContain('Then select Retry.');
+    expect(liftLabel(signIn)).toBe('Retry');
     const text = blockSentence(brief);
-    expect(text).toContain('Codex (openai/gpt-6.1-sol) is left out for now until ');
-    expect(text).toContain('Friday tries it again by itself');
-    expect(liftLabel(brief)).toBe('Try again now');
+    expect(text).toContain('Codex (openai/gpt-6.1-sol) hit a limit or failed, so Friday won’t use it until ');
+    expect(text).toContain('Friday retries it automatically');
+    expect(liftLabel(brief)).toBe('Retry now');
     // A bench without an end, or with one that is no date, says no time.
-    expect(blockSentence({ ...brief, until: null })).toContain('is left out for now: it hit a limit');
-    expect(blockSentence({ ...brief, until: 'soon' })).toContain('is left out for now: it hit a limit');
+    expect(blockSentence({ ...brief, until: null })).toContain(
+      'hit a limit or failed, so Friday won’t use it for now.',
+    );
+    expect(blockSentence({ ...brief, until: 'soon' })).toContain(
+      'hit a limit or failed, so Friday won’t use it for now.',
+    );
   });
 
   it('says a used-up quota as that, with the day it comes back when that is not today', () => {
@@ -65,21 +69,21 @@ describe('what keeps a host out, in words', () => {
     const day = nextWeek.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
     expect([bench, brief, signIn].map(quotaBlock)).toEqual([true, false, false]);
     expect(blockSentence({ ...bench, until: today.toISOString() }, now)).toBe(
-      `Codex (openai/gpt-6.1-sol) reached its quota and is left out for now until ${time}. Friday tries it again by itself.`,
+      `Codex (openai/gpt-6.1-sol) reached its usage limit, so Friday won’t use it until ${time}. Friday retries it automatically.`,
     );
     expect(blockSentence({ ...bench, until: nextWeek.toISOString() }, now)).toBe(
-      `Codex (openai/gpt-6.1-sol) reached its quota and is left out for now until ${day}, ${time}. Friday tries it again by itself.`,
+      `Codex (openai/gpt-6.1-sol) reached its usage limit, so Friday won’t use it until ${day}, ${time}. Friday retries it automatically.`,
     );
     expect(blockSentence({ ...bench, until: null }, now)).toBe(
-      'Codex (openai/gpt-6.1-sol) reached its quota and is left out for now. Friday tries it again by itself.',
+      'Codex (openai/gpt-6.1-sol) reached its usage limit, so Friday won’t use it for now. Friday retries it automatically.',
     );
-    expect(liftLabel(bench)).toBe('Try again now');
+    expect(liftLabel(bench)).toBe('Retry now');
     // A brief limit is not called a quota, and a simulated quota is one (its detail still starts with the kind).
     expect(blockSentence({ ...brief, until: today.toISOString() }, now)).toBe(
-      `Codex (openai/gpt-6.1-sol) is left out for now until ${time}: it hit a limit or failed, and Friday tries it again by itself.`,
+      `Codex (openai/gpt-6.1-sol) hit a limit or failed, so Friday won’t use it until ${time}. Friday retries it automatically.`,
     );
     expect(blockSentence({ ...bench, detail: 'quota: Simulated: usage limit reached' }, now)).toContain(
-      'reached its quota',
+      'reached its usage limit',
     );
   });
 });
@@ -92,8 +96,8 @@ describe('the notice', () => {
     expect(el.hidden).toBe(true);
     ctx.board(makeSnapshot({ host_blocks: [signIn] }));
     expect(el.hidden).toBe(false);
-    expect(el.textContent).toContain('Claude Code is not signed in');
-    expect(el.textContent).toContain(`It said: auth: Not logged in ${HOSTILE}`);
+    expect(el.textContent).toContain('Claude Code isn’t signed in');
+    expect(el.textContent).toContain(`Reason from the agent: auth: Not logged in ${HOSTILE}`);
     expect(el.querySelector('img')).toBeNull();
     ctx.board(makeSnapshot());
     expect(el.hidden).toBe(true);
@@ -107,14 +111,14 @@ describe('the notice', () => {
     });
     const td = new Teardown();
     const el = hostBlocksNotice(ctx, td);
-    buttonBy(el, 'I signed in: try again').click();
+    buttonBy(el, /^Retry$/).click();
     await flush();
     expect(ctx.transport.to('POST', '/readiness/clear').map((c) => c.body)).toEqual([
       { host: 'claude-code', model: null },
     ]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Claude Code is tried again with the next task' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Friday will retry Claude Code with the next task' });
     expect(ctx.refreshes).toBe(1);
-    buttonBy(el, 'Try again now').click();
+    buttonBy(el, 'Retry now').click();
     await flush();
     expect(ctx.transport.to('POST', '/readiness/clear').at(-1)?.body).toEqual({
       host: 'codex',
@@ -128,11 +132,11 @@ describe('the notice', () => {
       answers: { 'POST /readiness/clear': { ended: [], pc_quota_lifted: true } },
     });
     const td3 = new Teardown();
-    buttonBy(hostBlocksNotice(pc, td3), 'Try again now').click();
+    buttonBy(hostBlocksNotice(pc, td3), 'Retry now').click();
     await flush();
     expect(pc.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'Codex is tried again with the next task; the quota stop this computer kept for it is lifted',
+      text: 'Friday will retry Codex with the next task, and the usage-limit block this computer kept for it is cleared',
     });
     td3.run();
 
@@ -146,12 +150,12 @@ describe('the notice', () => {
     });
     const td2 = new Teardown();
     const el2 = hostBlocksNotice(failing, td2);
-    buttonBy(el2, 'I signed in: try again').click();
+    buttonBy(el2, /^Retry$/).click();
     await flush();
-    expect(failing.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Try the sign-in again' });
+    expect(failing.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t check the sign-in again' });
     expect(failing.refreshes).toBe(0);
     // Still offered.
-    expect(buttonBy(el2, 'I signed in: try again').disabled).toBe(false);
+    expect(buttonBy(el2, /^Retry$/).disabled).toBe(false);
     td2.run();
   });
 

@@ -1,6 +1,6 @@
 /**
  * The project's conversations (2026-12-05): the one changed last first, each with its title, its
- * last line, where it stands (working, waiting for you with how many decisions, queued, failed)
+ * last line, where it stands (running, needs input with how many decisions, queued, failed)
  * and a dot while it holds something unseen. Every row is a button, so the list is walked with Tab
  * and opened with Enter; rows are kept by id across re-reads, so the focused one keeps its focus.
  */
@@ -11,7 +11,7 @@ import { button, h, setText } from '../ui/dom.js';
 import { cleanText, timeAgo, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import type { ChatState } from './model.js';
-import { conversationState, lastLine } from './words.js';
+import { asSentence, conversationState, lastLine } from './words.js';
 
 export interface ChatListOptions {
   onOpen: (id: string) => void;
@@ -34,33 +34,25 @@ interface Row {
 }
 
 export function conversationTitle(c: Pick<ConversationSummary, 'title'>): string {
-  return truncate(visible(cleanText(c.title)).replace(/\s+/g, ' ').trim(), 90) || 'Conversation';
+  return truncate(visible(cleanText(c.title)).replace(/\s+/g, ' ').trim(), 90) || 'Chat';
 }
 
 export function chatList(opts: ChatListOptions): ChatList {
-  const newBtn = button([icon('plus', 14), h('span', null, 'New conversation')], () => opts.onNew(), {
+  const newBtn = button([icon('plus', 14), h('span', null, 'New chat')], () => opts.onNew(), {
     class: 'btn ch-new',
-    title: 'Start a new conversation in this project',
+    title: 'Start a new chat in this project',
   });
-  const heading = h('h2', { class: 'ch-side-title' }, 'Conversations');
-  const list = h('ul', { class: 'ch-list', role: 'list', aria: { label: 'Conversations' } });
+  const heading = h('h2', { class: 'ch-side-title' }, 'Chats');
+  const list = h('ul', { class: 'ch-list', role: 'list', aria: { label: 'Chats' } });
   const note = h('p', { class: 'ch-side-note muted' });
   const errorText = h('span', { class: 'ch-side-error-text' });
   const error = h(
     'div',
     { class: 'ch-side-error', role: 'alert', hidden: true },
     errorText,
-    button('Try again', () => opts.onRetry(), { class: 'btn btn-ghost ch-retry' }),
+    button('Retry', () => opts.onRetry(), { class: 'btn btn-ghost ch-retry' }),
   );
-  const el = h(
-    'aside',
-    { class: ['ch-side', 'scroll'], aria: { label: 'Conversations' } },
-    newBtn,
-    heading,
-    error,
-    list,
-    note,
-  );
+  const el = h('aside', { class: ['ch-side', 'scroll'], aria: { label: 'Chats' } }, newBtn, heading, error, list, note);
   const rows = new Map<string, Row>();
 
   function makeRow(c: ConversationSummary): Row {
@@ -96,7 +88,7 @@ export function chatList(opts: ChatListOptions): ChatList {
   return {
     el,
     render(state, now, projectName) {
-      setText(heading, projectName ? `Conversations in ${projectName}` : 'Conversations');
+      setText(heading, projectName ? `Chats in ${projectName}` : 'Chats');
       const items = state.list ?? [];
       const keep = new Set(items.map((c) => c.id));
       for (const [id, row] of rows) {
@@ -117,11 +109,11 @@ export function chatList(opts: ChatListOptions): ChatList {
       });
       list.hidden = items.length === 0;
       error.hidden = !state.listError;
-      setText(errorText, state.listError ? `The conversations could not be read: ${state.listError}.` : '');
+      setText(errorText, state.listError ? `Couldn’t load chats. ${asSentence(state.listError)}` : '');
       note.hidden = items.length > 0 || !!state.listError;
       setText(
         note,
-        state.list === null ? 'Reading the conversations…' : 'No conversations yet. Your first message starts one.',
+        state.list === null ? 'Loading chats…' : 'No chats yet. Ask a question or describe a change to get started.',
       );
       if (state.openId === null) newBtn.setAttribute('aria-current', 'true');
       else newBtn.removeAttribute('aria-current');

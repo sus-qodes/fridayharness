@@ -438,9 +438,9 @@ export function managedHostInventory(): AgentHost[] {
       supported: Boolean(claude?.version && compareVersions(claude.version, SPAWN_MIN) >= 0),
       path: claude?.binary ?? null,
       reason: !claude
-        ? 'Claude Code was not found on this computer: install it, then check again'
+        ? 'Claude Code was not found on this computer. Install it, then refresh'
         : claude.version && compareVersions(claude.version, SPAWN_MIN) < 0
-          ? `Friday needs Claude Code ${SPAWN_MIN} or newer to start agents; this is ${claude.version}`
+          ? `Friday needs Claude Code ${SPAWN_MIN} or newer to start agents. This is ${claude.version}`
           : null,
       ...(claude ? { sign_in: claudeSignIn() } : {}),
     },
@@ -472,7 +472,7 @@ export function managedHostInventory(): AgentHost[] {
       reason: !gemini.command
         ? (gemini.problem ?? 'Gemini CLI was not found')
         : gemini.version && geminiVersionCompare(gemini.version, GEMINI_MIN) < 0
-          ? `spawn mode needs Gemini CLI ${GEMINI_MIN} or newer; this is ${gemini.version}`
+          ? `Friday needs Gemini CLI ${GEMINI_MIN} or newer to start agents. This is ${gemini.version}`
           : null,
     },
     // Found from its install folders by its executable; `agy --version` only, no sign-in, no model call.
@@ -485,9 +485,9 @@ export function managedHostInventory(): AgentHost[] {
       ...(agy && agyReady ? { sign_in: agyList?.length ? 'signed_in' : 'unknown' } : {}),
       ...(agyList?.length ? { models: agyList } : {}),
       reason: !agy
-        ? 'the Antigravity CLI (agy) was not found on this computer: install it and sign in once by running agy, then check again'
+        ? 'the Antigravity CLI (agy) was not found on this computer. Install it and sign in once by running agy, then refresh'
         : !agy.version || agyVersionCompare(agy.version, AGY_SPAWN_MIN) < 0
-          ? `Friday starts Antigravity CLI ${AGY_SPAWN_MIN} or newer; this is ${agy.version ?? 'a version Friday could not read'} (agy update)`
+          ? `Friday needs Antigravity CLI ${AGY_SPAWN_MIN} or newer to start agents. This is ${agy.version ?? 'a version Friday couldn’t read'} (agy update)`
           : null,
     },
   ];

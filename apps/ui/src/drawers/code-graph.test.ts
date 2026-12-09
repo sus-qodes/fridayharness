@@ -150,7 +150,7 @@ describe('the code graph drawer', () => {
     expect(panel?.textContent).toContain('backend/src/checkout.ts');
     expect(panel?.textContent).toContain('Imports (1)');
     expect(panel?.textContent).toContain('Imported by (1)');
-    expect(panel?.textContent).toContain('A file these tasks may change');
+    expect(panel?.textContent).toContain('Tasks that can change this file');
     expect(panel?.textContent).toContain(`Checkout ${IMG}`);
     expect(drawer.el.querySelector('img')).toBeNull();
     buttonNamed(drawer.el, 'Open in VS Code')?.click();
@@ -178,7 +178,7 @@ describe('the code graph drawer', () => {
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
     );
     await settle();
-    buttonNamed(drawer.el, 'Centre here')?.click();
+    buttonNamed(drawer.el, 'Center here')?.click();
     await settle();
     expect(node(drawer.el, 'shared/src/types.ts')?.getAttribute('class')).toContain('dr-g-role-center');
     drawer.destroy();
@@ -213,7 +213,7 @@ describe('the code graph drawer', () => {
     // Not an error (2026-11-18): the file is not in the project folder's graph, and that is said.
     expect(drawer.el.querySelector('.dr-error')).toBeNull();
     expect(drawer.el.textContent).toContain('Nothing to show for missing.ts yet');
-    expect(drawer.el.textContent).toContain('appears once the goal is landed');
+    expect(drawer.el.textContent).toContain('A task’s changes appear after its goal is merged.');
     expect(drawer.el.textContent).not.toContain('COS-');
     buttonNamed(drawer.el, 'Show')?.click();
     input.value = `.\\shared\\src\\api.ts`;
@@ -253,7 +253,7 @@ describe('the code graph drawer', () => {
     await settle();
     expect(ctx.store.select('ui').indexing).toBe(false);
     expect(reindex.disabled).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'The code graph was rebuilt' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'Code graph rebuilt' });
     expect(ctx.transport.to('GET', '/graph/query').length).toBeGreaterThan(before);
     drawer.destroy();
   });

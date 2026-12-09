@@ -119,7 +119,7 @@ describe('project policy and trust', () => {
       new_string: 'b',
     });
     expect(denied).toMatchObject({ decision: 'deny' });
-    expect(denied.reason).toContain("project's policy");
+    expect(denied.reason).toContain('project’s policy');
     expect(await edit('backend/a.ts')).toBe('deny');
 
     // Trusting shows what loosens first, and applies only with --yes.

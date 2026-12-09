@@ -100,7 +100,7 @@ export function errorOf(e: unknown): ApiError | OfflineError {
   if (isCommandError(e)) {
     if (e.status === 0) {
       const message = (e.body as { error?: { message?: unknown } } | null)?.error?.message;
-      return new OfflineError(typeof message === 'string' ? message : 'Friday is not reachable');
+      return new OfflineError(typeof message === 'string' ? message : 'Friday isn’t running');
     }
     return errorFrom(e.status, e.body);
   }
@@ -119,7 +119,7 @@ const STREAM_PATH = /^\/api\/v1\/projects\/[^/?]+\/events\/stream\?since=(\d+)$/
 function withSignal<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return call;
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new OfflineError('the request was cancelled'));
+    const onAbort = () => reject(new OfflineError('the request was canceled'));
     if (signal.aborted) {
       onAbort();
       return;
@@ -150,7 +150,7 @@ export class TauriTransport implements Transport {
   }
 
   async request<T>(method: 'GET' | 'POST', path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
-    if (opts.signal?.aborted) throw new OfflineError('the request was cancelled');
+    if (opts.signal?.aborted) throw new OfflineError('the request was canceled');
     const core = await this.#core();
     const call = needsConfirmation(method, path, body)
       ? core.invoke<T>('confirm_and_send', { method, path, body: body ?? null })

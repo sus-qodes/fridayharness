@@ -411,7 +411,7 @@ describe('m3_challenger_6: Adversarial Stress & Verification Harness', () => {
 
         expect(outer).not.toMatch(legacyRegex);
         expect(m.el.dataset.mascot).toBe('friday');
-        expect(m.el.getAttribute('aria-label')).toMatch(/^Friday Mascot \(/);
+        expect(m.el.getAttribute('aria-label')).toMatch(/^Friday mascot \(/);
       }
     });
   });

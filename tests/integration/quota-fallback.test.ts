@@ -172,7 +172,7 @@ describe('the pair frozen on a run', () => {
     expect(first?.quota_fallback).toMatchObject({ kind: 'route', connection: 'claude-code' });
     expect(CLAUDE_MODELS).toContain((first?.quota_fallback as { model?: string } | undefined)?.model);
 
-    // "Wait for primary" for this kind of task: the next run keeps a wait.
+    // "Wait for primary" for this type of task: the next run keeps a wait.
     setWorkerPreference(
       String(dry.role),
       { model: null, effort: null, fallback: { mode: 'wait' } },
@@ -193,7 +193,7 @@ describe('the pair frozen on a run', () => {
     await start(td, cx, id, 'cx-1');
     const frozen = decisions(td, id)[0]?.quota_fallback;
     expect(frozen).toMatchObject({ kind: 'none' });
-    expect((frozen as { reason: string }).reason).toBe('Only Codex can run this kind of task now.');
+    expect((frozen as { reason: string }).reason).toBe('Only Codex can run this type of task now.');
   }, 120_000);
 });
 
@@ -332,8 +332,8 @@ describe('a quota in the middle of a task', () => {
     expect(taskOf(td, id)).toMatchObject({ status: 'WAITING', waiting_reason: 'agent_error' });
     const board = await boardOf(td, id);
     expect(board.code).toBe('quota_wait');
-    expect(board.why).toMatch(/^Waiting for Codex: back at /);
-    expect(board.why).toMatch(/\d{1,2}:\d{2} [ap]m$/);
+    expect(board.why).toMatch(/^Waiting for Codex\. Its usage limit resets at /);
+    expect(board.why).toMatch(/\d{1,2}:\d{2} [ap]m\.$/);
 
     // Half way to the reset nothing moves, and the free fallback is not used.
     clock.advance(HOUR / 2);
@@ -475,12 +475,14 @@ describe('a task held after a quota (review of 2026-12-05)', () => {
     const asked = questions(td, id);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ status: 'pending', options: ['Choose another worker', 'Wait'] });
-    expect(asked[0]?.question).toContain('Claude Code was to continue this task. Claude Code reached its quota too');
+    expect(asked[0]?.question).toContain(
+      'Claude Code was to continue this task. Claude Code reached its usage limit too',
+    );
     expect(asked[0]?.details).toMatchObject({ reason: 'quota_exhausted', host: 'codex' });
     // One question, and nobody takes the task by itself while it is open.
     expect(mine(await td.daemon.recovery.sweep(), id)).toEqual([]);
     expect(questions(td, id)).toHaveLength(1);
-    expect(td.daemon.routing.fitFor(taskOf(td, id), gen.agentId)?.blocked).toContain('It waits for your answer');
+    expect(td.daemon.routing.fitFor(taskOf(td, id), gen.agentId)?.blocked).toContain('It needs your answer');
     expect(td.daemon.state.q.runs(id).filter((r) => r.status !== 'DECLINED')).toHaveLength(1);
     expect(starts(gen).filter((m) => (m.params as TaskStartParams).task_id === id)).toEqual([]);
 
@@ -520,7 +522,7 @@ describe('a task held after a quota (review of 2026-12-05)', () => {
     );
     expect(taskOf(td, id).status).toBe('READY');
     expect(await td.daemon.recovery.sweep()).toEqual([`${id}: quota question`]);
-    expect(questions(td, id)[0]?.question).toContain('Claude Code was given this task and did not start it.');
+    expect(questions(td, id)[0]?.question).toContain('Claude Code was assigned this task and didn’t start it.');
     expect(await td.daemon.recovery.sweep()).toEqual([]);
     expect(questions(td, id)).toHaveLength(1);
     expect(starts(cc).filter((m) => (m.params as TaskStartParams).task_id === id)).toHaveLength(1);
@@ -546,7 +548,7 @@ describe('a task held after a quota (review of 2026-12-05)', () => {
     expect(await td.daemon.recovery.sweep()).toEqual([]);
     expect(taskOf(td, id)).toMatchObject({ status: 'READY', reserved_for_agent_key: 'gen-1', reserved_by: 'human' });
     expect(starts(cc).filter((m) => (m.params as TaskStartParams).task_id === id)).toEqual([]);
-    expect((await boardOf(td, id)).why).not.toContain('taking it over');
+    expect((await boardOf(td, id)).why).not.toContain('is continuing this task');
     // It runs where its person put it.
     await td.operator.post(P(td, `/tasks/${third}/cancel`), { reason: 'not needed' });
     await until(
@@ -748,7 +750,7 @@ describe('the quota pools of this PC', () => {
     expect(dry).toMatchObject({ blocked: false, selected_harness: 'claude-code' });
     expect(dry.excluded.some((x) => x.reason.includes('quota.exhausted'))).toBe(true);
     const fit = two.daemon.routing.fitFor(two.daemon.state.q.task(pid(two), t.task_id), cx2.agentId);
-    expect(fit?.blocked).toMatch(/^Codex reached its quota on this PC, and is back at /);
+    expect(fit?.blocked).toMatch(/^Codex reached its usage limit on this computer, and is back at /);
 
     // After the reset the entry counts for nothing, and Codex takes work there again.
     clock.advance(HOUR + 1000);
@@ -784,7 +786,7 @@ describe('the quota pools of this PC', () => {
     const until2 = new Date(clock.nowMs() + HOUR).toISOString();
     const blockedThere = () =>
       two.daemon.routing.fitFor(two.daemon.state.q.task(pid(two), t.task_id), cx2.agentId)?.blocked;
-    expect(blockedThere()).toMatch(/^Codex reached its quota on this PC/);
+    expect(blockedThere()).toMatch(/^Codex reached its usage limit on this computer/);
 
     // The second project has no failed record of its own, and still says Codex is out, with its time.
     expect(two.daemon.state.q.readinessEvidence(pid(two), { host: 'codex' }).some((e) => e.status === 'failed')).toBe(
@@ -796,7 +798,7 @@ describe('the quota pools of this PC', () => {
       blocking: { stage: 'benched', status: 'failed' },
       bench_until: until2,
     });
-    expect(report?.assessments[0]?.reason).toMatch(/^Codex reached its quota on this PC, and is back at /);
+    expect(report?.assessments[0]?.reason).toMatch(/^Codex reached its usage limit on this computer, and is back at /);
     const board = await two.operator.get<UiSnapshot>(two.operator.projectPath('/ui/snapshot'));
     expect(board.host_blocks).toEqual([
       expect.objectContaining({ host: 'codex', model: null, kind: 'benched', until: until2 }),
@@ -884,7 +886,7 @@ describe('the quota test switch', () => {
     expect(again).toEqual([`${id}: quota question`]);
     expect(questions(td, id)[0]).toMatchObject({ status: 'pending', options: ['Choose another worker', 'Wait'] });
     expect(questions(td, id)[0]?.details).toMatchObject({ simulated: true });
-    expect(questions(td, id)[0]?.question).toMatch(/^Simulated: Claude Code reached its quota/);
+    expect(questions(td, id)[0]?.question).toMatch(/^Simulated: Claude Code reached its usage limit/);
 
     // A simulated quota stays in this project: nothing is written for the other projects of the PC.
     expect(existsSync(poolsFile())).toBe(false);

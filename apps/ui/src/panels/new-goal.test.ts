@@ -51,8 +51,8 @@ describe('new goal enabling rules', () => {
     );
     expect(off.canPlan).toBe(false);
     expect(off.valid).toBe(true);
-    expect(off.plannerText).toBe('Friday cannot write plans yet: store your API key.');
-    expect(goalFormState(form('Add billing'), null).plannerText).toMatch(/not running/);
+    expect(off.plannerText).toBe('Planning is off. To turn it on, store your API key.');
+    expect(goalFormState(form('Add billing'), null).plannerText).toMatch(/isn’t running/);
     expect(goalFormState(form('ab'), brain()).canPlan).toBe(false);
   });
 
@@ -60,14 +60,14 @@ describe('new goal enabling rules', () => {
     const text = (b: Partial<BrainStatusView>) =>
       goalFormState(form('Add billing'), brain({ planner_available: false, ...b })).plannerText;
     expect(text({ approved_here: false })).toBe(
-      'Friday cannot write plans yet: allow planning to spend on this computer.',
+      'Planning is off. To turn it on, allow planning to spend on this computer.',
     );
-    expect(text({ allow_remote: false })).toBe('Friday cannot write plans yet: allow it for this project.');
+    expect(text({ allow_remote: false })).toBe('Planning is off. To turn it on, allow planning for this project.');
     expect(text({ key: 'missing', approved_here: false, allow_remote: false })).toMatch(
-      /store your API key; allow planning to spend on this computer; allow it for this project/,
+      /store your API key, allow planning to spend on this computer and allow planning for this project/,
     );
     expect(text({ remote: false, reason: 'the provider "none" cannot plan' })).toBe(
-      'Friday cannot write plans: the provider "none" cannot plan.',
+      'Planning isn’t available. The provider "none" cannot plan.',
     );
   });
 
@@ -88,7 +88,7 @@ describe('new goal enabling rules', () => {
       }),
     );
     expect(fresh.plannerText).toBe(
-      'Friday cannot write plans yet: choose who writes your plans (Claude Code, Codex, Antigravity, a key of your own, or a model on this computer).',
+      'Planning is off. To turn it on, choose a planning provider (Claude Code, Codex, Antigravity, your own API key, or a model on this computer).',
     );
     // A person who chose one is told its own next step, as before.
     const chosen = goalFormState(
@@ -100,7 +100,7 @@ describe('new goal enabling rules', () => {
         choice: { here: 'anthropic', project: 'anthropic', wanted: 'anthropic' },
       }),
     );
-    expect(chosen.plannerText).toBe('Friday cannot write plans yet: store your API key.');
+    expect(chosen.plannerText).toBe('Planning is off. To turn it on, store your API key.');
   });
 
   it('limits constraints and outcomes and drops empty lines from the body', () => {
@@ -123,11 +123,11 @@ describe('new goal modal', () => {
     const ctx = makeContext({ snapshot: makeSnapshot({ brain: brain({ planner_available: false, key: 'missing' }) }) });
     const m = newGoalModal(ctx, { kind: 'new-goal' }, () => undefined);
     type(m.el.querySelector('textarea') as HTMLTextAreaElement, 'Add billing');
-    expect(buttonBy(m.el, 'Let Friday plan').disabled).toBe(true);
-    expect(buttonBy(m.el, 'Write the plan myself').disabled).toBe(false);
+    expect(buttonBy(m.el, 'Plan with Friday').disabled).toBe(true);
+    expect(buttonBy(m.el, 'Write plan').disabled).toBe(false);
     expect(m.el.textContent).toContain('store your API key');
     expect(m.el.textContent).toContain('You can always write the plan yourself');
-    buttonBy(m.el, 'Settings → Planner').click();
+    buttonBy(m.el, 'Settings > Planning').click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'planner', drawer: null });
     m.destroy();
   });
@@ -138,7 +138,7 @@ describe('new goal modal', () => {
     const m = newGoalModal(ctx, { kind: 'new-goal' }, () => {
       closed += 1;
     });
-    const plan = buttonBy(m.el, 'Let Friday plan');
+    const plan = buttonBy(m.el, 'Plan with Friday');
     expect(plan.disabled).toBe(true);
     type(m.el.querySelector('textarea') as HTMLTextAreaElement, 'Add billing');
     buttonBy(m.el, 'Add constraint').click();
@@ -165,7 +165,7 @@ describe('new goal modal', () => {
     const ctx = makeContext({ answers: { 'POST /goals': goal } });
     const m = newGoalModal(ctx, { kind: 'new-goal' }, () => undefined);
     type(m.el.querySelector('textarea') as HTMLTextAreaElement, `Fix ${HOSTILE}`);
-    buttonBy(m.el, 'Write the plan myself').click();
+    buttonBy(m.el, 'Write plan').click();
     await flush();
     expect(ctx.transport.to('POST', '/goals')[0]?.body).toMatchObject({ plan: false });
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: 'goal_new', mode: 'first' });
@@ -186,11 +186,11 @@ describe('new goal modal', () => {
       closed = true;
     });
     type(m.el.querySelector('textarea') as HTMLTextAreaElement, 'Add billing');
-    buttonBy(m.el, 'Write the plan myself').click();
+    buttonBy(m.el, 'Write plan').click();
     await flush();
     expect(closed).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Create the goal' });
-    expect(buttonBy(m.el, 'Write the plan myself').disabled).toBe(false);
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t create the goal' });
+    expect(buttonBy(m.el, 'Write plan').disabled).toBe(false);
     m.destroy();
   });
 });
@@ -198,8 +198,8 @@ describe('new goal modal', () => {
 describe('a question, or one task, from the dialog (2026-11-18)', () => {
   it('offers both without a planner, and sends each as its own mode, with no plan editor', async () => {
     for (const [label, mode, toast] of [
-      ['Just answer this', 'ask', 'Asked: the answer appears here when it is ready'],
-      ['Do it now, one agent', 'do', 'Started: one agent takes it now'],
+      ['Ask', 'ask', 'Question sent. The answer appears here when it’s ready.'],
+      ['Do now', 'do', 'Task started. One agent is taking it now.'],
     ] as const) {
       const ctx = makeContext({
         snapshot: makeSnapshot({ brain: brain({ planner_available: false, key: 'missing' }) }),

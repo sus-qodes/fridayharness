@@ -9,8 +9,10 @@ describe('a setup’s health check, in words', () => {
       text: 'Ready. Friday checks what Claude Code does before it happens.',
     });
     expect(achievedWords('L1 degraded', 'Claude Code')?.tone).toBe('warn');
-    expect(achievedWords('L1 unverified', 'Antigravity')?.text).toContain('marks its work “Unverified”');
-    expect(achievedWords('L0 observed', 'Antigravity')?.text).toContain('can only watch Antigravity');
+    expect(achievedWords('L1 unverified', 'Antigravity')?.text).toContain('Friday shows “Enforcement not confirmed”');
+    expect(achievedWords('L0 observed', 'Antigravity')?.text).toContain(
+      'monitoring only. Friday can’t stop an action of Antigravity',
+    );
     expect(achievedWords('not attached', 'Claude Code')).toMatchObject({ tone: 'danger' });
     expect(achievedWords(' NOT ATTACHED ', 'Claude Code')?.text).toContain('Not connected yet');
     // A result this page does not know is shown as it is, never dropped.
@@ -21,20 +23,20 @@ describe('a setup’s health check, in words', () => {
 
   it('turns the check’s terminal commands into what the dialog offers', () => {
     expect(fixWords('re-run "friday harness config claude-code"', 'Claude Code')).toBe(
-      'Apply this setup again: Preview, then Apply.',
+      'Apply this setup again. Select Preview, then Apply.',
     );
     expect(fixWords('re-run "friday harness config antigravity"', 'Antigravity')).toBe(
-      'Apply this setup again: Preview, then Apply.',
+      'Apply this setup again. Select Preview, then Apply.',
     );
-    expect(fixWords('run "friday run"', 'Claude Code')).toBe('Start Friday again, then Preview.');
-    expect(fixWords('restart with "friday run"', 'Claude Code')).toBe('Start Friday again, then Preview.');
+    expect(fixWords('run "friday run"', 'Claude Code')).toBe('Start Friday again, then select Preview.');
+    expect(fixWords('restart with "friday run"', 'Claude Code')).toBe('Start Friday again, then select Preview.');
     expect(fixWords('run "pnpm build" in the Friday repository, then "friday setup"', 'Claude Code')).toBe(
-      'Friday is not completely installed on this computer: install it again.',
+      'Friday isn’t completely installed on this computer. Install it again.',
     );
     expect(fixWords('install Claude Code, or set CLAUDE_CODE_BIN', 'Claude Code')).toBe(
-      'Install Claude Code, then Preview again.',
+      'Install Claude Code, then select Preview again.',
     );
-    expect(fixWords('update Claude Code', 'Claude Code')).toBe('Update Claude Code, then Preview again.');
+    expect(fixWords('update Claude Code', 'Claude Code')).toBe('Update Claude Code, then select Preview again.');
     expect(
       fixWords(
         'open Claude Code here once and accept the trust prompt; headless runs can pass --allowedTools',
@@ -81,12 +83,12 @@ describe('a setup’s health check, in words', () => {
     const items = Array.from(el.querySelectorAll('.pn-checks-attention > li'));
     expect(items.map((li) => li.getAttribute('title'))).toEqual(['cc.daemon', 'cc.old', 'cc.skill', 'cc.silent']);
     expect(items[0]?.textContent).toBe(
-      `Needs fixingthe daemon is not running ${HOSTILE}What to do: Start Friday again, then Preview.`,
+      `Needs fixingthe daemon is not running ${HOSTILE}What to do: Start Friday again, then select Preview.`,
     );
     expect(items[1]?.textContent).toBe('Needs fixingan older answer keeps its detail');
-    expect(items[3]?.textContent).toBe('Worth a lookThis check gave no detail.');
+    expect(items[3]?.textContent).toBe('WarningThis check gave no details.');
     expect(el.querySelector('img')).toBeNull();
-    expect(el.querySelector('details.pn-checks-passed summary')?.textContent).toBe('1 check with nothing to do');
+    expect(el.querySelector('details.pn-checks-passed summary')?.textContent).toBe('1 check with no action needed');
     expect(el.textContent).not.toContain('cc.');
   });
 
@@ -101,10 +103,10 @@ describe('a setup’s health check, in words', () => {
     const empty = setupChecksView({ achieved: 'L1 enforcing', checks: [] }, 'Claude Code');
     expect(empty.textContent).not.toContain('Nothing needs attention.');
     expect(empty.querySelector('details')).toBeNull();
-    expect(setupChecksView(null, 'Claude Code').textContent).toBe('Friday could not check the setup.');
-    expect(setupChecksView(undefined, 'Claude Code').textContent).toBe('Friday could not check the setup.');
+    expect(setupChecksView(null, 'Claude Code').textContent).toBe('Friday couldn’t check the setup.');
+    expect(setupChecksView(undefined, 'Claude Code').textContent).toBe('Friday couldn’t check the setup.');
     const failed = setupChecksView({ error: `timed out ${HOSTILE}` }, 'Claude Code');
-    expect(failed.textContent).toBe(`Friday could not check the setup: timed out ${HOSTILE}`);
+    expect(failed.textContent).toBe(`Friday couldn’t check the setup. Timed out ${HOSTILE}.`);
     expect(failed.querySelector('img')).toBeNull();
   });
 });

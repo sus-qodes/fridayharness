@@ -31,29 +31,30 @@ export interface StatusLook {
 
 /**
  * One set of words for where a task stands, the same on every screen (2026-11-19, the trial's
- * U4/U12: "Ready for verification", "Rework", "Agent lost", "claimed" were Friday's own terms).
- * Not started → Starting → Working → (Needs you) → Done, to be checked → Checking → Done; or
- * Checks failed → Being redone; Agent stopped when its session ended midway.
+ * U4/U12: "Ready for verification", "Rework", "Agent lost", "claimed" were Friday's own terms; the
+ * words of docs/WORDING.md since 2026-12-09). Planned → Queued → Starting → Running → (Needs input)
+ * → Ready for review → Checking → Done; or Checks failed → Retrying; Interrupted when its session
+ * ended midway.
  */
 export const TASK_STATUS: Record<TaskStatus, StatusLook> = {
-  PROPOSED: { label: 'Not started', color: 'var(--status-proposed)', short: 'not started', terminal: false },
-  READY: { label: 'Not started', color: 'var(--status-ready)', short: 'not started', terminal: false },
+  PROPOSED: { label: 'Planned', color: 'var(--status-proposed)', short: 'planned', terminal: false },
+  READY: { label: 'Queued', color: 'var(--status-ready)', short: 'queued', terminal: false },
   ASSIGNED: { label: 'Starting', color: 'var(--status-assigned)', short: 'starting', terminal: false },
-  RUNNING: { label: 'Working', color: 'var(--status-running)', short: 'working', terminal: false },
+  RUNNING: { label: 'Running', color: 'var(--status-running)', short: 'running', terminal: false },
   WAITING: { label: 'Waiting', color: 'var(--status-waiting)', short: 'waiting', terminal: false },
   READY_FOR_VERIFICATION: {
-    label: 'Done, to be checked',
+    label: 'Ready for review',
     color: 'var(--status-claimed)',
-    short: 'to check',
+    short: 'review',
     terminal: false,
   },
   VERIFYING: { label: 'Checking', color: 'var(--status-verifying)', short: 'checking', terminal: false },
   COMPLETED: { label: 'Done', color: 'var(--status-completed)', short: 'done', terminal: true },
   FAILED: { label: 'Checks failed', color: 'var(--status-failed)', short: 'failed', terminal: false },
-  REWORK: { label: 'Being redone', color: 'var(--status-rework)', short: 'redo', terminal: false },
-  HARNESS_LOST: { label: 'Agent stopped', color: 'var(--status-lost)', short: 'stopped', terminal: false },
-  CANCELLED: { label: 'Cancelled', color: 'var(--status-cancelled)', short: 'cancelled', terminal: true },
-  ABANDONED: { label: 'Given up', color: 'var(--status-cancelled)', short: 'given up', terminal: true },
+  REWORK: { label: 'Retrying', color: 'var(--status-rework)', short: 'retrying', terminal: false },
+  HARNESS_LOST: { label: 'Interrupted', color: 'var(--status-lost)', short: 'interrupted', terminal: false },
+  CANCELLED: { label: 'Canceled', color: 'var(--status-cancelled)', short: 'canceled', terminal: true },
+  ABANDONED: { label: 'Failed', color: 'var(--status-cancelled)', short: 'failed', terminal: true },
 };
 
 /** A goal's status in words (2026-11-19). */
@@ -61,25 +62,26 @@ export const GOAL_WORDS: Record<string, string> = {
   OPEN: 'Not started',
   ACTIVE: 'In progress',
   COMPLETED: 'Done',
-  CANCELLED: 'Cancelled',
+  CANCELLED: 'Canceled',
 };
 
 /** The checks of a task, or one check, in words (2026-11-19). */
 export const CHECK_WORDS: Record<string, string> = {
   NOT_REQUESTED: 'Not run',
-  QUEUED: 'Waiting to run',
+  QUEUED: 'Queued',
   RUNNING: 'Running',
   PASSED: 'Passed',
   FAILED: 'Failed',
-  BLOCKED: 'Could not run',
-  CANCELLED: 'Stopped',
+  BLOCKED: 'Error',
+  CANCELLED: 'Canceled',
+  SKIPPED: 'Skipped',
 };
 
 /** Bringing a task's work into its goal, in words (2026-11-19: "integrated", "conflicted"). */
 export const MERGE_WORDS: Record<string, string> = {
-  integrated: 'Merged into the goal',
-  conflicted: 'Clashes with other work',
-  failed: 'Could not merge',
+  integrated: 'Merged into goal branch',
+  conflicted: 'Merge conflict',
+  failed: 'Merge failed',
   not_needed: 'Nothing to merge',
 };
 
@@ -94,9 +96,14 @@ export function wordsFor(table: Record<string, string>, value: string): string {
   );
 }
 
-/** A task's status in words, with "Needs you" for one that waits for the person. */
+/**
+ * A task's status in words (docs/WORDING.md): "Needs input" for one that waits for the person,
+ * "Blocked" for one whose agent hit an error.
+ */
 export function statusWords(task: Pick<SnapshotTask, 'status' | 'waiting_reason'>): string {
-  return waitsForHuman(task) ? 'Needs you' : statusLook(task.status).label;
+  if (waitsForHuman(task)) return 'Needs input';
+  if (task.status === 'WAITING' && task.waiting_reason === 'agent_error') return 'Blocked';
+  return statusLook(task.status).label;
 }
 
 export function statusLook(status: string): StatusLook {
@@ -111,20 +118,20 @@ export function statusLook(status: string): StatusLook {
 }
 
 export const WAITING_REASON: Record<string, string> = {
-  blocked: 'the agent is stuck',
-  context_required: 'the agent needs more to go on',
-  human_approval: 'waits for your permission',
-  dependency_wait: 'waits for another task',
+  blocked: 'the agent needs your help',
+  context_required: 'the agent needs more context',
+  human_approval: 'needs your approval',
+  dependency_wait: 'waiting for another task',
   agent_error: 'the agent hit an error',
 };
 
 export const TASK_KIND: Record<string, { label: string; color: `var(--${string})` }> = {
-  implementation: { label: 'impl', color: 'var(--color-blue)' },
-  verification: { label: 'verify', color: 'var(--color-emerald)' },
-  review: { label: 'review', color: 'var(--color-violet)' },
-  research: { label: 'research', color: 'var(--color-indigo)' },
-  docs: { label: 'docs', color: 'var(--color-cyan)' },
-  chore: { label: 'chore', color: 'var(--color-slate-400)' },
+  implementation: { label: 'Implementation', color: 'var(--color-blue)' },
+  verification: { label: 'Verification', color: 'var(--color-emerald)' },
+  review: { label: 'Review', color: 'var(--color-violet)' },
+  research: { label: 'Research', color: 'var(--color-indigo)' },
+  docs: { label: 'Docs', color: 'var(--color-cyan)' },
+  chore: { label: 'Chore', color: 'var(--color-slate-400)' },
 };
 
 export const PRIORITY: Record<string, { label: string; rank: number }> = {
@@ -140,16 +147,16 @@ export const RISK: Record<string, { label: string; color: `var(--${string})` }> 
   high: { label: 'High risk', color: 'var(--color-crimson)' },
 };
 
-export type EnforcementWord = 'Checked by Friday' | 'Friday watches only' | 'Checks not confirmed';
+export type EnforcementWord = 'Permissions enforced' | 'Monitoring only' | 'Enforcement not confirmed';
 
 export type EnforcementTone = 'good' | 'info' | 'warn' | 'muted' | 'strong';
 
 /**
  * How far Friday holds an agent's actions, in a person's words (2026-11-18; they were the codes
  * "Enforced", "Reported", "Watched" and "Unverified", which a person in the trial could not read).
- * *Checked by Friday*: Friday's hooks decide each action before it happens (L1 enforcing, or an
- * isolated L2 profile). *Friday watches only*: Friday sees what it did but cannot stop an action
- * (L1 reported, or L0). *Checks not confirmed*: an L1 session whose hooks Friday has not seen work.
+ * *Permissions enforced*: Friday's hooks decide each action before it happens (L1 enforcing, or an
+ * isolated L2 profile). *Monitoring only*: Friday sees what it did but cannot stop an action
+ * (L1 reported, or L0). *Enforcement not confirmed*: an L1 session whose hooks Friday has not seen work.
  * The level and what it rests on stay in the tooltip, for whoever looks for them.
  */
 export function enforcementWords(
@@ -162,24 +169,25 @@ export function enforcementWords(
   let say: string;
   let detail: string;
   if (level === 'L2' || (level === 'L1' && status === 'enforcing')) {
-    label = 'Checked by Friday';
+    label = 'Permissions enforced';
     tone = level === 'L2' ? 'strong' : 'good';
-    say = 'Friday checks each action of this agent before it happens, and can stop it.';
+    say = 'Friday checks each of this agent’s actions before it happens and can block it.';
     detail = status ?? 'isolated';
   } else if (level === 'L1' && status === 'reported') {
-    label = 'Friday watches only';
+    label = 'Monitoring only';
     tone = 'info';
-    say = "This agent's app tells Friday what it did, but Friday cannot stop an action before it happens.";
+    say = 'This agent’s app reports what it did, but Friday can’t block an action before it happens.';
     detail = status;
   } else if (level === 'L1') {
-    label = 'Checks not confirmed';
+    label = 'Enforcement not confirmed';
     tone = 'warn';
-    say = 'Friday has not seen its checks work for this agent yet. If this stays, check the agent under Agents.';
+    say =
+      'Friday hasn’t confirmed that enforcement works for this agent yet. If this doesn’t change, check the agent in Agents.';
     detail = status ?? 'unverified';
   } else {
-    label = 'Friday watches only';
+    label = 'Monitoring only';
     tone = 'muted';
-    say = "Friday sees this agent's work, but does not check its actions as they happen.";
+    say = 'Friday sees what this agent does, but doesn’t check its actions as they happen.';
     detail = status ?? 'observed';
   }
   const shown = level === 'L1' || level === 'L2' ? level : 'L0';
@@ -193,10 +201,12 @@ export function waitsForHuman(task: Pick<SnapshotTask, 'status' | 'waiting_reaso
 
 /**
  * Why a READY task has not started, from the Master Brain's last delegation note: its rules write
- * "waits: …" when one holds the task back. Plain text; the caller cleans and shortens it.
+ * "waits: …" when one holds the task back. The note follows "Not started yet." as a sentence of its
+ * own. Plain text; the caller cleans and shortens it.
  */
 export function notStartedText(note: string): string {
-  return `Not started yet: ${note.replace(/^waits:\s*/i, '')}`;
+  const why = sentence(note);
+  return why ? `Not started yet. ${why}` : 'Not started yet.';
 }
 
 /**
@@ -213,7 +223,7 @@ export function hasStarted(
 
 /**
  * The board's note of a task that is not at work (`delegation_note`), as its card and its
- * inspector say it (2026-12-05). "Not started yet: …" is said only of a task that never started.
+ * inspector say it (2026-12-05). "Not started yet. …" is said only of a task that never started.
  * A task that ran and waits again (held for its tool's quota, on its way to the worker that
  * continues it, free again after its agent left) has work in its folder: its note stands by
  * itself, as the Chat says it. `note` is the cleaned text; the caller shortens the answer.
@@ -224,9 +234,7 @@ export function waitNoteText(task: Pick<SnapshotTask, 'status' | 'waits_for'>, n
   if (task.status !== 'READY' && task.status !== 'PROPOSED') return own;
   // Written to follow other words, so it starts small.
   if (task.waits_for === 'quota_wait' || started) return own.charAt(0).toUpperCase() + own.slice(1);
-  // A note of whole sentences ("Friday has no tool it may start for this: …. Turn one on ….") does
-  // not follow a colon: "Not started yet: Friday has no tool …: …" read as two colons in a row.
-  if (/[.!?]$/.test(own.trim())) return `Not started yet. ${sentence(own)}`;
+  // The note is a sentence of its own after "Not started yet.", never joined to it with a colon.
   return notStartedText(note);
 }
 
@@ -242,7 +250,7 @@ function sentence(note: string): string {
 const WORKER_WAITS: readonly string[] = ['worker_starting', 'worker_blocked', 'no_agent'];
 
 /** What is said of a worker when no task says more: nobody has to start one. */
-export const WORKER_BY_ITSELF = 'Friday starts a worker by itself when a task needs one.';
+export const WORKER_BY_ITSELF = 'Friday starts an agent automatically when a task needs one.';
 
 /**
  * What Friday is doing to get a task a worker, or why it cannot (2026-12-05), in Friday's own

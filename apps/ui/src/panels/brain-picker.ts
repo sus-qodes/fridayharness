@@ -8,7 +8,7 @@ import { CHARGED_PER_USE } from './worker-preferences.js';
  * Use the same model-first control on the PC and in project Settings. `saveLabel` names the save
  * button where saving also moves on (PC setup's "Save and continue").
  *
- * `recommended` is the pair "Use recommended brain" saves, as Friday worked it out (the tool scan's
+ * `recommended` is the pair "Use recommended model" saves, as Friday worked it out (the tool scan's
  * `recommended_brain`, the daemon's brain catalog): one rule, kept in one place (`recommendedBrain`
  * in the routing package). Nothing is worked out here, so a key that is charged per call is never
  * offered as the recommendation; with none, the button is not shown and the person chooses.
@@ -21,7 +21,7 @@ export function brainPicker(
   current: BrainChoice | null,
   save: (choice: BrainChoice) => Promise<void>,
   {
-    saveLabel = 'Save brain choice',
+    saveLabel = 'Save planning model',
     recommended = null,
   }: { saveLabel?: string; recommended?: BrainChoice | null } = {},
 ): HTMLElement {
@@ -94,7 +94,7 @@ export function brainPicker(
       ...(suggested
         ? [
             button(
-              'Use recommended brain',
+              'Use recommended model',
               () => {
                 model = suggested.model;
                 provider = suggested.provider;
@@ -122,6 +122,6 @@ export function brainPicker(
     }
   }
   drawConnection();
-  el.append(h('div', { class: 'pn-grid2' }, field('Brain model', modelSelect).el, connection), message, controls);
+  el.append(h('div', { class: 'pn-grid2' }, field('Planning model', modelSelect).el, connection), message, controls);
   return el;
 }

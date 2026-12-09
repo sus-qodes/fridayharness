@@ -35,7 +35,7 @@ describe('core commands', () => {
 
   it('names the drawers as the drawers name themselves: Project memory and Messages (review §4)', () => {
     const byId = new Map(coreCommands().map((c) => [c.id, c]));
-    expect(byId.get('memory')?.label).toBe('Project memory');
+    expect(byId.get('memory')?.label).toBe('Memory');
     expect(byId.get('inbox')?.label).toBe('Messages');
     // The old words still find them when typed.
     expect(byId.get('memory')?.keywords).toContain('memory bank');
@@ -119,14 +119,14 @@ describe('core commands', () => {
     await run(ctx, 'pause');
     expect(ctx.transport.to('POST', '/control/pause')).toHaveLength(1);
     expect(ctx.toasts.at(-1)?.text).toMatch(
-      /Friday is paused.*Friday asked 1 agent it cannot hold in place to stop.*kept/,
+      /Friday is paused.*Friday asked 1 agent it can’t hold in place to stop.*kept/,
     );
     expect(ctx.refreshes).toBe(1);
     ctx.board(makeSnapshot({ control: PAUSED, harnesses: [makeHarness({ attach_mode: 'attach' })] }));
     await run(ctx, 'resume');
     expect(ctx.transport.to('POST', '/control/resume')).toHaveLength(1);
     expect(ctx.toasts.at(-1)?.text).toBe(
-      'Friday runs again. Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.',
+      'Friday resumed. Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.',
     );
   });
 
@@ -169,7 +169,7 @@ describe('core commands', () => {
     expect(during).toBe(true);
     expect(offered).toBe(false);
     expect(ctx.store.select('ui').indexing).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'The code graph is up to date' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'Code graph rebuilt' });
   });
 
   it('clears indexing when the reindex fails', async () => {
@@ -180,7 +180,7 @@ describe('core commands', () => {
     });
     await run(ctx, 'reindex-graph');
     expect(ctx.store.select('ui').indexing).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Reindex the code graph' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t reindex the code graph' });
   });
 
   it('prunes clean worktrees and lists what was removed and kept, with reasons', async () => {
@@ -192,8 +192,8 @@ describe('core commands', () => {
     });
     await run(ctx, 'prune-worktrees');
     const t = ctx.toasts.at(-1);
-    expect(t?.text).toBe('Removed 2 finished task folders; kept 1');
-    expect(t?.detail).toBe('Removed C:/wt/a\nRemoved C:/wt/b\nKept C:/wt/c: 3 uncommitted changes');
+    expect(t?.text).toBe('Deleted 2 worktrees. Kept 1.');
+    expect(t?.detail).toBe('Deleted C:/wt/a\nDeleted C:/wt/b\nKept C:/wt/c (3 uncommitted changes)');
     expect(t?.timeoutMs).toBe(0);
   });
 
@@ -215,7 +215,7 @@ describe('pruneToast', () => {
   it('says when there was nothing to prune', () => {
     expect(pruneToast({ removed: [], kept: [] })).toEqual({
       kind: 'info',
-      text: 'No finished task folder to clean up',
+      text: 'No merged worktrees to delete',
     });
   });
 
@@ -223,7 +223,7 @@ describe('pruneToast', () => {
     const removed = Array.from({ length: 11 }, (_, i) => `C:/wt/${i}`);
     const t = pruneToast({ removed, kept: [] });
     expect(t.detail?.split('\n')).toHaveLength(9);
-    expect(t.detail).toContain('… and 3 more removed');
+    expect(t.detail).toContain('… and 3 more deleted');
     expect(t.kind).toBe('success');
     expect(t.timeoutMs).toBe(8000);
   });

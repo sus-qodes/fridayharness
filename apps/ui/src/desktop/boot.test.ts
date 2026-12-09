@@ -106,17 +106,17 @@ describe('waiting for Friday in the desktop app', () => {
     const choose = vi.fn();
     const open = vi.fn();
     const none = statusScreen({ state: 'no_project' }, null, { onChoose: choose, onOpen: open });
-    expect(none.textContent).toContain('Choose the folder of the project');
+    expect(none.textContent).toContain('Choose the project folder Friday should work on.');
     expect(none.textContent).not.toContain('--project');
     const buttons = (el: HTMLElement) => [...el.querySelectorAll('button')].map((b) => b.textContent);
-    expect(buttons(none)).toEqual(['Choose a project folder…']);
+    expect(buttons(none)).toEqual(['Open folder…']);
     none.querySelector('button')?.click();
     expect(choose).toHaveBeenCalledOnce();
     const failed = statusScreen({ state: 'failed', message: 'exit code 1: config.yaml: bad' }, () => undefined, {
       onChoose: choose,
       onOpen: open,
     });
-    expect(buttons(failed)).toEqual(['Start Friday', 'Open config.yaml', 'Open the log']);
+    expect(buttons(failed)).toEqual(['Start Friday', 'Open config.yaml', 'Open log']);
     for (const b of [...failed.querySelectorAll('button')].slice(1)) b.click();
     expect(open.mock.calls).toEqual([['config'], ['log']]);
     // Without the shell's commands (a test, an older shell) the screen is as before.
@@ -132,7 +132,7 @@ describe('waiting for Friday in the desktop app', () => {
     const root = document.createElement('div');
     const done = untilReady(shell.env, root);
     await settle();
-    const choose = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Open Folder');
+    const choose = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Open folder…');
     expect(choose).toBeTruthy();
     choose?.click();
     expect(shell.calls.some((c) => c.cmd === 'choose_project_folder')).toBe(true);
@@ -362,8 +362,8 @@ describe('Friday updated while agents work', () => {
     document.body.append(root);
     await bootDesktopStudio(root, shell.env);
     await settle();
-    const toast = [...root.querySelectorAll('.sh-toast')].find((t) => t.textContent?.includes('Friday was updated'));
-    expect(toast?.textContent).toContain('It restarts with the new one by itself once they are done');
+    const toast = [...root.querySelectorAll('.sh-toast')].find((t) => t.textContent?.includes('Friday was updated.'));
+    expect(toast?.textContent).toContain('It restarts on the new version automatically when they finish');
     const now = toast?.querySelector('.sh-toast-action') as HTMLButtonElement;
     expect(now.textContent).toBe('Restart now');
     now.click();
@@ -372,8 +372,8 @@ describe('Friday updated while agents work', () => {
     // The shell restarted it (by the button, or by itself once idle).
     shell.emit('daemon-status', { state: 'ready' });
     await settle();
-    expect(root.textContent).toContain('Friday now runs the new version');
-    expect(root.textContent).not.toContain('Friday was updated');
+    expect(root.textContent).toContain('Friday is now running the new version.');
+    expect(root.textContent).not.toContain('Friday was updated.');
   });
 
   it('is said only while the service is ready and outdated', () => {
@@ -577,7 +577,7 @@ describe('the tray line', () => {
     expect(t.state).toBe('waiting');
     // The line is the status sentence (M9k.1): what waits, by kind, not only how much.
     expect(t.countsLine).toBe(statusSentence(board, now));
-    expect(t.countsLine).toContain('1 waiting for you: 1 approval');
+    expect(t.countsLine).toContain('1 needs input (1 approval)');
     expect(trayState(makeSnapshot(), 'live', now).state).toBe('idle');
     expect(trayState(null, 'stopped', now)).toMatchObject({ state: 'error' });
     const paused = makeSnapshot({

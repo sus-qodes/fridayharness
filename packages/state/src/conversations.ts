@@ -122,7 +122,7 @@ export interface TaskReport {
  * The reply of an agent that handed in its result without a word (a summary of spaces alone is a
  * valid result): said by Friday in its place, so taking the result never fails for want of text.
  */
-const NO_WORDS = 'The agent reported without a summary.';
+const NO_WORDS = 'The agent finished without a summary.';
 
 /** The first of these that says something, trimmed. */
 function said(...texts: (string | null | undefined)[]): string | null {
@@ -346,7 +346,7 @@ export class ConversationService {
       if (message?.status === 'cancelled') {
         throw new FridayError(
           'invalid_request',
-          'that message was taken back, so nothing can be asked about it. Say what you want in a new message',
+          'That message was taken back, so nothing can be asked about it. Say what you want in a new message.',
           { from_turn: req.from_turn },
         );
       }

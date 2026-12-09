@@ -219,7 +219,7 @@ describe('editing config.yaml from the interface, as a careful person would', ()
           td.operator.post(td.operator.projectPath('/config/settings'), {
             set: { 'verification.auto_on_completion': true },
           }),
-        ).rejects.toThrow(/could not be written.*nothing was changed/s);
+        ).rejects.toThrow(/couldn’t be written.*Nothing was changed/s);
         expect(readFileSync(file, 'utf8')).toBe(before);
         expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
         expect(
@@ -290,7 +290,7 @@ describe('what Settings sets besides (2026-11-17)', () => {
     expect((await td.operator.post<Checks>(P('/config/checks'), { add: ['tests'] })).added).toEqual([]);
     const held = readFileSync(file, 'utf8');
     await expect(td.operator.post(P('/config/checks'), { add: ['deploy'] })).rejects.toThrow(
-      /not a check Friday found in this project's package.json/,
+      /isn’t a check Friday found in this project’s package.json/,
     );
     await expect(td.operator.post(P('/config/checks'), { add: ['lint', 'deploy'] })).rejects.toThrow();
     expect(readFileSync(file, 'utf8')).toBe(held);

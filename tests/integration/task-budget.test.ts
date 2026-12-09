@@ -148,7 +148,7 @@ describe('the spending cap per task (plan M11.5)', () => {
     expect(assessment.errors).toEqual({
       total: 1,
       same_as_last: 1,
-      last: "budget_exceeded: attempt 1 reported $0.0123, at or above the task's spending cap of $0.01 (routing.task_budget_usd)",
+      last: 'budget_exceeded: attempt 1 reported $0.0123, at or above the task’s spending limit of $0.01 (routing.task_budget_usd)',
     });
     expect(assessment.options.find((o) => o.action === 'reassign')).toMatchObject({
       available: true,

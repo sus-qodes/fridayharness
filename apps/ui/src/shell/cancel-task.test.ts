@@ -44,27 +44,27 @@ describe('cancelling a task', () => {
     ctx.confirmAnswer = true;
     expect(await cancelTask(ctx, { task_id: 'ci', summary: 'Set up CI' }, { reason: 'not needed' })).toBe(true);
     expect(sent(ctx, 'ci')).toEqual([{ reason: 'not needed' }]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task cancelled' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task canceled' });
     expect(ctx.refreshes).toBe(1);
   });
 
   it('first asks what becomes of the tasks that wait for it, naming them, then confirms with that choice', async () => {
     const ctx = makeContext({ snapshot: board() });
     expect(await cancelTask(ctx, api)).toBe(true);
-    expect(ctx.confirms.map((c) => c.title)).toEqual(['2 other tasks wait for this one', 'Cancel this task?']);
+    expect(ctx.confirms.map((c) => c.title)).toEqual(['Cancel 2 dependent tasks too?', 'Cancel this task?']);
     const first = [ctx.confirms[0]?.body].flat();
     expect(first).toContain(`• Build the page ${HOSTILE}`);
     expect(first).toContain('• Write the docs');
     expect(first.join(' ')).toContain('can never start');
-    expect(ctx.confirms[0]).toMatchObject({ confirmLabel: 'Cancel them too', cancelLabel: 'Keep them' });
-    expect([ctx.confirms[1]?.body].flat().join(' ')).toContain('2 tasks that depend on it are cancelled too.');
+    expect(ctx.confirms[0]).toMatchObject({ confirmLabel: 'Cancel tasks', cancelLabel: 'Keep tasks' });
+    expect([ctx.confirms[1]?.body].flat().join(' ')).toContain('2 tasks that depend on it are canceled too.');
     expect(sent(ctx)).toEqual([{ dependents: 'cancel' }]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task cancelled, and 2 tasks that waited for it' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task canceled, and 2 tasks that depended on it' });
   });
 
   it('keeps them without it when the person says so, and changes nothing when they back out', async () => {
     const ctx = makeContext({ snapshot: board() });
-    // "Keep them", then "Cancel task".
+    // "Keep tasks", then "Cancel task".
     const answers = [false, true];
     ctx.confirm = async (o) => {
       ctx.confirms.push(o);
@@ -72,12 +72,12 @@ describe('cancelling a task', () => {
     };
     expect(await cancelTask(ctx, api)).toBe(true);
     expect([ctx.confirms[1]?.body].flat().join(' ')).toContain(
-      '2 tasks that depend on it are kept and no longer wait for it.',
+      '2 tasks that depend on it are kept and can start without it.',
     );
     expect(sent(ctx)).toEqual([{ dependents: 'release' }]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task cancelled' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Task canceled' });
 
-    // Whatever was said about the others, "Keep it" at the last step cancels nothing.
+    // Whatever was said about the others, "Keep task" at the last step cancels nothing.
     const back = makeContext({ snapshot: board() });
     const no = [true, false];
     back.confirm = async (o) => {
@@ -93,8 +93,8 @@ describe('cancelling a task', () => {
     const ctx = makeContext({ snapshot: board() });
     (ctx as { platform: unknown }).platform = { ...ctx.platform, kind: 'tauri', desktop: {} };
     expect(await cancelTask(ctx, { task_id: 'page', summary: 'Build the page' })).toBe(true);
-    expect(ctx.confirms.map((c) => c.title)).toEqual(['1 other task waits for this one']);
-    expect(ctx.confirms[0]).toMatchObject({ confirmLabel: 'Cancel it too', cancelLabel: 'Keep it' });
+    expect(ctx.confirms.map((c) => c.title)).toEqual(['Cancel 1 dependent task too?']);
+    expect(ctx.confirms[0]).toMatchObject({ confirmLabel: 'Cancel task', cancelLabel: 'Keep task' });
     expect(sent(ctx, 'page')).toEqual([{ dependents: 'cancel' }]);
     // With nothing waiting, the page asks nothing at all there.
     const alone = makeContext({ snapshot: board() });
@@ -113,7 +113,7 @@ describe('cancelling a task', () => {
       },
     });
     expect(await cancelTask(ctx, { task_id: 'ci', summary: 'Set up CI' })).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Cancel the task' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t cancel the task' });
     expect(ctx.refreshes).toBe(0);
   });
 });

@@ -8,7 +8,7 @@ describe('what an agent asks to do, in words (2026-11-17)', () => {
     expect(capabilityWords('shell.git.push')).toBe('Push to a remote');
     expect(capabilityWords('file.delete')).toBe('Delete a file');
     expect(capabilityWords('process.spawn')).toBe('Run a command');
-    expect(capabilityWords('mcp.call')).toBe('Use a tool of a connected server');
+    expect(capabilityWords('mcp.call')).toBe('Use a tool from a connected server');
     for (const c of ['file.read', 'file.write', 'network.read', 'secret.resolve', 'operation.run']) {
       expect(knownCapability(c), c).toBe(true);
       expect(capabilityWords(c), c).not.toContain('.');

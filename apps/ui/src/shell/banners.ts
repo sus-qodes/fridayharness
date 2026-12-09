@@ -15,6 +15,7 @@ import { visible } from '../model/text.js';
 import { STALE_PAGE_MESSAGE } from '../sync/sync-engine.js';
 import { button, h } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
+import { sentence } from './connection.js';
 import { type AppContext, type Component, openDrawer } from './context.js';
 import { UI_API } from './version.js';
 
@@ -22,10 +23,10 @@ import { UI_API } from './version.js';
 export const RESTART_HINT_DESKTOP = 'Restart Friday here, or from the tray.';
 /** How to restart from a browser tab, which cannot start Friday itself. */
 export const RESTART_HINT_BROWSER =
-  'From a browser: stop Friday in Settings → Friday, then open it again from its shortcut or the desktop app.';
+  'In a browser, stop Friday in Settings > System, then open it again from its shortcut or the desktop app.';
 /** The file as it stands could not be read; what follows is the daemon's reason. */
 export const CONFIG_ERROR_MESSAGE =
-  'The project’s settings file (.friday/config.yaml) could not be read, so Friday keeps the settings it had:';
+  'Friday couldn’t read the project’s settings file (.friday/config.yaml), so it’s keeping the settings it had.';
 
 /** The changed keys of config.yaml that keep their start values until Friday restarts. */
 export function configRestartKeys(board: UiSnapshot | null): string[] {
@@ -54,12 +55,12 @@ function listKeys(keys: string[]): string {
  * banner named the keys of config.yaml, which Settings now changes from buttons.
  */
 export function configBannerText(changes: ConfigChanges): string {
-  if (changes.error !== null) return `${CONFIG_ERROR_MESSAGE} ${changes.error}`;
+  if (changes.error !== null) return `${CONFIG_ERROR_MESSAGE} ${sentence(changes.error)}`;
   const restart = settingNames(changes.restart_needed);
   if (!restart.length) return '';
   const done = settingNames(changes.applied);
-  const applied = done.length ? `${listKeys(done)} applied; ` : '';
-  return `The project’s settings changed: ${applied}${listKeys(restart)} ${restart.length === 1 ? 'needs' : 'need'} a restart to apply.`;
+  const applied = done.length ? `Friday applied ${listKeys(done)}. ` : '';
+  return `The project’s settings changed. ${applied}A restart is needed to apply ${listKeys(restart)}.`;
 }
 
 /** The keys behind the banner's sentence, as config.yaml writes them: for whoever looks for them. */
@@ -112,7 +113,7 @@ export function mountBanners(ctx: AppContext, opts: BannerOptions = {}): Compone
           restart.disabled = true;
           try {
             // The shell asks natively first; false means the person cancelled, and nothing is said.
-            await ctx.act('Restart Friday', () => desktop.restart());
+            await ctx.act('Couldn’t restart Friday', () => desktop.restart());
           } finally {
             restarting = false;
             restart.disabled = false;
@@ -120,7 +121,7 @@ export function mountBanners(ctx: AppContext, opts: BannerOptions = {}): Compone
         },
         { class: 'btn btn-primary sh-banner-action sh-banner-restart' },
       )
-    : button('Open Settings', () => openDrawer(ctx, { kind: 'settings', tab: 'friday' }), {
+    : button('Open Settings > System', () => openDrawer(ctx, { kind: 'settings', tab: 'friday' }), {
         class: 'btn btn-ghost sh-banner-action sh-banner-settings',
       });
   const configText = h('span', { class: 'sh-banner-config-text' });
@@ -138,7 +139,7 @@ export function mountBanners(ctx: AppContext, opts: BannerOptions = {}): Compone
     'div',
     { class: 'sh-banner sh-banner-danger', role: 'alert', hidden: true },
     h('span', { class: 'sh-banner-icon' }, icon('rework', 15)),
-    h('span', { class: 'sh-banner-text' }, `${STALE_PAGE_MESSAGE}.`),
+    h('span', { class: 'sh-banner-text' }, sentence(STALE_PAGE_MESSAGE)),
     button('Reload', () => reload(), { class: 'btn btn-primary sh-banner-action' }),
   );
   const checklist = opts.gettingStarted ? mountChecklist(ctx, opts.gettingStarted) : null;

@@ -67,6 +67,19 @@ export function truncate(text: string, max: number): string {
   return `${chars.slice(0, Math.max(0, max - 1)).join('')}…`;
 }
 
+/**
+ * A message without its one closing full stop, for a message that Friday's code follows in
+ * brackets: "You canceled this in the confirmation dialog (DESKTOP-1003)". An ellipsis stays.
+ */
+export function withoutFullStop(message: string): string {
+  return message.replace(/(?<!\.)\.$/, '');
+}
+
+/** A message, then Friday's code for it in brackets when there is one. */
+export function withCode(message: string, code: string | null | undefined): string {
+  return code ? `${withoutFullStop(message)} (${code})` : message;
+}
+
 /** The last path segment: `backend/src/a.ts` → `a.ts`. */
 export function basename(path: string): string {
   const parts = path.split(/[\\/]/);

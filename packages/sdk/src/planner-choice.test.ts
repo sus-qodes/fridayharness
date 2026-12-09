@@ -45,7 +45,7 @@ describe('the planner a machine chose, and its model', () => {
 
   it('takes a model name only, and reads a damaged file as no choice', () => {
     for (const bad of ['--help', '', 'two words', 'x'.repeat(101), 'a;b']) {
-      expect(() => choosePlannerModel(ref, bad, env), bad).toThrow(/is not a model name/);
+      expect(() => choosePlannerModel(ref, bad, env), bad).toThrow(/isn’t a valid model name/);
     }
     expect(existsSync(file())).toBe(false);
     choosePlannerModel(ref, 'openai/gpt-6.1-sol', env);
@@ -61,7 +61,7 @@ describe('the planner a machine chose, and its model', () => {
     // A choice made over a damaged file replaces it with a sound one.
     choosePlannerModel(ref, 'claude-opus-5-5', env);
     expect(stored()).toEqual({ model: 'claude-opus-5-5' });
-    expect(() => choosePlanner(ref, 'fake' as never, env)).toThrow(/is not a planner this machine can choose/);
+    expect(() => choosePlanner(ref, 'fake' as never, env)).toThrow(/isn’t available for planning on this computer/);
   });
 
   /**
@@ -93,7 +93,7 @@ describe('the planner a machine chose, and its model', () => {
     choosePlannerModel(ref, null, env, 'codex');
     choosePlannerModel(ref, null, env, 'local');
     expect(stored()).toEqual({ provider: 'local', model: 'claude-fable-5-2' });
-    expect(() => choosePlannerModel(ref, '--yolo', env, 'codex')).toThrow(/is not a model name/);
+    expect(() => choosePlannerModel(ref, '--yolo', env, 'codex')).toThrow(/isn’t a valid model name/);
     // A damaged list reads as no choice.
     writeFileSync(file(), JSON.stringify({ models: { codex: '--yolo', local: 5 } }));
     expect(plannerModelChoice(ref, env, 'codex')).toBeNull();

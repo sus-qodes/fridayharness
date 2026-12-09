@@ -120,8 +120,8 @@ describe('agent key prefill', () => {
   });
 
   it('says how a host is signed in, and nothing when Friday did not read it', () => {
-    expect(signInLine(claude({ sign_in: 'subscription' }), 'Claude Code')).toContain('nothing is charged per try');
-    expect(signInLine(claude({ sign_in: 'api_key' }), 'Claude Code')).toContain('each try of a task is charged');
+    expect(signInLine(claude({ sign_in: 'subscription' }), 'Claude Code')).toContain('Nothing is charged per attempt');
+    expect(signInLine(claude({ sign_in: 'api_key' }), 'Claude Code')).toContain('Each attempt of a task is charged');
     expect(signInLine(claude({ sign_in: 'signed_in' }), 'Claude Code')).toBe('Signed in.');
     const none = signInLine(claude({ sign_in: 'none' }), 'Claude Code');
     expect(none).toContain('Friday found no sign-in for Claude Code');
@@ -181,10 +181,10 @@ describe('start agent modal', () => {
     expect(key.value).toBe('claude-2');
     await flush();
     expect(key.value).toBe('claude-3');
-    choose(controlBy<HTMLSelectElement>(m.el, 'Host'), 'codex');
+    choose(controlBy<HTMLSelectElement>(m.el, 'Agent'), 'codex');
     expect(key.value).toBe('codex-1');
     expect(controlBy(m.el, 'Role').value).toBe('developer');
-    expect(m.el.textContent).toContain('There is no model to choose here');
+    expect(m.el.textContent).toContain('There’s no model to choose here');
     expect(m.el.querySelector('input[name="model"], [aria-label*="Model"]')).toBeNull();
     // The boxes that could leave an agent without work are gone.
     const labels = Array.from(m.el.querySelectorAll('.field-label')).map((l) => l.textContent);
@@ -192,7 +192,7 @@ describe('start agent modal', () => {
     expect(labels).not.toContain('Models');
     // A typed key is kept when the host changes.
     type(key, 'my-agent');
-    choose(controlBy<HTMLSelectElement>(m.el, 'Host'), 'claude-code');
+    choose(controlBy<HTMLSelectElement>(m.el, 'Agent'), 'claude-code');
     expect(key.value).toBe('my-agent');
     m.destroy();
   });
@@ -201,19 +201,19 @@ describe('start agent modal', () => {
     const ctx = makeContext({ answers: { 'GET /agent-hosts': HOSTS, 'GET /agent-processes': profiles([]) } });
     const m = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
     await flush();
-    const host = controlBy<HTMLSelectElement>(m.el, 'Host');
+    const host = controlBy<HTMLSelectElement>(m.el, 'Agent');
     const options = Array.from(host.options).map((o) => [o.textContent, o.disabled]);
     expect(options).toEqual([
       ['Claude Code', false],
       ['Codex', false],
       // Friday starts it too since 2026-12-02 (Google's terms allow another harness to start it).
       ['Antigravity', false],
-      ...COMING_SOON.map((name) => [`${name}: coming soon`, true]),
+      ...COMING_SOON.map((name) => [`${name} (coming soon)`, true]),
     ]);
     expect(COMING_SOON).toEqual(['OpenCode', 'Cursor CLI', 'Gemini CLI']);
     // A link that names one of them (an older deep link) opens on a host that works.
     const other = startAgentModal(ctx, { kind: 'start-agent', id: 'gemini' }, () => undefined);
-    expect(controlBy<HTMLSelectElement>(other.el, 'Host').value).toBe('claude-code');
+    expect(controlBy<HTMLSelectElement>(other.el, 'Agent').value).toBe('claude-code');
     other.destroy();
     m.destroy();
   });
@@ -235,19 +235,19 @@ describe('start agent modal', () => {
       (ctx.transport.to('POST', '/agent-processes')[0]?.body as { options: unknown } | undefined)?.options;
 
     const sub = await start([claude({ sign_in: 'subscription' }), codex()]);
-    expect(sub.m.el.textContent).toContain('Signed in with a subscription: nothing is charged per try.');
-    expect(controlBy<HTMLSelectElement>(sub.m.el, 'Spending limit per try').value).toBe('none');
+    expect(sub.m.el.textContent).toContain('Signed in with a subscription. Nothing is charged per attempt.');
+    expect(controlBy<HTMLSelectElement>(sub.m.el, 'Spending limit per attempt').value).toBe('none');
     expect(amount(sub.m.el).disabled).toBe(true);
-    buttonBy(sub.m.el, 'Start the agent').click();
+    buttonBy(sub.m.el, 'Start agent').click();
     await flush();
     expect(sent(sub.ctx)).toEqual({ max_budget_usd: null });
     sub.m.destroy();
 
     for (const sign_in of ['api_key', 'unknown', undefined] as const) {
       const paid = await start([claude(sign_in ? { sign_in } : {}), codex()]);
-      expect(controlBy<HTMLSelectElement>(paid.m.el, 'Spending limit per try').value, String(sign_in)).toBe('set');
+      expect(controlBy<HTMLSelectElement>(paid.m.el, 'Spending limit per attempt').value, String(sign_in)).toBe('set');
       expect(amount(paid.m.el).value).toBe('5');
-      buttonBy(paid.m.el, 'Start the agent').click();
+      buttonBy(paid.m.el, 'Start agent').click();
       await flush();
       expect(sent(paid.ctx)).toEqual({ max_budget_usd: 5 });
       paid.m.destroy();
@@ -255,11 +255,11 @@ describe('start agent modal', () => {
 
     // The person's own choice is not replaced when the hosts are checked again.
     const own = await start([claude({ sign_in: 'subscription' }), codex()]);
-    choose(controlBy<HTMLSelectElement>(own.m.el, 'Spending limit per try'), 'set');
+    choose(controlBy<HTMLSelectElement>(own.m.el, 'Spending limit per attempt'), 'set');
     type(amount(own.m.el), '12');
-    buttonBy(own.m.el, 'Check again').click();
+    buttonBy(own.m.el, 'Refresh').click();
     await flush();
-    expect(controlBy<HTMLSelectElement>(own.m.el, 'Spending limit per try').value).toBe('set');
+    expect(controlBy<HTMLSelectElement>(own.m.el, 'Spending limit per attempt').value).toBe('set');
     expect(amount(own.m.el).value).toBe('12');
     own.m.destroy();
   });
@@ -278,8 +278,8 @@ describe('start agent modal', () => {
     expect(note.textContent).toContain('Friday found no sign-in for Claude Code on this computer');
     expect(note.classList.contains('field-error')).toBe(true);
     // A reading, not a proof: the start is not taken away.
-    expect(buttonBy(m.el, 'Start the agent').disabled).toBe(false);
-    choose(controlBy<HTMLSelectElement>(m.el, 'Host'), 'codex');
+    expect(buttonBy(m.el, 'Start agent').disabled).toBe(false);
+    choose(controlBy<HTMLSelectElement>(m.el, 'Agent'), 'codex');
     expect(note.textContent).toContain('Signed in with a subscription');
     expect(note.classList.contains('field-error')).toBe(false);
     m.destroy();
@@ -306,7 +306,7 @@ describe('start agent modal', () => {
     choose(sandbox, 'danger-full-access');
     await flush();
     expect(sandbox.value).toBe('danger-full-access');
-    buttonBy(m.el, 'Start the agent').click();
+    buttonBy(m.el, 'Start agent').click();
     await flush();
     const body = ctx.transport.to('POST', '/agent-processes')[0]?.body as { options: { sandbox: string } };
     expect(body.options.sandbox).toBe('danger-full-access');
@@ -324,13 +324,13 @@ describe('start agent modal', () => {
     });
     const m = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
     await flush();
-    const host = controlBy<HTMLSelectElement>(m.el, 'Host');
+    const host = controlBy<HTMLSelectElement>(m.el, 'Agent');
     expect(host.value).toBe('codex');
     expect((host.querySelector('option[value="claude-code"]') as HTMLOptionElement).disabled).toBe(true);
     choose(host, 'claude-code');
-    expect(m.el.textContent).toContain(`Not found: not on PATH ${HOSTILE}`);
+    expect(m.el.textContent).toContain(`Not found. Not on PATH ${HOSTILE}.`);
     expect(m.el.querySelector('img')).toBeNull();
-    expect(buttonBy(m.el, 'Start the agent').disabled).toBe(true);
+    expect(buttonBy(m.el, 'Start agent').disabled).toBe(true);
     m.destroy();
 
     // Found, and too old for Friday: said before the click, with what to do.
@@ -348,10 +348,10 @@ describe('start agent modal', () => {
     const m2 = startAgentModal(old, { kind: 'start-agent' }, () => undefined);
     await flush();
     expect(m2.el.textContent).toContain(
-      'Found 2.1.200, which Friday cannot start: spawn mode needs Claude Code 2.1.300',
+      'Found 2.1.200, but Friday can’t start it. Spawn mode needs Claude Code 2.1.300.',
     );
-    expect(m2.el.textContent).toContain('Update Claude Code, then Check again.');
-    expect(buttonBy(m2.el, 'Start the agent').disabled).toBe(true);
+    expect(m2.el.textContent).toContain('Update Claude Code, then select Refresh.');
+    expect(buttonBy(m2.el, 'Start agent').disabled).toBe(true);
     m2.destroy();
   });
 
@@ -371,7 +371,7 @@ describe('start agent modal', () => {
       closed = true;
     });
     await flush();
-    buttonBy(m.el, 'Start the agent').click();
+    buttonBy(m.el, 'Start agent').click();
     await flush();
     expect(ctx.transport.to('POST', '/agent-processes')[0]?.body).toEqual({
       host: 'claude-code',
@@ -409,28 +409,28 @@ describe('start agent modal', () => {
     });
     const m = startAgentModal(ctx, { kind: 'start-agent', id: 'antigravity' }, () => undefined);
     await flush();
-    expect(controlBy<HTMLSelectElement>(m.el, 'Host').value).toBe('antigravity');
+    expect(controlBy<HTMLSelectElement>(m.el, 'Agent').value).toBe('antigravity');
     // Its own name: antigravity-1 is the Antigravity its person opens.
     expect((m.el.querySelector('input.mono') as HTMLInputElement).value).toBe('antigravity-run-1');
-    expect(m.el.textContent).toContain('Signed in. Each try uses your Antigravity plan’s limits');
+    expect(m.el.textContent).toContain('Signed in. Each attempt counts toward your Antigravity plan’s usage limit');
     expect(m.el.textContent).toContain('Antigravity reports no price, so Friday shows its tokens.');
     // Its model is its own option: the note that routing picks the model is not shown for it.
     expect((m.el.querySelector('.pn-models-note') as HTMLElement).hidden).toBe(true);
     const model = controlBy<HTMLSelectElement>(m.el, 'Model');
     expect(Array.from(model.options).map((o) => o.textContent)).toEqual([
-      "Antigravity's own choice",
+      'Antigravity default',
       'Gemini 4 Hydrogen (High)',
       'Gemini 4 Hydrogen (Low)',
     ]);
-    const minutes = controlBy<HTMLInputElement>(m.el, 'Time limit per try (minutes)');
+    const minutes = controlBy<HTMLInputElement>(m.el, 'Time limit per attempt (minutes)');
     expect(minutes.value).toBe('45');
     type(minutes, '0');
-    expect(buttonBy(m.el, 'Start the agent').disabled).toBe(true);
-    expect(m.el.textContent).toContain('whole minutes from 1 to 600');
+    expect(buttonBy(m.el, 'Start agent').disabled).toBe(true);
+    expect(m.el.textContent).toContain('Enter whole minutes from 1 to 600.');
     type(minutes, '30');
     choose(model, 'gemini-4-hydrogen-low');
     choose(controlBy<HTMLSelectElement>(m.el, 'Effort'), 'high');
-    buttonBy(m.el, 'Start the agent').click();
+    buttonBy(m.el, 'Start agent').click();
     await flush();
     expect(ctx.transport.to('POST', '/agent-processes')[0]?.body).toEqual({
       host: 'antigravity',
@@ -444,12 +444,12 @@ describe('start agent modal', () => {
     // Opening Antigravity yourself stays: the link goes to its card, with a way back here.
     const again = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
     await flush();
-    expect(again.el.textContent).toContain('Rather open Antigravity yourself and type /friday there?');
+    expect(again.el.textContent).toContain('Prefer to open Antigravity yourself and type /friday there?');
     buttonBy(again.el, 'Connect Antigravity').click();
     expect(ctx.store.select('ui').drawer).toEqual({
       kind: 'agents',
       tab: 'antigravity',
-      back: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start an agent' },
+      back: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start agent' },
     });
     expect(ctx.store.select('ui').modal).toBeNull();
     again.destroy();
@@ -468,7 +468,7 @@ describe('start agent modal', () => {
       },
       'Antigravity',
     );
-    expect(line).toContain('open Antigravity once (run agy) and sign in, then Check again');
+    expect(line).toContain('open Antigravity once (run agy) and sign in, then select Refresh');
   });
 
   // "following Open the model choices leaves it with no way to come back to this agent screen" (the
@@ -480,11 +480,11 @@ describe('start agent modal', () => {
     const key = m.el.querySelector('input.mono') as HTMLInputElement;
     key.value = 'reviewer-7';
     key.dispatchEvent(new Event('input', { bubbles: true }));
-    buttonBy(m.el, 'Open the model choices').click();
+    buttonBy(m.el, 'Open Settings > Models').click();
     expect(ctx.store.select('ui')).toMatchObject({
       activeView: 'settings',
       settingsTab: 'routing',
-      settingsBack: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start an agent' },
+      settingsBack: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start agent' },
     });
     m.destroy();
     const back = startAgentModal(ctx, { kind: 'start-agent', mode: 'resume' }, () => undefined);
@@ -500,8 +500,8 @@ describe('start agent modal', () => {
   it('links to the model choices in Settings → Models, closing the dialog first', () => {
     const ctx = makeContext();
     const m = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
-    expect(m.el.textContent).toContain('Settings → Models');
-    buttonBy(m.el, 'Open the model choices').click();
+    expect(m.el.textContent).toContain('Settings > Models');
+    buttonBy(m.el, 'Open Settings > Models').click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'routing', drawer: null });
     expect(ctx.store.select('ui').modal).toBeNull();
     m.destroy();
@@ -510,15 +510,15 @@ describe('start agent modal', () => {
   it('says what is installed under the Host field and checks again on request', async () => {
     const ctx = makeContext({ answers: { 'GET /agent-hosts': HOSTS, 'GET /agent-processes': profiles([]) } });
     const m = startAgentModal(ctx, { kind: 'start-agent' }, () => undefined);
-    const check = buttonBy(m.el, 'Check again');
+    const check = buttonBy(m.el, 'Refresh');
     expect(check.disabled).toBe(true);
-    expect(m.el.textContent).toContain('Checking which hosts are installed');
+    expect(m.el.textContent).toContain('Checking which agents are installed');
     await flush();
     expect(check.disabled).toBe(false);
     expect(m.el.textContent).toContain('Found 2.1.301 at C:/bin/claude.exe');
     check.click();
     expect(check.disabled).toBe(true);
-    expect(m.el.textContent).toContain('Checking which hosts are installed');
+    expect(m.el.textContent).toContain('Checking which agents are installed');
     await flush();
     const calls = ctx.transport.calls.filter((c) => c.path.includes('/agent-hosts'));
     expect(calls).toHaveLength(2);
@@ -539,10 +539,10 @@ describe('start agent modal', () => {
     // The options are in the page, folded: a wrong amount opens the fold and disables the start.
     type(amount(options), '5000');
     expect(options.open).toBe(true);
-    expect(options.textContent).toContain('between 0.01 and 1000 dollars');
-    expect(buttonBy(m.el, 'Start the agent').disabled).toBe(true);
+    expect(options.textContent).toContain('Enter an amount between 0.01 and 1000 dollars.');
+    expect(buttonBy(m.el, 'Start agent').disabled).toBe(true);
     type(amount(options), '2');
-    expect(buttonBy(m.el, 'Start the agent').disabled).toBe(false);
+    expect(buttonBy(m.el, 'Start agent').disabled).toBe(false);
     // "Start with Friday" is not a host option: it stays in view.
     const autostart = Array.from(m.el.querySelectorAll('label.check')).find((l) =>
       l.textContent?.includes('Start with Friday'),
@@ -550,7 +550,7 @@ describe('start agent modal', () => {
     expect(autostart).toBeTruthy();
     expect(options.contains(autostart as Node)).toBe(false);
     // Codex has its own options behind the same fold.
-    choose(controlBy<HTMLSelectElement>(m.el, 'Host'), 'codex');
+    choose(controlBy<HTMLSelectElement>(m.el, 'Agent'), 'codex');
     expect(controlBy<HTMLSelectElement>(options, 'Sandbox').value).toBe('workspace-write');
     m.destroy();
   });
@@ -582,18 +582,18 @@ describe('changing a remembered agent', () => {
     });
     expect(m.title).toBe('Edit claude-1');
     await flush();
-    expect(controlBy<HTMLSelectElement>(m.el, 'Host').disabled).toBe(true);
+    expect(controlBy<HTMLSelectElement>(m.el, 'Agent').disabled).toBe(true);
     expect(controlBy(m.el, 'Agent key').disabled).toBe(true);
     expect(controlBy(m.el, 'Agent key').value).toBe('claude-1');
     expect(controlBy(m.el, 'Role').value).toBe('backend');
     // Its own limit stands: a subscription's sign-in does not replace what a person set.
-    expect(controlBy<HTMLSelectElement>(m.el, 'Spending limit per try').value).toBe('set');
+    expect(controlBy<HTMLSelectElement>(m.el, 'Spending limit per attempt').value).toBe('set');
     expect(amount(m.el).value).toBe('1.5');
-    expect(m.el.textContent).toContain('A new spending limit applies from the agent’s next try.');
+    expect(m.el.textContent).toContain('A new spending limit applies from the agent’s next attempt.');
     expect(m.el.textContent).toContain('Everything else applies the next time it starts');
-    expect(m.el.textContent).not.toContain('Open the model choices');
+    expect(m.el.textContent).not.toContain('Open Settings > Models');
 
-    choose(controlBy<HTMLSelectElement>(m.el, 'Spending limit per try'), 'none');
+    choose(controlBy<HTMLSelectElement>(m.el, 'Spending limit per attempt'), 'none');
     type(controlBy(m.el, 'Role'), 'frontend');
     buttonBy(m.el, 'Save').click();
     await flush();
@@ -606,7 +606,7 @@ describe('changing a remembered agent', () => {
     expect(ctx.transport.to('POST', '/agent-processes')).toHaveLength(0);
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'Saved. A new spending limit applies from the next try of claude-1; the rest from its next start (Stop, then Start again)',
+      text: 'Saved. A new spending limit applies from the next attempt of Claude Code. The other changes apply the next time it starts (Stop, then Start again).',
     });
     expect(closed).toBe(1);
     m.destroy();
@@ -616,7 +616,7 @@ describe('changing a remembered agent', () => {
     const ctx = makeContext({ answers: { 'GET /agent-hosts': HOSTS, 'GET /agent-processes': profiles([]) } });
     const m = startAgentModal(ctx, { kind: 'edit-agent', id: `gone${HOSTILE}` }, () => undefined);
     await flush();
-    expect(m.el.querySelector('.pn-server-error')?.textContent).toContain('Friday does not remember an agent');
+    expect(m.el.querySelector('.pn-server-error')?.textContent).toContain('Friday has no saved agent');
     expect(m.el.querySelector('img')).toBeNull();
     expect(buttonBy(m.el, 'Save').disabled).toBe(true);
     m.destroy();

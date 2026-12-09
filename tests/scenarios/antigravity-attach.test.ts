@@ -287,7 +287,7 @@ describe('an Antigravity session, rehearsed', () => {
         await ag.hook('SessionStart');
         const claim = await ag.friday('friday_task_claim', { next: true });
         expect(claim.ok).toBe(false);
-        expect(claim.text).toContain('This task needs its own copy of the project');
+        expect(claim.text).toContain('This task needs its own worktree');
         expect(daemon.state.q.task(pid, task.task_id).status).toBe('READY');
         const { worktree, warnings } = await prepareTaskWorktree(td, task.task_id);
         expect(warnings.some((warning) => warning.includes('harness files have uncommitted changes'))).toBe(true);

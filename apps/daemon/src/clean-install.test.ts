@@ -76,7 +76,7 @@ describe('what npm said about a clean install', () => {
     ].join('\n');
     const j = judgeCleanInstall(answer({ output }), { dir: 'apps/web', lockfile: 'package-lock.json' });
     expect(j.verdict).toBe('out_of_step');
-    expect(j.summary).toContain('apps/web/package-lock.json does not match package.json');
+    expect(j.summary).toContain('apps/web/package-lock.json doesn’t match package.json');
     expect(j.summary).toContain('Missing: @emnapi/core@1.11.2 from lock file; Missing: @emnapi/runtime@1.11.2');
     expect(j.summary).toContain("Invalid: lock file's left-pad@1.0.0 does not satisfy left-pad@2.0.0");
     expect(j.summary).toContain('Run "npm install" in apps/web');
@@ -90,12 +90,12 @@ describe('what npm said about a clean install', () => {
     const offline = judgeCleanInstall(answer({ output: 'npm error code ENOTCACHED\nnpm error request to …' }), AT);
     expect(offline.verdict).toBe('unknown');
     expect(offline.summary).toContain('npm exited with 1');
-    expect(offline.summary).toContain('the work is not failed for it');
+    expect(offline.summary).toContain('so the work isn’t failed for it');
     expect(judgeCleanInstall(answer({ timed_out: true, exit_code: null }), AT).summary).toContain(
-      'npm did not answer within 120 s',
+      'npm didn’t answer within 120 s',
     );
     expect(judgeCleanInstall(answer({ spawn_error: 'ENOENT', exit_code: null }), AT).summary).toContain(
-      'npm could not start: ENOENT',
+      'npm couldn’t start: ENOENT',
     );
     // A timeout whose partial output looks like the refusal is still not a refusal.
     expect(

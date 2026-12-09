@@ -285,7 +285,7 @@ describe('Master Brain', () => {
     expect(state.q.planVersion(planId, 3)).toBeUndefined();
     expect(pending().find((e) => e.kind === 'repeated_verification_failures')).toMatchObject({
       task_id: byKey(goal.goal_id)['subscribe-page']?.task_id,
-      question: expect.stringContaining('failed verification again'),
+      question: expect.stringContaining('failed its checks again'),
     });
   });
 
@@ -816,7 +816,7 @@ describe('Master Brain', () => {
       status: 'blocked',
       source: 'missing',
     });
-    expect(state.q.latestTaskRoleDecision(PROJECT, task.task_id)?.questions[0]).toMatch(/could not choose one role/);
+    expect(state.q.latestTaskRoleDecision(PROJECT, task.task_id)?.questions[0]).toMatch(/couldn’t choose one role/);
     expect(model.requests).toHaveLength(2);
     expect(state.q.modelCalls(PROJECT)).toEqual([
       expect.objectContaining({ purpose: 'role', status: 'invalid' }),

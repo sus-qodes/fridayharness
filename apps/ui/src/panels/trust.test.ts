@@ -33,7 +33,7 @@ describe('trust asked by a switch (2026-11-18)', () => {
     expect(r).toBe('trusted');
     // The question names it alone: what else waits is neither shown nor sent.
     expect(ctx.confirms).toHaveLength(1);
-    expect(ctx.confirms[0]?.title).toBe('Trust this setting on this computer?');
+    expect(ctx.confirms[0]?.title).toBe('Allow this setting on this computer?');
     expect(ctx.confirms[0]?.body).toHaveLength(2);
     expect(String(ctx.confirms[0]?.body?.[0])).toContain('autonomy.package.install');
     expect(JSON.stringify(ctx.confirms[0]?.body)).not.toContain('landing.mode');
@@ -60,7 +60,7 @@ describe('trust asked by a switch (2026-11-18)', () => {
     const ctx = makeContext({ answers: { 'GET /policy': view, 'POST /policy/trust': view } });
     ctx.confirmAnswer = true;
     expect(await trustLoosening(ctx, { expects: 'worktrees.files', success: 'x' })).toBe('trusted');
-    expect(ctx.confirms[0]?.title).toBe('Trust these settings on this computer?');
+    expect(ctx.confirms[0]?.title).toBe('Allow these settings on this computer?');
     expect(sent(ctx)).toEqual([{ items: ['id_a', 'id_b'] }]);
     const missing = makeContext({ answers: { 'GET /policy': view } });
     expect(await trustLoosening(missing, { expects: 'landing.mode', missing: 'Not asked for', success: 'x' })).toBe(
@@ -112,6 +112,6 @@ describe('trust asked by a switch (2026-11-18)', () => {
     const stays = makeContext({ answers: { 'GET /policy': old, 'POST /policy/trust': old } });
     stays.confirmAnswer = true;
     expect(await trustWhatStays(stays)).toBe('trusted');
-    expect(stays.confirms[0]?.title).toBe('Keep these settings on?');
+    expect(stays.confirms[0]?.title).toBe('Allow these settings again?');
   });
 });

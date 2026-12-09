@@ -486,7 +486,7 @@ describe('decideRoute', () => {
     );
     expect(picked).toMatchObject({ model: 'gemini-4-hydrogen-high', source: 'pin', binding: true, blocked: false });
     // Google renamed it: Antigravity no longer offers it, and it has left the list. The work goes on
-    // with Antigravity's own choice, and says why; it does not wait for a person.
+    // with Antigravity default, and says why; it does not wait for a person.
     const renamed = decideRoute(
       agy({
         models: catalog.models,
@@ -899,7 +899,7 @@ describe('the worker preview in PC setup and Settings', () => {
       ...extra,
     });
 
-  it('says why each kind of task gets its model and effort in plain words', () => {
+  it('says why each type of task gets its model and effort in plain words', () => {
     const workers = preview();
     expect(workers).toHaveLength(6);
     for (const w of workers) expect(w.reason).not.toMatch(/rank \d|for role|_engineer|registry|pin_/);
@@ -932,22 +932,22 @@ describe('the worker preview in PC setup and Settings', () => {
         ...extra,
       }) as RoutingDecision;
     expect(plainWorkerReason(d({}))).toBe(
-      'Ranked first for this kind of task. Medium effort for standard implementation or investigation.',
+      'Ranked first for this type of task. Medium effort for standard implementation or investigation.',
     );
     expect(plainWorkerReason(d({ selected_rank: 4 }))).toContain(
-      'Ranked fourth for this kind of task: the ones ranked above it cannot run on your tools right now.',
+      'Ranked fourth for this type of task. The models ranked above it can’t run on your agents right now.',
     );
     expect(plainWorkerReason(d({ selected_rank: 12 }))).toContain('Ranked number 12');
     expect(plainWorkerReason(d({ source: 'pin', pin_id: 'pin_1', selected_rank: null }))).toContain(
       'This project pins this model.',
     );
-    expect(plainWorkerReason(d({ effort_reason: 'host default' }))).toContain('The tool sets the effort.');
+    expect(plainWorkerReason(d({ effort_reason: 'host default' }))).toContain('The agent sets the effort.');
     expect(plainWorkerReason(d({ blocked: true, source: 'none', selected_rank: null, effort: null }))).toBe(
-      'None of your connected tools can run a model for this kind of task yet.',
+      'None of your connected agents can run a model for this type of task yet.',
     );
     expect(
       plainWorkerReason(d({ blocked: true, source: 'none', pin_id: 'personal:frontend_engineer', effort: null })),
-    ).toContain('You chose a model that no connected tool can run now');
+    ).toContain('You chose a model that no connected agent can run now');
   });
 });
 
@@ -1002,7 +1002,7 @@ describe('the fallback on quota (2026-12-05)', () => {
       connection_label: 'Codex',
       effort: 'high',
       effort_host_controlled: false,
-      reason: 'The next choice for this kind of task that does not use the same quota.',
+      reason: 'The next choice for this type of task that doesn’t share the same usage limit.',
     });
     for (const w of workers) {
       expect(w.connection, w.role).not.toBeNull();
@@ -1025,7 +1025,7 @@ describe('the fallback on quota (2026-12-05)', () => {
       expect(w.connection, w.role).toBe('claude-code');
       expect(w.fallback, w.role).toEqual({
         kind: 'none',
-        reason: 'Only Claude Code can run this kind of task now.',
+        reason: 'Only Claude Code can run this type of task now.',
       });
       expect(w.fallback_options, w.role).toEqual([]);
     }
@@ -1034,7 +1034,7 @@ describe('the fallback on quota (2026-12-05)', () => {
       expect(w).toMatchObject({ model: null, connection: null, effort_host_controlled: false });
       expect(w.fallback).toEqual({
         kind: 'none',
-        reason: 'This kind of task has no primary yet, so there is nothing to switch from.',
+        reason: 'This type of task has no primary yet, so there’s nothing to switch from.',
       });
       expect(w.fallback_options).toEqual([]);
     }
@@ -1050,7 +1050,7 @@ describe('the fallback on quota (2026-12-05)', () => {
     expect(architect.personal).toEqual({ model: null, effort: null, fallback: { mode: 'wait' } });
     // What they could choose instead is still listed.
     expect(architect.fallback_options.length).toBeGreaterThan(0);
-    // The other kinds of task keep the automatic pair.
+    // The other types of task keep the automatic pair.
     expect(role(workers, 'backend_engineer').fallback.kind).toBe('route');
   });
 
@@ -1085,7 +1085,7 @@ describe('the fallback on quota (2026-12-05)', () => {
     expect(architect.fallback).toEqual({
       kind: 'none',
       reason:
-        'GPT-6.1 Sol through Codex cannot run this kind of task now. Choose another fallback, or connect that tool again.',
+        'GPT-6.1 Sol through Codex can’t run this type of task now. Choose another fallback, or connect that agent again.',
     });
     // A model that tool does not run, and a model nobody knows: the same answer, never a neighbour.
     for (const bad of [
@@ -1102,7 +1102,7 @@ describe('the fallback on quota (2026-12-05)', () => {
     expect(same.fallback).toEqual({
       kind: 'none',
       reason:
-        'Claude Fable 5.2 through Claude Code uses the same quota as the primary, so both run out together. Choose another fallback.',
+        'Claude Fable 5.2 through Claude Code shares a usage limit with the primary, so both run out together. Choose another fallback.',
     });
     // The person moved the primary to Codex themselves: the Codex fallback they named is now the same quota.
     const moved = role(preview(saved(named, 'openai/gpt-6-astra')), 'system_architect');
@@ -1117,7 +1117,7 @@ describe('the fallback on quota (2026-12-05)', () => {
       { model: 'openai/gpt-6-astra', model_label: 'GPT-6 Astra', connection: 'codex', connection_label: 'Codex' },
       {
         model: 'antigravity-default',
-        model_label: "Antigravity's own choice",
+        model_label: 'Antigravity default',
         connection: 'antigravity',
         connection_label: 'Antigravity',
       },
@@ -1146,7 +1146,7 @@ describe('the fallback on quota (2026-12-05)', () => {
     expect(only).toMatchObject({ model: 'claude-fable-5-2', connection: 'claude-code' });
     expect(only.fallback).toEqual({
       kind: 'none',
-      reason: 'This project pins a model that no other connected tool can run.',
+      reason: 'This project pins a model that no other connected agent can run.',
     });
     // A person's own choice comes before a project's default, for the fallback as for the primary.
     expect(only.fallback_options.map((o) => o.connection)).toContain('codex');
@@ -1184,7 +1184,7 @@ describe('the fallback on quota (2026-12-05)', () => {
       connection_label: 'Cursor CLI',
       effort: null,
       effort_host_controlled: true,
-      reason: 'This project pins this model, and this tool runs it too.',
+      reason: 'This project pins this model, and this agent runs it too.',
     });
     // Work that must stay on this PC never falls back to a tool that sends it elsewhere, named or not.
     const here = {
@@ -1238,7 +1238,7 @@ describe('the fallback on quota (2026-12-05)', () => {
     const off = { ...input, excludeHost: (host: string) => (host === 'claude-code' ? 'setup.disabled' : null) };
     expect(quotaFallback(off, run, null)).toEqual({
       kind: 'none',
-      reason: 'Only Codex can run this kind of task now.',
+      reason: 'Only Codex can run this type of task now.',
     });
     // A blocked primary has nothing to fall back from.
     const blocked = decideRoute({ ...input, readiness: live() });
@@ -1261,7 +1261,7 @@ describe('the fallback on quota (2026-12-05)', () => {
     expect(quotaFallback(input, run, null)).toEqual({
       kind: 'none',
       reason:
-        'The other tools that can run this kind of task are charged per use. Friday switches to one only when you choose it as the fallback.',
+        'The other agents that can run this type of task are charged per use. Friday switches to one only when you choose it as the fallback.',
     });
     expect(quotaFallback(input, run, { mode: 'auto' }).kind).toBe('none');
     expect(
@@ -1271,12 +1271,12 @@ describe('the fallback on quota (2026-12-05)', () => {
       model: 'claude-sonnet-5-5',
       connection: 'claude-code',
       metered: true,
-      reason: 'You chose this fallback. It is charged per use.',
+      reason: 'You chose this fallback. It’s charged per use.',
     });
     // A charged tool that could not take the work anyway is not what stands in the way.
     expect(quotaFallback({ ...input, readiness: live('codex') }, run, null)).toEqual({
       kind: 'none',
-      reason: 'Only Codex can run this kind of task now.',
+      reason: 'Only Codex can run this type of task now.',
     });
     // With a tool that is not charged beside it, that one is the fallback.
     const three = { ...input, readiness: live('claude-code', 'codex', 'cursor') };

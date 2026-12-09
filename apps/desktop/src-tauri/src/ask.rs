@@ -75,7 +75,7 @@ mod tests {
     use super::*;
 
     fn dialog(text: &str) -> Dialog {
-        Dialog { title: "Friday: allow this request?".into(), text: text.into(), confirm: "Allow".into(), danger: true }
+        Dialog { title: "Allow this request?".into(), text: text.into(), confirm: "Allow".into(), danger: true }
     }
 
     #[test]

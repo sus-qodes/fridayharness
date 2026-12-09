@@ -94,7 +94,7 @@ describe('settings files for the copies of a project (2026-11-17)', () => {
     const td = new Teardown();
     const el = copyFilesCard(waiting, td);
     await flush();
-    expect(row(el, '.env').textContent).toContain('Waits for your approval');
+    expect(row(el, '.env').textContent).toContain('Waiting to be allowed');
     el.querySelector<HTMLButtonElement>('[data-action="approve-copy-files"]')?.click();
     await flush();
     expect(sent(waiting, '/policy/trust')).toEqual([{ loosening_hash: 'hash0123456789ab' }]);
@@ -106,13 +106,13 @@ describe('settings files for the copies of a project (2026-11-17)', () => {
     const empty = copyFilesCard(none, td2);
     await flush();
     expect(empty.textContent).toContain('has no settings file');
-    expect(empty.textContent).not.toContain('Tick the files');
+    expect(empty.textContent).not.toContain('Select the files');
     td2.run();
   });
 
   it('puts the setting into words a person can judge', () => {
     expect(looseningWords({ setting: 'worktrees.files', to: '.env.agents.local as .env' })).toBe(
-      'Every copy of the project an agent works in gets your file .env.agents.local as .env; programs run there can read it',
+      'Every worktree gets a copy of your file .env.agents.local as .env, and programs that run there can read it',
     );
   });
 });

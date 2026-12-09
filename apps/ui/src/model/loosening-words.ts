@@ -17,15 +17,15 @@ export interface LooseningItem {
   to: string;
 }
 
-/** What an agent does under each command class, as the end of "Agents may … without asking". */
+/** What an agent does under each command class, as the end of "Agents can … without asking". */
 const COMMANDS: Record<string, string> = {
-  'file.write': 'run commands that change files Friday cannot name',
+  'file.write': 'run commands that change files Friday can’t identify',
   'git.mutate': 'commit and change branches',
   'package.install': 'install packages',
   'fs.destructive': 'delete files with a command',
   'process.kill': 'stop running programs',
   'network.fetch': 'download with a command',
-  unknown: 'run commands Friday does not recognise',
+  unknown: 'run commands Friday doesn’t recognize',
   'git.push': 'push to a remote',
   'git.force': 'force-push',
   'network.publish': 'publish a package',
@@ -37,29 +37,30 @@ const short = (text: string, max = 160): string => truncate(visible(text), max);
 /** The setting as what it allows, or null when it is not one this interface can put into words. */
 export function looseningWords(l: Pick<LooseningItem, 'setting' | 'to'>): string | null {
   const { setting, to } = l;
-  if (setting === 'verification.auto_on_completion') return 'Finished work is checked automatically';
+  if (setting === 'verification.auto_on_completion') return 'Checks run automatically on finished tasks';
   if (setting === 'landing.mode') {
     return to === 'task'
-      ? 'Each task that passes its checks is put into your project without asking'
-      : 'A goal that has passed its checks is put into your project without asking';
+      ? 'Each task that passes its checks is merged into your project without asking'
+      : 'A goal that has passed its checks is merged into your project without asking';
   }
   if (setting === 'master_brain.auto_approve') return 'Plans start without waiting for your approval';
   if (setting === 'sandbox') {
-    return 'This folder is treated as disposable: commands that would wait for your approval run on their own';
+    return 'This folder is treated as disposable, so commands that would need your approval run without asking';
   }
-  if (setting === 'reservations.mode') return 'Agents are not kept from changing the same files at the same time';
-  if (setting === 'daemon.port') return `Friday always answers on port ${short(to, 12)}`;
-  if (setting === 'worktrees.setup.command') return `Task folders are prepared by running: ${short(to)}`;
+  if (setting === 'reservations.mode') return 'Agents aren’t prevented from changing the same files at the same time';
+  if (setting === 'daemon.port') return `Friday always listens on port ${short(to, 12)}`;
+  if (setting === 'worktrees.setup.command') return `Worktrees are set up by running: ${short(to)}`;
   if (setting === 'worktrees.files') {
-    return `Every copy of the project an agent works in gets your file ${short(to, 120)}; programs run there can read it`;
+    return `Every worktree gets a copy of your file ${short(to, 120)}, and programs that run there can read it`;
   }
-  if (setting === 'execution.binaries') return `Checks may run the program “${short(to, 60)}”`;
-  if (setting === 'execution.env_passthrough') return `Checks see this computer’s variable ${short(to, 60)}`;
+  if (setting === 'execution.binaries') return `Checks can run the program “${short(to, 60)}”`;
+  if (setting === 'execution.env_passthrough')
+    return `Checks can read this computer’s environment variable ${short(to, 60)}`;
   if (setting.startsWith('autonomy.')) {
     const what = COMMANDS[setting.slice('autonomy.'.length)];
     if (!what) return null;
-    if (to === 'auto') return `Agents may ${what} without asking`;
-    if (to === 'review') return `Agents may ${what} once you approve it in Friday`;
+    if (to === 'auto') return `Agents can ${what} without asking`;
+    if (to === 'review') return `Agents can ${what} after you approve it in Friday`;
     return null;
   }
   if (setting.startsWith('operations.')) {
@@ -70,8 +71,8 @@ export function looseningWords(l: Pick<LooseningItem, 'setting' | 'to'>): string
     const tool = rest.join('.');
     if (!server || to !== 'auto') return null;
     return tool === 'default'
-      ? `Every tool of “${short(server, 60)}” runs without asking`
-      : `The tool “${short(tool, 60)}” of “${short(server, 60)}” runs without asking`;
+      ? `Every tool from “${short(server, 60)}” runs without asking`
+      : `The tool “${short(tool, 60)}” from “${short(server, 60)}” runs without asking`;
   }
   return null;
 }

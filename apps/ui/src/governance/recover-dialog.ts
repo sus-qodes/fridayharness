@@ -12,18 +12,40 @@ import type { AppContext, Component, ModalRequest } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
 import { cleanText, humanize, plural } from '../ui/format.js';
 import { ARMING_TEXT, armDecisions, type Clock } from './arming.js';
-import { errorText, nextId, taskLine } from './common.js';
+import { agentNameOf, errorText, nextId, taskLine } from './common.js';
 
-export const RECOVERY_ACTIONS: Record<string, { label: string; explain: string }> = {
-  reconnect: { label: 'Wait for the session', explain: 'The agent’s session may still come back and resume.' },
-  reassign: { label: 'Reassign', explain: 'Give the task to another agent; it continues from the preserved work.' },
-  restart: { label: 'Restart', explain: 'Start a new try; the earlier work is kept first.' },
-  rebind: {
-    label: 'Continue in its new session',
-    explain: 'The agent came back in a new session: the task goes on there.',
+/** Each recovery: its button, what it does, and what is said once it is done. */
+export const RECOVERY_ACTIONS: Record<string, { label: string; explain: string; done: string }> = {
+  reconnect: {
+    label: 'Wait for session',
+    explain: 'The agent’s session may still come back and resume.',
+    done: 'Waiting for the session',
   },
-  needs_human: { label: 'Leave it for me', explain: 'The task waits, with a question for you in “Waiting for you”.' },
-  cancel: { label: 'Cancel the task', explain: 'The task does not run again; its work stays preserved.' },
+  reassign: {
+    label: 'Reassign',
+    explain: 'Assign the task to another agent. It continues from the saved changes.',
+    done: 'Task reassigned',
+  },
+  restart: {
+    label: 'Restart',
+    explain: 'Start a new attempt. The earlier changes are saved first.',
+    done: 'Task restarted',
+  },
+  rebind: {
+    label: 'Continue in new session',
+    explain: 'The agent came back in a new session. The task continues there.',
+    done: 'Task continues in the new session',
+  },
+  needs_human: {
+    label: 'Move to Needs input',
+    explain: 'The task waits, with a question for you in Needs input.',
+    done: 'Task moved to Needs input',
+  },
+  cancel: {
+    label: 'Cancel task',
+    explain: 'The task doesn’t run again. Its changes stay saved.',
+    done: 'Task canceled',
+  },
 };
 
 const PERFORMABLE = new Set<string>(['reassign', 'restart', 'rebind', 'needs_human', 'cancel']);
@@ -52,7 +74,7 @@ export function recoverDialog(
     id: reasonId,
     type: 'text',
     maxLength: 500,
-    placeholder: 'Why (recorded with the recovery; optional)',
+    placeholder: 'Why (optional, saved with the recovery)',
   });
   const el = h(
     'div',
@@ -73,9 +95,9 @@ export function recoverDialog(
     if (action === 'cancel') {
       const ok = await ctx.confirm({
         title: 'Cancel this task?',
-        body: [taskLine(ctx.store.select('board'), taskId), 'A cancelled task does not run again.'],
+        body: [taskLine(ctx.store.select('board'), taskId), 'A canceled task doesn’t run again.'],
         confirmLabel: 'Cancel task',
-        cancelLabel: 'Keep it',
+        cancelLabel: 'Keep task',
         danger: true,
       });
       if (!ok) return;
@@ -83,10 +105,11 @@ export function recoverDialog(
     busy = true;
     b.disabled = true;
     setText(status, `${look?.label ?? action}…`);
+    const done = look?.done ?? `${humanize(action)} done`;
     const r = await ctx.act(
-      `Recover: ${look?.label ?? action}`,
+      `Couldn’t recover the task (${look?.label ?? humanize(action)})`,
       () => ctx.api.recover(taskId, action, reason.value.trim() || undefined),
-      (x) => `${look?.label ?? action} done${x.preserved_ref ? `; work kept at ${x.preserved_ref}` : ''}`,
+      (x) => (x.preserved_ref ? `${done}. Earlier changes saved at ${x.preserved_ref}.` : done),
     );
     busy = false;
     b.disabled = false;
@@ -121,7 +144,8 @@ export function recoverDialog(
             h(
               'dd',
               null,
-              `${visible(a.harness.agent_key ?? a.harness.harness_id)} · ${humanize(a.harness.status).toLowerCase()}`,
+              // The agent by the name every screen gives it; a session without an agent by its id.
+              `${a.harness.agent_key ? agentNameOf(ctx.store.select('board'), a.harness.agent_key, 'Agent') : visible(a.harness.harness_id)} · ${humanize(a.harness.status).toLowerCase()}`,
               a.harness.process_alive === false ? ' · its process has ended' : '',
             ),
           )
@@ -130,7 +154,7 @@ export function recoverDialog(
         ? h(
             'div',
             { class: 'gv-meta-row' },
-            h('dt', null, 'Task folder'),
+            h('dt', null, 'Worktree'),
             h(
               'dd',
               { class: 'mono' },
@@ -148,7 +172,7 @@ export function recoverDialog(
       'ul',
       { class: 'gv-options' },
       ...a.options.map((o) => {
-        const look = RECOVERY_ACTIONS[o.action] ?? { label: o.action, explain: '' };
+        const look = RECOVERY_ACTIONS[o.action] ?? { label: humanize(o.action), explain: '' };
         const can = o.available && PERFORMABLE.has(o.action);
         let perf: HTMLButtonElement | null = null;
         if (can) {
@@ -169,8 +193,8 @@ export function recoverDialog(
             'div',
             { class: 'gv-option-head' },
             h('strong', null, look.label),
-            o.recommended ? h('span', { class: 'badge badge-good' }, 'recommended') : null,
-            !o.available ? h('span', { class: 'badge badge-muted' }, 'not available') : null,
+            o.recommended ? h('span', { class: 'badge badge-good' }, 'Recommended') : null,
+            !o.available ? h('span', { class: 'badge badge-muted' }, 'Not available') : null,
           ),
           look.explain ? h('p', { class: 'field-hint' }, look.explain) : null,
           h('p', { class: 'gv-option-reason' }, cleanText(o.reason)),
@@ -187,11 +211,11 @@ export function recoverDialog(
         ? h(
             'p',
             { class: 'field-hint' },
-            'Earlier work is kept at ',
+            'Earlier changes are saved at ',
             h('span', { class: 'mono' }, visible(a.preserved.join(', '))),
           )
         : null,
-      h('h4', { class: 'section-title' }, 'What Friday can do'),
+      h('h4', { class: 'section-title' }, 'Recovery options'),
       options,
     );
     arming.check();
@@ -205,14 +229,14 @@ export function recoverDialog(
   const folderGone = (a: RecoveryAssessment): HTMLElement | null => {
     if (!a.worktree || a.worktree.exists || a.worktree.elsewhere) return null;
     const again = button(
-      'Create the folder again',
+      'Recreate worktree',
       () => {
         again.disabled = true;
         void ctx
           .act(
-            'Create the task folder again',
+            'Couldn’t recreate the worktree',
             () => ctx.api.createWorktree(taskId),
-            'The task folder is back, from the task’s branch',
+            'Worktree recreated from the task’s branch',
           )
           .then((r) => {
             if (disposed) return;
@@ -228,7 +252,7 @@ export function recoverDialog(
       h(
         'p',
         { class: 'hidden-warning' },
-        'The task’s folder is gone. What the agent committed is still on the task’s branch; changes it had not committed are lost.',
+        'The task’s worktree is missing. What the agent committed is still on the task’s branch. Changes it hadn’t committed are lost.',
       ),
       h('div', { class: 'gv-actions' }, again),
     );
@@ -244,18 +268,18 @@ export function recoverDialog(
         if (disposed) return;
         replace(
           content,
-          h('p', { class: 'muted' }, `The task could not be assessed (${errorText(e)}).`),
-          button('Try again', () => load(), { class: 'btn' }),
+          h('p', { class: 'muted' }, `Couldn’t assess the task (${errorText(e)}).`),
+          button('Retry', () => load(), { class: 'btn' }),
         );
       },
     );
   };
   if (taskId) load();
-  else replace(content, h('p', { class: 'empty' }, 'No task was named.'));
+  else replace(content, h('p', { class: 'empty' }, 'No task was specified.'));
 
   return {
     el,
-    title: 'Recover the task',
+    title: 'Recover task',
     size: 'md',
     destroy(): void {
       disposed = true;

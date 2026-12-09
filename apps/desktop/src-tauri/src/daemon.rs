@@ -226,8 +226,8 @@ pub fn project_id_in(text: &str) -> Option<String> {
 pub fn open_project(dir: &Path) -> Result<Option<Project>, String> {
     let Some(root) = find_root(dir) else { return Ok(None) };
     let text = fs::read_to_string(root.join(".friday").join("config.yaml"))
-        .map_err(|e| format!("cannot read .friday/config.yaml: {e}"))?;
-    let id = project_id_in(&text).ok_or("the project's .friday/config.yaml has no valid project id")?;
+        .map_err(|e| format!("Couldn’t read .friday/config.yaml. {e}"))?;
+    let id = project_id_in(&text).ok_or("This project’s .friday/config.yaml has no valid project ID.")?;
     let root_text = root.to_string_lossy().to_string();
     let key = project_key(&id, &root_text);
     let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| id.clone());
@@ -255,26 +255,26 @@ pub struct Discovery {
 }
 
 pub fn parse_discovery(text: &str, project_id: &str) -> Result<Discovery, String> {
-    let d: DiscoveryFile = serde_json::from_str(text).map_err(|e| format!("daemon.json does not parse: {e}"))?;
+    let d: DiscoveryFile = serde_json::from_str(text).map_err(|e| format!("Couldn’t parse daemon.json. {e}"))?;
     if d.host != "127.0.0.1" || d.port == 0 || d.pid == 0 {
-        return Err("daemon.json does not name a daemon on 127.0.0.1".into());
+        return Err("daemon.json doesn’t point to Friday on 127.0.0.1.".into());
     }
     if d.project_id != project_id {
-        return Err("daemon.json belongs to another project".into());
+        return Err("daemon.json belongs to another project.".into());
     }
     Ok(Discovery { pid: d.pid, port: d.port, instance_id: d.instance_id })
 }
 
 pub fn read_discovery(p: &Project) -> Result<Discovery, CmdError> {
     let text = fs::read_to_string(p.private_dir.join("daemon.json"))
-        .map_err(|_| CmdError::offline("Friday is not running for this project (no daemon.json)"))?;
+        .map_err(|_| CmdError::offline("Friday isn’t running for this project (no daemon.json)."))?;
     parse_discovery(&text, &p.id).map_err(CmdError::offline)
 }
 
 pub fn read_token(p: &Project) -> Result<Token, CmdError> {
     let text = fs::read_to_string(p.private_dir.join("operator.token"))
-        .map_err(|_| CmdError::offline("Friday's operator token is missing (is Friday running?)"))?;
-    Token::new(text).ok_or_else(|| CmdError::offline("Friday's operator token is not readable"))
+        .map_err(|_| CmdError::offline("Friday’s operator token is missing. Check that Friday is running."))?;
+    Token::new(text).ok_or_else(|| CmdError::offline("Couldn’t read Friday’s operator token."))
 }
 
 // ---- health -------------------------------------------------------------------------------------
@@ -609,9 +609,9 @@ pub fn run_cli(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd.spawn().map_err(|e| format!("could not run node: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("Couldn’t run Node.js. {e}"))?;
     if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(data).map_err(|e| format!("could not pass the input: {e}"))?;
+        pipe.write_all(data).map_err(|e| format!("Couldn’t send the input to the command. {e}"))?;
         drop(pipe);
     }
     let mut out = child.stdout.take().ok_or("no output pipe")?;
@@ -634,7 +634,7 @@ pub fn run_cli(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("the command did not finish within {} s", timeout.as_secs()));
+                return Err(format!("The command didn’t finish within {} s.", timeout.as_secs()));
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -673,9 +673,9 @@ pub fn start(p: &Project, install: &Install) -> Result<Discovery, StartFailure> 
     let fail = |message: String, log: &Path| StartFailure { message, log_tail: tail(log, 40) };
     let log_path = console_log(p);
     if let Some(dir) = log_path.parent() {
-        fs::create_dir_all(dir).map_err(|e| fail(format!("cannot create {}: {e}", dir.display()), &log_path))?;
+        fs::create_dir_all(dir).map_err(|e| fail(format!("Couldn’t create {}. {e}", dir.display()), &log_path))?;
     }
-    let log = fs::File::create(&log_path).map_err(|e| fail(format!("cannot write the console log: {e}"), &log_path))?;
+    let log = fs::File::create(&log_path).map_err(|e| fail(format!("Couldn’t write the console log. {e}"), &log_path))?;
     let log_err = log.try_clone().map_err(|e| fail(e.to_string(), &log_path))?;
     let mut cmd = Command::new(&install.node);
     cmd.arg(&install.cli)
@@ -688,13 +688,13 @@ pub fn start(p: &Project, install: &Install) -> Result<Discovery, StartFailure> 
         .stderr(log_err);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    let mut child = cmd.spawn().map_err(|e| fail(format!("could not run node: {e}"), &log_path))?;
+    let mut child = cmd.spawn().map_err(|e| fail(format!("Couldn’t run Node.js. {e}"), &log_path))?;
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             return Err(fail(
                 format!(
-                    "Friday stopped while starting (exit code {})",
+                    "Friday stopped while starting (exit code {}).",
                     status.code().map(|c| c.to_string()).unwrap_or_else(|| "unknown".into())
                 ),
                 &log_path,
@@ -710,7 +710,7 @@ pub fn start(p: &Project, install: &Install) -> Result<Discovery, StartFailure> 
             }
         }
         if Instant::now() >= deadline {
-            return Err(fail(format!("Friday did not answer within {} s", START_TIMEOUT.as_secs()), &log_path));
+            return Err(fail(format!("Friday didn’t respond within {} s.", START_TIMEOUT.as_secs()), &log_path));
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -737,7 +737,7 @@ pub fn stop(p: &Project) -> Result<(), CmdError> {
     let deadline = Instant::now() + STOP_TIMEOUT;
     while crate::platform_windows::pid_alive(d.pid) {
         if Instant::now() >= deadline {
-            return Err(CmdError::offline("Friday did not stop within two minutes"));
+            return Err(CmdError::offline("Friday didn’t stop within 2 minutes."));
         }
         std::thread::sleep(Duration::from_millis(250));
     }

@@ -54,27 +54,30 @@ export async function cancelTask(
 ): Promise<boolean> {
   const waiting = openDependents(ctx.store.select('board'), task.task_id);
   let dependents: 'cancel' | 'release' | undefined;
+  const one = waiting.length === 1;
   if (waiting.length) {
     const names = waiting.slice(0, NAMED).map((t) => `• ${truncate(cleanText(t.summary), 120)}`);
     const also = await ctx.confirm({
-      title: `${plural(waiting.length, 'other task')} ${waiting.length === 1 ? 'waits' : 'wait'} for this one`,
+      title: `Cancel ${plural(waiting.length, 'dependent task')} too?`,
       body: [
         ...names,
         ...(waiting.length > NAMED ? [`and ${waiting.length - NAMED} more`] : []),
-        'A task that waits for a cancelled one can never start. Cancel them as well, or keep them and let them start without this task?',
-        'You can still back out in the next step.',
+        one
+          ? 'A task that depends on a canceled task can never start. Cancel it too, or keep it and let it start without this task.'
+          : 'A task that depends on a canceled task can never start. Cancel them too, or keep them and let them start without this task.',
+        'You can still change your mind in the next step.',
       ],
-      confirmLabel: waiting.length === 1 ? 'Cancel it too' : 'Cancel them too',
-      cancelLabel: waiting.length === 1 ? 'Keep it' : 'Keep them',
+      confirmLabel: one ? 'Cancel task' : 'Cancel tasks',
+      cancelLabel: one ? 'Keep task' : 'Keep tasks',
       danger: true,
     });
     dependents = also ? 'cancel' : 'release';
   }
   const consequence =
     dependents === 'cancel'
-      ? `${plural(waiting.length, 'task')} that ${waiting.length === 1 ? 'depends' : 'depend'} on it ${waiting.length === 1 ? 'is' : 'are'} cancelled too.`
+      ? `${plural(waiting.length, 'task')} that ${one ? 'depends' : 'depend'} on it ${one ? 'is' : 'are'} canceled too.`
       : dependents === 'release'
-        ? `${plural(waiting.length, 'task')} that ${waiting.length === 1 ? 'depends' : 'depend'} on it ${waiting.length === 1 ? 'is' : 'are'} kept and no longer ${waiting.length === 1 ? 'waits' : 'wait'} for it.`
+        ? `${plural(waiting.length, 'task')} that ${one ? 'depends' : 'depend'} on it ${one ? 'is' : 'are'} kept and can start without it.`
         : null;
   // The desktop asks in its own dialog, which says the same; a browser asks here.
   if (!ctx.platform.desktop) {
@@ -82,22 +85,22 @@ export async function cancelTask(
       title: 'Cancel this task?',
       body: [
         opts.line ??
-          `“${truncate(cleanText(task.summary ?? task.task_id), 160)}” stops for good: it will not run again.`,
-        'Its folder and its preserved work are kept.',
+          `“${truncate(cleanText(task.summary ?? task.task_id), 160)}” stops permanently and won’t run again.`,
+        'Its worktree and preserved changes are kept.',
         ...(consequence ? [consequence] : []),
       ],
       confirmLabel: 'Cancel task',
-      cancelLabel: 'Keep it',
+      cancelLabel: 'Keep task',
       danger: true,
     });
     if (!ok) return false;
   }
   const r = await ctx.act(
-    'Cancel the task',
+    'Couldn’t cancel the task',
     () => ctx.api.taskAction(task.task_id, 'cancel', opts.reason, dependents ? { dependents } : undefined),
     dependents === 'cancel'
-      ? `Task cancelled, and ${plural(waiting.length, 'task')} that waited for it`
-      : 'Task cancelled',
+      ? `Task canceled, and ${plural(waiting.length, 'task')} that depended on it`
+      : 'Task canceled',
   );
   if (r) ctx.refresh();
   return Boolean(r);

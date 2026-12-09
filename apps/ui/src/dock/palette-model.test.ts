@@ -42,6 +42,12 @@ describe('collectEntries', () => {
     expect(ids).toContain('cmd:pause');
     expect(ids).not.toContain('cmd:resume');
     expect(ids).toContain('agent:claude-1');
+    // An agent is listed by its product name; the key Friday knows it by still finds it.
+    const agent = entries.find((e) => e.id === 'agent:claude-1');
+    expect(agent?.label).toBe('Claude Code');
+    expect(agent?.keywords).toContain('claude-1');
+    expect(rankEntries(entries, 'claude-1')[0]?.entry.id).toBe('agent:claude-1');
+    expect(entries.find((e) => e.id === 'task:task_00000000000000000000api001')?.detail).not.toContain('claude-1');
     expect(ids).toContain('task:task_00000000000000000000api001');
     expect(ids).toContain('goal:goal_0000000000000000000000gg01');
     expect(ids).toContain('file:task_00000000000000000000api001:backend/src/billing.ts');
@@ -83,7 +89,7 @@ describe('collectEntries', () => {
     const entries = boardEntries(ctx.store.select('board'), null);
     const plans = entries.filter((e) => e.id.startsWith('goal-plan:'));
     expect(plans.map((e) => e.id)).toEqual(['goal-plan:goal_open']);
-    expect(plans[0]).toMatchObject({ group: 'goal', label: 'Write the plan: Add subscriptions' });
+    expect(plans[0]).toMatchObject({ group: 'goal', label: 'Write plan: Add subscriptions' });
     expect(rankEntries(entries, 'write plan')[0]?.entry.id).toBe('goal-plan:goal_open');
     await plans[0]?.run(ctx);
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: 'goal_open', mode: 'first' });

@@ -242,7 +242,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       return errorResponse(c, new FridayError('permission_denied', 'token belongs to another project'));
     // A UI session past its age limit is revoked here, on the request that finds it (plan M9 §5.1).
     if (deps.uiAuth?.expire(status.info.credential_id)) {
-      return errorResponse(c, new FridayError('token_revoked', 'the interface session ended; open Friday again'));
+      return errorResponse(c, new FridayError('token_revoked', 'The session ended. Open Friday again.'));
     }
     // A UI session is for the interface's own routes: no admin, no protocol, no session binding
     // (plan M9 §5.2). The CLI and the desktop shell use the operator token itself.
@@ -487,7 +487,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
           pid,
           actor,
           String(e.escalation_id),
-          'every file is decided; the agent in the folder can take the task now',
+          'every file is decided, and the agent in the folder can take the task now',
         );
       }
     }
@@ -579,7 +579,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       const code = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
       throw new FridayError(
         'invalid_request',
-        `${FRIDAY_DIR}/${CONFIG_FILE} could not be written (${code}): it is read-only, or open in a program that holds it. Close it there, or make it writable, then try again; nothing was changed`,
+        `${FRIDAY_DIR}/${CONFIG_FILE} couldn’t be written (${code}). It is read-only, or open in a program that holds it. Close it there, or make it writable, then try again. Nothing was changed.`,
       );
     }
   };
@@ -689,7 +689,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       if (!s) {
         throw new FridayError(
           'invalid_request',
-          `"${name}" is not a check Friday found in this project's package.json; write it into ${FRIDAY_DIR}/${CONFIG_FILE} by hand`,
+          `"${name}" isn’t a check Friday found in this project’s package.json. Add it to ${FRIDAY_DIR}/${CONFIG_FILE} by hand.`,
         );
       }
       return { name: s.name, kind: s.kind, command: s.command, args: s.args };
@@ -1166,7 +1166,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   }
   app.post(`${P}/approvals/:aid/revoke`, allow(...OPERATOR), async (c) => {
     const body = z.object({ note: z.string().max(500).optional() }).parse(await c.req.json().catch(() => ({})));
-    state.revokeApproval(pid, HUMAN, c.req.param('aid'), body.note ?? 'revoked by a human');
+    state.revokeApproval(pid, HUMAN, c.req.param('aid'), body.note ?? 'revoked by you');
     return c.json({ ok: true, approval_id: c.req.param('aid'), status: 'revoked' });
   });
   app.get(`${P}/escalations`, allow(...OPERATOR), (c) =>
@@ -1535,7 +1535,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   app.post(`${P}/memory/:mid/retract`, allow(...OPERATOR), async (c) => {
     const body = await json(c);
     return c.json(
-      state.memory.retract(pid, humanMemory, c.req.param('mid'), String(body.reason ?? 'retracted by a human')),
+      state.memory.retract(pid, humanMemory, c.req.param('mid'), String(body.reason ?? 'retracted by you')),
     );
   });
   app.post(`${P}/memory/:mid/supersede`, allow(...OPERATOR), async (c) => {
@@ -1543,13 +1543,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
     if (typeof body.by !== 'string')
       throw new FridayError('invalid_request', 'supersede needs "by": the memory that replaces it');
     return c.json(
-      state.memory.supersede(
-        pid,
-        humanMemory,
-        c.req.param('mid'),
-        body.by,
-        String(body.reason ?? 'superseded by a human'),
-      ),
+      state.memory.supersede(pid, humanMemory, c.req.param('mid'), body.by, String(body.reason ?? 'superseded by you')),
     );
   });
 
@@ -1635,7 +1629,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
       if (gone.length) {
         throw new FridayError(
           'invalid_request',
-          'the project settings changed since you looked: that setting is not asked for any more, or not with that value. Look at the list again',
+          'The project settings changed since you looked. That setting isn’t asked for anymore, or not with that value. Look at the list again.',
           { missing: gone },
         );
       }
@@ -1720,7 +1714,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   app.get(`${P}/routing/preferences`, allow(...OPERATOR), (c) => c.json({ workers: routingOf().preview() }));
   app.post(`${P}/routing/preferences`, allow(...OPERATOR), async (c) => {
     const body = z.object({ role: z.string(), preference: WorkerPreference }).parse(await json(c));
-    if (!Object.hasOwn(WORKER_ROLES, body.role)) throw new FridayError('invalid_request', 'Choose a worker role');
+    if (!Object.hasOwn(WORKER_ROLES, body.role)) throw new FridayError('invalid_request', 'Choose an agent role.');
     const routing = routingOf();
     routing.savePreference(body.role, body.preference);
     return c.json({ workers: routing.preview() });
@@ -1749,7 +1743,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
     if (body.model && !routingOf().models.some((m) => m.id === body.model)) {
       throw new FridayError(
         'invalid_request',
-        `${body.model} is not in the registry; add it under routing.models in .friday/config.yaml first`,
+        `${body.model} isn’t in the model list. Add it under routing.models in .friday/config.yaml first.`,
       );
     }
     return c.json({ pin: state.pinRouting(pid, HUMAN, body) }, 201);
@@ -1816,7 +1810,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
     if (task.status !== 'COMPLETED' || !task.goal_id) {
       throw new FridayError(
         'invalid_request',
-        `only a completed task of a goal is integrated; ${task.task_id} is ${task.status}${task.goal_id ? '' : ' without a goal'}`,
+        `Only a completed task of a goal can be merged. ${task.task_id} is ${task.status}${task.goal_id ? '' : ' without a goal'}.`,
       );
     }
     // `repaired`: a human repaired a failed or conflicted integration on the task branch (review M7.1 R04).
@@ -1835,7 +1829,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
     if (unfit && !deps.state.q.worktreeForTask(task.task_id)) {
       throw new FridayError(
         'invalid_request',
-        `${task.task_id} was made in the project folder, so there is no copy of its own for an agent to merge it in`,
+        `${task.task_id} was made in the project folder, so there is no worktree of its own for an agent to merge it in.`,
       );
     }
     return c.json({ task: deps.state.sendBackUnintegrated(pid, HUMAN, task.task_id) });
@@ -1867,12 +1861,7 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   app.post(`${P}/file-reservations/:rid/release`, allow(...OPERATOR), async (c) => {
     const body = z.object({ note: z.string().max(500).optional() }).parse(await c.req.json().catch(() => ({})));
     return c.json({
-      reservation: deps.state.releaseFileReservation(
-        pid,
-        HUMAN,
-        c.req.param('rid'),
-        body.note ?? 'released by a human',
-      ),
+      reservation: deps.state.releaseFileReservation(pid, HUMAN, c.req.param('rid'), body.note ?? 'released by you'),
     });
   });
 

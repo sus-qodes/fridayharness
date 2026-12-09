@@ -389,7 +389,7 @@ export async function verifyArchive(archive, { log = () => {} } = {}) {
     const studio = await fetchStatus(outcome.studio);
     check(
       'the Studio is served from the archive',
-      studio.status === 200 && /Friday Studio/.test(studio.body),
+      studio.status === 200 && studio.body.includes('<title>Friday</title>'),
       String(studio.status),
     );
 

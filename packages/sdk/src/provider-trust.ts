@@ -32,7 +32,7 @@ type ApprovalFile = Record<string, ProviderApproval>;
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 function checkName(provider: string): void {
-  if (!NAME.test(provider)) throw new FridayError('invalid_request', `unknown provider name "${provider}"`);
+  if (!NAME.test(provider)) throw new FridayError('invalid_request', `Unknown provider name "${provider}".`);
 }
 
 function approvalsFile(ref: Pick<ProjectRef, 'project_key'>, env: NodeJS.ProcessEnv): string {
@@ -68,10 +68,11 @@ export function approveProvider(
 ): ProviderApproval {
   checkName(provider);
   const budget = opts.daily_budget_usd ?? null;
-  if (budget !== null && !(budget >= 0)) throw new FridayError('invalid_request', 'the budget must be zero or more');
+  if (budget !== null && !(budget >= 0))
+    throw new FridayError('invalid_request', 'The spending limit must be zero or more.');
   const calls = opts.daily_calls ?? null;
   if (calls !== null && !(Number.isInteger(calls) && calls >= 0)) {
-    throw new FridayError('invalid_request', 'the requests a day must be a whole number, zero or more');
+    throw new FridayError('invalid_request', 'Requests per day must be a whole number, zero or more.');
   }
   const all = readApprovals(ref, env);
   const approval: ProviderApproval = {
@@ -215,7 +216,7 @@ export function choosePlanner(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
   if (provider !== null && !(PLANNER_CHOICES as readonly string[]).includes(provider)) {
-    throw new FridayError('invalid_request', `"${provider}" is not a planner this machine can choose`);
+    throw new FridayError('invalid_request', `"${provider}" isn’t available for planning on this computer.`);
   }
   const data = readPlannerFile(ref, env);
   if (provider === null) delete data.provider;
@@ -340,7 +341,7 @@ export function choosePlannerModel(
   provider?: string,
 ): void {
   if (model !== null && !PLANNER_MODEL.test(model)) {
-    throw new FridayError('invalid_request', `"${model}" is not a model name`);
+    throw new FridayError('invalid_request', `"${model}" isn’t a valid model name.`);
   }
   const data = readPlannerFile(ref, env);
   if (provider && !CLAUDE_PLANNERS.has(provider)) {
@@ -384,14 +385,14 @@ export function setProviderEndpoint(
   try {
     url = new URL(baseUrl);
   } catch {
-    throw new FridayError('invalid_request', `"${baseUrl}" is not a URL`);
+    throw new FridayError('invalid_request', `"${baseUrl}" isn’t a valid URL.`);
   }
   // Loopback addresses only, written as addresses (E.3: names can resolve elsewhere).
   const local = url.hostname === '127.0.0.1' || url.hostname === '[::1]';
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
     throw new FridayError(
       'invalid_request',
-      'a provider endpoint must use https (plain http only to 127.0.0.1 or [::1])',
+      'A provider endpoint must use https. Plain http is allowed only to 127.0.0.1 or [::1].',
     );
   }
   writePrivateFile(

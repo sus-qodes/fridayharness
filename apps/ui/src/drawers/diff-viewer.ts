@@ -10,7 +10,7 @@ import type { GoalDiff, RunView, TaskDiff, TaskDiffFile } from '@friday/protocol
 import { visible } from '../model/text.js';
 import type { AppContext, Component, DrawerRequest } from '../shell/context.js';
 import { button, type Child, h, replace } from '../ui/dom.js';
-import { cleanText, plural, shortId, truncate } from '../ui/format.js';
+import { cleanText, humanize, plural, shortId, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { badge, errorNote, joinPath, loading, mono, shortSha, type Tone } from './common.js';
 import { type DiffLine, diffLines, firstChangedLine, type LineDiff, pairRows } from './diff.js';
@@ -27,29 +27,34 @@ let rememberedMode: DiffMode = 'unified';
 
 /** Why a file shows no line diff, or null when it can be diffed. */
 export function fileNotice(file: TaskDiffFile, truncated = false): string | null {
-  if (file.protected) return 'Protected file: Friday never shows its content.';
-  if (file.link) return 'Reached through a link or junction: Friday does not read it.';
-  if (file.binary) return 'Binary file: no line diff.';
+  if (file.protected) return 'Protected file. Friday never shows its contents.';
+  if (file.link) return 'Reached through a link or junction. Friday doesn’t read it.';
+  if (file.binary) return 'Binary file not shown.';
   if (file.too_large) return 'Too large to show (over 256 KB on a side).';
   const noBefore = file.before === null && file.change !== 'added';
   const noAfter = file.after === null && file.change !== 'deleted';
   if (noBefore && noAfter)
-    return truncated ? 'Listed without contents: the diff reached its size cap.' : 'No content was sent for this file.';
+    return truncated
+      ? 'Listed without contents. The diff reached its size limit.'
+      : 'No content was sent for this file.';
   return null;
 }
+
+/** The label of a file whose changes are not committed: shown at the file, left out of the list. */
+const UNCOMMITTED = 'Uncommitted';
 
 /** The labels of a file in the list. */
 export function fileLabels(file: TaskDiffFile): { text: string; tone: Tone }[] {
   const out: { text: string; tone: Tone }[] = [];
   out.push({
-    text: file.change,
+    text: humanize(file.change),
     tone: file.change === 'added' ? 'good' : file.change === 'deleted' ? 'danger' : 'info',
   });
-  if (file.protected) out.push({ text: 'protected', tone: 'warn' });
-  if (file.link) out.push({ text: 'link', tone: 'warn' });
-  if (file.binary) out.push({ text: 'binary', tone: 'muted' });
-  if (file.too_large) out.push({ text: 'too large', tone: 'muted' });
-  if (file.uncommitted) out.push({ text: 'uncommitted', tone: 'muted' });
+  if (file.protected) out.push({ text: 'Protected', tone: 'warn' });
+  if (file.link) out.push({ text: 'Link', tone: 'warn' });
+  if (file.binary) out.push({ text: 'Binary', tone: 'muted' });
+  if (file.too_large) out.push({ text: 'Too large', tone: 'muted' });
+  if (file.uncommitted) out.push({ text: UNCOMMITTED, tone: 'muted' });
   return out;
 }
 
@@ -71,7 +76,7 @@ function lineNo(n: number | null): HTMLElement {
 }
 
 const SIGN: Record<DiffLine['kind'], string> = { context: ' ', add: '+', del: '−' };
-const SPOKEN: Record<DiffLine['kind'], string> = { context: '', add: 'added', del: 'removed' };
+const SPOKEN: Record<DiffLine['kind'], string> = { context: '', add: 'Added', del: 'Removed' };
 
 /** Git's mark after a last line that does not end in a newline. */
 export const NO_NEWLINE = 'No newline at end of file';
@@ -121,7 +126,7 @@ export function renderFileDiff(file: TaskDiffFile, opts: FileDiffOptions): HTMLE
   }
   if (diff.replaced) {
     root.append(
-      h('div', { class: 'dr-notice' }, 'More than 5 000 lines on a side: shown as a whole-file replacement.'),
+      h('div', { class: 'dr-notice' }, 'More than 5,000 lines on a side. Shown as a whole-file replacement.'),
     );
   }
   const lang = languageOf(file.path);
@@ -196,7 +201,7 @@ export function renderFileDiff(file: TaskDiffFile, opts: FileDiffOptions): HTMLE
   }
   if (remaining > 0) {
     const more = button(
-      `Show the remaining ${plural(remaining, 'line')}`,
+      `Show ${plural(remaining, 'more line')}`,
       () => {
         root.replaceWith(renderFileDiff(file, { ...opts, diff, maxRows: Number.POSITIVE_INFINITY }));
       },
@@ -210,7 +215,7 @@ export function renderFileDiff(file: TaskDiffFile, opts: FileDiffOptions): HTMLE
 function counts(added: number | null | undefined, removed: number | null | undefined): HTMLElement {
   return h(
     'span',
-    { class: 'dr-delta', aria: { label: `${added ?? 0} lines added, ${removed ?? 0} removed` } },
+    { class: 'dr-delta', aria: { label: `${plural(added ?? 0, 'line')} added, ${removed ?? 0} removed` } },
     h('span', { class: 'dr-delta-add' }, `+${added ?? '—'}`),
     ' ',
     h('span', { class: 'dr-delta-del' }, `−${removed ?? '—'}`),
@@ -218,10 +223,10 @@ function counts(added: number | null | undefined, removed: number | null | undef
 }
 
 const SOURCE: Record<TaskDiff['source'], string> = {
-  worktree: 'the task’s folder, as the current attempt left it',
-  verified: 'the verified tree',
-  integrated: 'the integrated commit',
-  none: 'what the agent reported (no contents)',
+  worktree: 'the task’s worktree, as the current attempt left it',
+  verified: 'the checked commit',
+  integrated: 'the merged commit',
+  none: 'the agent’s report (no file contents)',
 };
 
 type AnyDiff = TaskDiff | GoalDiff;
@@ -231,8 +236,12 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
   const id = request.id ?? '';
   const board = ctx.store.select('board');
   const task = goalMode ? undefined : board?.tasks.find((t) => t.task_id === id);
+  // The goal or the task by its own words; one the board no longer holds has only its id.
+  const goal = goalMode ? board?.goals.find((g) => g.goal_id === id) : undefined;
   const title = goalMode
-    ? `Goal diff ${shortId(id)}`
+    ? goal
+      ? `Goal diff · ${truncate(cleanText(goal.objective ?? goal.request), 48)}`
+      : `Goal diff ${shortId(id)}`
     : task
       ? `Diff · ${truncate(cleanText(task.summary), 48)}`
       : `Diff ${shortId(id)}`;
@@ -311,7 +320,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
       total,
       plural(data.files.length, 'file'),
       ' ',
-      known ? counts(added, removed) : h('span', { class: 'muted' }, 'counting…'),
+      known ? counts(added, removed) : h('span', { class: 'muted' }, 'Counting…'),
     );
   }
 
@@ -355,7 +364,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
               'span',
               { class: 'dr-item-meta' },
               fileLabels(file)
-                .filter((l) => l.text !== 'uncommitted')
+                .filter((l) => l.text !== UNCOMMITTED)
                 .map((l) => badge(l.text, l.tone)),
               h(
                 'span',
@@ -392,7 +401,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
     if (!data) return;
     const file = data.files.find((f) => f.path === selected);
     if (!file) {
-      replace(main, h('div', { class: 'empty' }, data.files.length ? 'Choose a file.' : 'No changed files.'));
+      replace(main, h('div', { class: 'empty' }, data.files.length ? 'Select a file.' : 'No changed files.'));
       return;
     }
     const d = diffOf(file);
@@ -426,9 +435,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
                 () => ctx.platform.openInEditor(joinPath(rootDir(), file.path), line),
                 {
                   class: 'btn btn-ghost',
-                  title: goalMode
-                    ? "Opens the main checkout's copy of this file"
-                    : 'Opens this file where the agent works',
+                  title: goalMode ? 'Opens this file in your project folder' : 'Opens this file where the agent works',
                 },
               )
             : null,
@@ -457,12 +464,12 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
       h(
         'div',
         { class: 'dr-banner dr-banner-warn', role: 'note' },
-        h('strong', null, 'What the agent says differs from what Friday saw'),
+        h('strong', null, 'The agent’s report differs from what Friday observed'),
         d.claimedNotSeen.length
           ? h(
               'div',
               null,
-              'Claimed by the agent but not seen changing by Friday: ',
+              'Reported by the agent, but Friday saw no change: ',
               d.claimedNotSeen.map((p, i) => [i ? ', ' : '', mono(p)]),
             )
           : null,
@@ -470,7 +477,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
           ? h(
               'div',
               null,
-              'Changed but not in the agent’s claim: ',
+              'Changed, but not in the agent’s report: ',
               d.seenNotClaimed.map((p, i) => [i ? ', ' : '', mono(p)]),
             )
           : null,
@@ -486,7 +493,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
         sourceLine,
         'Goal branch ',
         mono(g.branch),
-        ` · ${plural(g.commits_ahead.length, 'commit')} ahead of your own branch · merge base ${shortSha(g.merge_base)}`,
+        ` · ${plural(g.commits_ahead.length, 'commit')} ahead of your branch · merge base ${shortSha(g.merge_base)}`,
       );
       replace(
         extra,
@@ -521,7 +528,8 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
 
   function notes(list: string[], truncated: boolean): Child {
     const items = list.map((n) => h('li', null, truncate(cleanText(n), 300)));
-    if (truncated) items.push(h('li', null, 'The diff reached its cap: some files are listed without contents.'));
+    if (truncated)
+      items.push(h('li', null, 'The diff reached its size limit. Some files are listed without contents.'));
     return items.length ? h('ul', { class: 'dr-notes muted' }, items) : null;
   }
 
@@ -537,7 +545,7 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
   }
 
   async function load(): Promise<void> {
-    replace(main, loading(goalMode ? 'Reading the goal branch…' : 'Reading the changes…'));
+    replace(main, loading(goalMode ? 'Loading goal branch…' : 'Loading changes…'));
     replace(list);
     try {
       const d = goalMode ? await ctx.api.goalDiff(id) : await ctx.api.taskDiff(id);
@@ -547,8 +555,8 @@ export function createDiffViewer(ctx: AppContext, request: DrawerRequest): Compo
       if (destroyed) return;
       replace(
         main,
-        errorNote(goalMode ? 'Could not read the goal diff' : 'Could not read the diff', e),
-        button('Try again', () => void load(), { class: 'btn' }),
+        errorNote(goalMode ? 'Couldn’t load the goal diff' : 'Couldn’t load the diff', e),
+        button('Retry', () => void load(), { class: 'btn' }),
       );
       return;
     }

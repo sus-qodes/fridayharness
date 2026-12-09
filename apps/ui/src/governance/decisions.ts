@@ -9,6 +9,7 @@
  */
 import type { ApprovalRow, UiSnapshot } from '@friday/protocol';
 import type { Reach } from '../api/client.js';
+import { capabilityWords } from '../model/capability-words.js';
 import { fits } from '../model/text.js';
 import type { AppContext } from '../shell/context.js';
 import { isAlreadyDecided, isExpired, riskOf } from './common.js';
@@ -19,7 +20,7 @@ export type DecisionOutcome = 'done' | 'already' | 'failed' | 'busy';
 
 export const REACH_LABEL: Record<Reach, string> = {
   once: 'once',
-  run: 'for this try',
+  run: 'for this attempt',
   task: 'for this task',
 };
 
@@ -29,9 +30,12 @@ export const REACH_LABEL: Record<Reach, string> = {
  */
 export function modalReason(a: Pick<ApprovalRow, 'risk' | 'target'>, reuse: Reach): string | null {
   if (riskOf(a) === 'high')
-    return a.risk ? 'A high-risk action is decided in the full view, with a hold.' : 'Its risk is not known.';
-  if (reuse === 'task') return 'Allowing it for the whole task is done in the full view, with a hold.';
-  if (!fits(a.target ?? '')) return 'What it asks for is too long to read on the card.';
+    return a.risk
+      ? 'A high-risk action is decided in the full view, where you hold the button to allow it.'
+      : 'Its risk isn’t known.';
+  if (reuse === 'task')
+    return 'Allowing it for the whole task is done in the full view, where you hold the button to allow it.';
+  if (!fits(a.target ?? '')) return 'The request is too long to read on the card.';
   return null;
 }
 
@@ -110,7 +114,9 @@ export async function decideApproval(
   deciding.add(id);
   const index = removeApproval(ctx, id);
   try {
-    const label = decision.allow ? `Allow ${approval.capability}` : `Deny ${approval.capability}`;
+    // Said only when the call fails, as the first line of the error.
+    const what = capabilityWords(approval.capability);
+    const label = decision.allow ? `Couldn’t allow the request (${what})` : `Couldn’t deny the request (${what})`;
     const result = await ctx.act<unknown>(label, async () => {
       try {
         if (decision.allow) return await ctx.api.approve(id, decision.reuse);
@@ -133,7 +139,7 @@ export async function decideApproval(
     ctx.toast({
       kind: 'success',
       text: decision.allow ? `Allowed ${REACH_LABEL[decision.reuse]}` : 'Denied',
-      detail: approval.capability,
+      detail: what,
       timeoutMs: 3000,
     });
     ctx.react(decision.allow ? 'approved' : 'denied', approval.capability);

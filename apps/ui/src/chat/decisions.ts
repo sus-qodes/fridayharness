@@ -6,9 +6,9 @@
  * - an approval: `approvalCard`, the same card as the rail and the Notch;
  * - a question: `questionCard`;
  * - a proposed plan: an entry that opens the plan review;
- * - handed-in work the person is the one to check: an entry that opens the "Check the task"
- *   dialog, the one "Work to check" of the waiting list opens (2026-12-06);
- * - finished work to land: an entry that opens the Land dialog.
+ * - handed-in work the person is the one to check: an entry that opens the "Review changes"
+ *   dialog, the one the waiting list opens (2026-12-06);
+ * - finished work to land: an entry that opens the Merge dialog.
  *
  * Nothing is decided by code of the Chat's own: one decision has one implementation and one id
  * everywhere, so deciding it here clears it everywhere. A decision that is no longer on the board
@@ -134,43 +134,38 @@ export function decisionSlot(ctx: AppContext): DecisionSlot {
       ]
         .filter(Boolean)
         .join(' · ');
-      const review = button('Review the plan', () => openModal(ctx, { kind: 'plan-review', id: found.goalId }), {
+      const review = button('Review plan', () => openModal(ctx, { kind: 'plan-review', id: found.goalId }), {
         class: 'btn ch-entry-open',
         aria: { haspopup: 'dialog' },
       });
       return {
-        el: entry('plan', 'A plan waits for your approval', `${line}. Nothing starts before you approve it.`, review),
+        el: entry('plan', 'A plan needs your approval', `${line}. Nothing starts until you approve it.`, review),
         sig: found.sig,
         card: null,
       };
     }
     if (found.kind === 'check') {
-      // The same dialog as "Work to check" in the waiting list: what was claimed, what changed, the checks.
-      const check = button('Check the work…', () => openModal(ctx, { kind: 'verify', id: found.taskId }), {
+      // The same dialog as the waiting list opens: what was claimed, what changed, the checks.
+      const check = button('Review changes…', () => openModal(ctx, { kind: 'verify', id: found.taskId }), {
         class: 'btn ch-entry-open',
         aria: { haspopup: 'dialog' },
       });
-      const who = found.worker ?? 'The worker';
+      const who = found.worker ?? 'The agent';
       return {
-        el: entry(
-          'check',
-          'The work waits for your check',
-          `${who} says it is done. You see what changed and run the checks.`,
-          check,
-        ),
+        el: entry('check', 'Ready for review', `${who} finished. Review the changes and run the checks.`, check),
         sig: found.sig,
         card: null,
       };
     }
-    const land = button('Land…', () => openModal(ctx, { kind: 'land', id: found.goalId }), {
+    const land = button('Merge…', () => openModal(ctx, { kind: 'land', id: found.goalId }), {
       class: 'btn ch-entry-open',
       aria: { haspopup: 'dialog' },
     });
     return {
       el: entry(
         'land',
-        'The work is ready to land',
-        'Landing puts it into your project. You see what it does before anything is merged.',
+        'Ready to merge',
+        'Merging puts the changes into your project’s branch. You review what it does before anything is merged.',
         land,
       ),
       sig: found.sig,

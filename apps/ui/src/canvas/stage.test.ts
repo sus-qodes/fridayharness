@@ -95,12 +95,12 @@ describe('mountStudio', () => {
     for (const id of [API, UI, LOOSE, 'pod:claude-1', 'pod:codex-1']) expect(card(host, id)).not.toBeNull();
     expect(host.querySelectorAll('.nd-task')).toHaveLength(5);
     expect(host.querySelectorAll('.nd-pod')).toHaveLength(2);
-    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).toContain('Loose tasks');
+    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).toContain('Tasks without a goal');
     const r = studio.layout().rects.get(API);
     expect(card(host, API)?.style.transform).toBe(`translate(${r?.x}px, ${r?.y}px)`);
     expect(card(host, API)?.style.width).toBe('300px');
     expect(host.querySelector('.cv-empty')?.hasAttribute('hidden')).toBe(true);
-    expect(host.querySelector('.cv-stage')?.getAttribute('aria-label')).toBe('Studio canvas');
+    expect(host.querySelector('.cv-stage')?.getAttribute('aria-label')).toBe('Friday Canvas');
   });
 
   it('renders hostile daemon strings as text', () => {
@@ -190,7 +190,7 @@ describe('mountStudio', () => {
     expect(card(host, API)).toBe(before);
     expect(card(host, API)?.dataset.status).toBe('READY_FOR_VERIFICATION');
     expect(card(host, LOOSE)).toBeNull();
-    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).not.toContain('Loose tasks');
+    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).not.toContain('Tasks without a goal');
   });
 
   it('hides finished goals when the preference says so', () => {
@@ -208,12 +208,12 @@ describe('mountStudio', () => {
     const { ctx, host } = setup({ snapshot: makeSnapshot() });
     const empty = host.querySelector('.cv-empty') as HTMLElement;
     expect(empty.hidden).toBe(false);
-    expect(empty.textContent).toContain('Nothing on the board yet');
+    expect(empty.textContent).toContain('No goals yet');
     // Nobody is sent to Agents to get a worker (2026-12-05): Friday starts the one a task needs.
-    expect(empty.textContent).toContain('Friday starts the worker a task needs by itself.');
+    expect(empty.textContent).toContain('Friday starts the agent each task needs.');
     expect(empty.textContent).not.toContain('Agents');
     ctx.store.setState({ board: null });
-    expect(empty.textContent).toContain("Waiting for Friday's board");
+    expect(empty.textContent).toContain('Waiting for Friday…');
     ctx.board(makeSnapshot({ goals: [makeGoal({ status: 'COMPLETED' })] }));
     ctx.store.patch('prefs', { showFinished: false });
     expect(empty.textContent).toContain('hidden');
@@ -331,7 +331,7 @@ describe('view controls', () => {
     pointer('pointerup', head, { clientX: 110, clientY: 60 });
     expect(studio.layout().rects.get(API)).not.toEqual(r0);
     expect(tidy.hidden).toBe(false);
-    expect(tidy.textContent).toContain('Tidy');
+    expect(tidy.textContent).toContain('Reset layout');
     // The click that ends the drag is swallowed; a later press is a real one.
     await new Promise((r) => setTimeout(r, 0));
     tidy.click();

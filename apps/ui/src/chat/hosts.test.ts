@@ -1,6 +1,6 @@
 /**
- * Where each tool stands, in the Chat's header (2026-12-05): "Claude: ready", "Codex: back at
- * 3:00 pm", "Antigravity: starting". The words are a rule over the board and the processes Friday
+ * Where each tool stands, in the Chat's header (2026-12-05): "Claude Code: idle", "Codex: available
+ * at 3:00 PM", "Antigravity: starting". The words are a rule over the board and the processes Friday
  * started; the view only prints them.
  */
 import type { HostBlockView, UiSnapshot } from '@friday/protocol';
@@ -17,9 +17,9 @@ const NOW = new Date(2026, 9, 17, 10, 0, 0).getTime();
 const AT_THREE = new Date(2026, 9, 17, 15, 0, 0);
 const NEXT_WEEK = new Date(2026, 9, 21, 15, 0, 0);
 
-/** The time of day as this computer writes it, small letters for am and pm. */
+/** The time of day as this computer writes it. */
 function clock(t: Date): string {
-  return t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, (m) => m.toLowerCase());
+  return t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function block(overrides: Partial<HostBlockView> = {}): HostBlockView {
@@ -56,37 +56,37 @@ const lines = (b: UiSnapshot | null, processes: { host: string; status: string; 
 
 describe('where each tool stands, in words', () => {
   it('a connected tool with a free agent is ready, one whose agents all have work is working', () => {
-    expect(lines(board([tool('claude-code', 'claude-1')]))).toEqual(['Claude: ready']);
-    expect(lines(board([tool('claude-code', 'claude-1', 'BUSY')]))).toEqual(['Claude: working']);
+    expect(lines(board([tool('claude-code', 'claude-1')]))).toEqual(['Claude Code: idle']);
+    expect(lines(board([tool('claude-code', 'claude-1', 'BUSY')]))).toEqual(['Claude Code: running']);
     // One free agent is enough to take the next message.
     expect(lines(board([tool('claude-code', 'claude-1', 'BUSY'), tool('claude-code', 'claude-2')]))).toEqual([
-      'Claude: ready',
+      'Claude Code: idle',
     ]);
-    expect(lines(board([tool('codex', 'codex-1', 'ASSIGNED')]))).toEqual(['Codex: working']);
+    expect(lines(board([tool('codex', 'codex-1', 'ASSIGNED')]))).toEqual(['Codex: running']);
   });
 
   it('a tool that reached its quota says when it is back, with the day when that is not today', () => {
     const today = hostStatuses(board([tool('codex', 'codex-1')], [block()]), null, NOW);
-    expect(today.map(hostLine)).toEqual([`Codex: back at ${clock(AT_THREE)}`]);
+    expect(today.map(hostLine)).toEqual([`Codex: available at ${clock(AT_THREE)}`]);
     expect(today[0]?.tone).toBe('resting');
     // The fuller line is the one the Agents drawer uses for the same bench.
-    expect(today[0]?.detail).toContain('Codex reached its quota and is left out for now until ');
+    expect(today[0]?.detail).toContain('Codex reached its usage limit, so Friday won’t use it until ');
     expect(today[0]?.detail).not.toMatch(/token/i);
 
     const day = NEXT_WEEK.toLocaleDateString([], { weekday: 'short' });
     expect(lines(board([], [block({ until: NEXT_WEEK.toISOString() })]))).toEqual([
-      `Codex: back ${day} at ${clock(NEXT_WEEK)}`,
+      `Codex: available ${day} at ${clock(NEXT_WEEK)}`,
     ]);
     // No time on record: it still says the tool rests, never a guess.
-    expect(lines(board([], [block({ until: null })]))).toEqual(['Codex: resting for now']);
-    expect(backWords('not a date', NOW)).toBe('resting for now');
+    expect(lines(board([], [block({ until: null })]))).toEqual(['Codex: unavailable for now']);
+    expect(backWords('not a date', NOW)).toBe('unavailable for now');
   });
 
   it('a bench that ended is over, and one on a single model leaves the tool ready', () => {
     const past = new Date(NOW - 1000).toISOString();
-    expect(lines(board([tool('codex', 'codex-1')], [block({ until: past })]))).toEqual(['Codex: ready']);
+    expect(lines(board([tool('codex', 'codex-1')], [block({ until: past })]))).toEqual(['Codex: idle']);
     const oneModel = block({ model: 'openai/gpt-6.1-sol', detail: 'rate_limit: slow down' });
-    expect(lines(board([tool('codex', 'codex-1')], [oneModel]))).toEqual(['Codex: ready']);
+    expect(lines(board([tool('codex', 'codex-1')], [oneModel]))).toEqual(['Codex: idle']);
     // The same bench with nobody connected is no news of the tool.
     expect(lines(board([], [oneModel]))).toEqual([]);
   });
@@ -96,17 +96,17 @@ describe('where each tool stands, in words', () => {
     expect(lines(board([tool('antigravity', 'antigravity-1', 'REGISTERED')]))).toEqual(['Antigravity: starting']);
     // The launcher calls a process "running" as soon as the program is up, long before its agent
     // connects: with no agent of the tool at a live session, that is still starting.
-    expect(lines(board([]), [{ host: 'claude-code', status: 'running' }])).toEqual(['Claude: starting']);
+    expect(lines(board([]), [{ host: 'claude-code', status: 'running' }])).toEqual(['Claude Code: starting']);
     expect(
       lines(board([tool('claude-code', 'claude-1', 'DISCONNECTED')]), [{ host: 'claude-code', status: 'running' }]),
-    ).toEqual(['Claude: starting']);
+    ).toEqual(['Claude Code: starting']);
     // Once its agent is there, the agent says where the tool stands.
     expect(lines(board([tool('claude-code', 'claude-1')]), [{ host: 'claude-code', status: 'running' }])).toEqual([
-      'Claude: ready',
+      'Claude Code: idle',
     ]);
     expect(
       lines(board([tool('claude-code', 'claude-1', 'BUSY')]), [{ host: 'claude-code', status: 'running' }]),
-    ).toEqual(['Claude: working']);
+    ).toEqual(['Claude Code: running']);
     // A process that ended or is being stopped says nothing, nor does one that only shadows a session.
     expect(
       lines(board([]), [
@@ -124,10 +124,10 @@ describe('where each tool stands, in words', () => {
       null,
       NOW,
     );
-    expect(got.map(hostLine)).toEqual(['Claude: ready', 'Codex: turned off']);
+    expect(got.map(hostLine)).toEqual(['Claude Code: idle', 'Codex: turned off']);
     expect(got[1]?.tone).toBe('off');
     expect(got[1]?.detail).toBe(
-      "Codex is turned off in Friday's setup on this computer, so Friday gives it no work. Turn it on there to use it.",
+      'Codex is turned off in Friday’s setup on this computer, so Friday doesn’t assign it tasks. Turn it on there to use it.',
     );
     // Whatever its agent is at, and while Friday's own process of it is still up.
     expect(lines(off(board([tool('codex', 'codex-1', 'BUSY')]), ['codex']))).toEqual(['Codex: turned off']);
@@ -137,7 +137,7 @@ describe('where each tool stands, in words', () => {
     // With nobody connected it says nothing, like any tool that is not there; nor does a board without the list.
     expect(lines(off(board([]), ['codex']))).toEqual([]);
     expect(lines(off(board([], [block()]), ['codex']))).toEqual([]);
-    expect(lines({ ...board([tool('codex', 'codex-1')]), hosts_off: 'codex' as never })).toEqual(['Codex: ready']);
+    expect(lines({ ...board([tool('codex', 'codex-1')]), hosts_off: 'codex' as never })).toEqual(['Codex: idle']);
   });
 
   it('a failed sign-in comes before everything else of that tool', () => {
@@ -147,7 +147,7 @@ describe('where each tool stands, in words', () => {
       null,
       NOW,
     );
-    expect(got.map(hostLine)).toEqual(['Claude: not signed in']);
+    expect(got.map(hostLine)).toEqual(['Claude Code: not signed in']);
     expect(got[0]?.tone).toBe('blocked');
     expect(got[0]?.detail).toContain('Sign in to Claude Code');
   });
@@ -169,10 +169,10 @@ describe('where each tool stands, in words', () => {
       [block()],
     );
     expect(lines(b)).toEqual([
-      'Claude: working',
-      `Codex: back at ${clock(AT_THREE)}`,
+      'Claude Code: running',
+      `Codex: available at ${clock(AT_THREE)}`,
       'Antigravity: starting',
-      'Cursor: ready',
+      'Cursor: idle',
     ]);
     expect(lines(null)).toEqual([]);
     expect(lines(makeSnapshot())).toEqual([]);
@@ -218,15 +218,15 @@ describe('the Chat: where each tool stands, in the header', () => {
       { host: 'antigravity', status: 'starting' },
     ]);
     expect(t.items().map((i) => i.textContent)).toEqual([
-      'Claude: ready',
-      `Codex: back at ${clock(AT_THREE)}`,
+      'Claude Code: idle',
+      `Codex: available at ${clock(AT_THREE)}`,
       'Antigravity: starting',
     ]);
     expect(t.items().map((i) => i.dataset.tone)).toEqual(['ready', 'resting', 'starting']);
     expect(t.slot.hidden).toBe(false);
-    expect(t.slot.getAttribute('aria-label')).toBe('Your tools');
+    expect(t.slot.getAttribute('aria-label')).toBe('Agent status');
     // Why Codex rests is one hover away, in a sentence.
-    expect(t.items()[1]?.title).toContain('Codex reached its quota');
+    expect(t.items()[1]?.title).toContain('Codex reached its usage limit');
     expect(t.slot.textContent).not.toMatch(/token|harness|bench|\d{4,}/i);
     expect(t.ctx.transport.to('GET', '/agent-processes')).toHaveLength(1);
   });
@@ -235,19 +235,19 @@ describe('the Chat: where each tool stands, in the header', () => {
     // The program is up ("running") and its agent has not connected: the header must not be empty.
     const t = await mount(makeSnapshot(), [{ host: 'claude-code', status: 'running' }]);
     expect(t.slot.hidden).toBe(false);
-    expect(t.items().map((i) => i.textContent)).toEqual(['Claude: starting']);
+    expect(t.items().map((i) => i.textContent)).toEqual(['Claude Code: starting']);
     expect(t.items()[0]?.dataset.tone).toBe('starting');
     t.ctx.board(board([tool('claude-code', 'claude-1', 'BUSY')]));
     await settle();
-    expect(t.items().map((i) => i.textContent)).toEqual(['Claude: working']);
+    expect(t.items().map((i) => i.textContent)).toEqual(['Claude Code: running']);
   });
 
   it('follows the board: a tool that connects, one that comes back', async () => {
     const t = await mount(board([tool('codex', 'codex-1')], [block()]));
-    expect(t.items().map((i) => i.textContent)).toEqual([`Codex: back at ${clock(AT_THREE)}`]);
+    expect(t.items().map((i) => i.textContent)).toEqual([`Codex: available at ${clock(AT_THREE)}`]);
     t.ctx.board(board([tool('codex', 'codex-1'), tool('claude-code', 'claude-1', 'BUSY')]));
     await settle();
-    expect(t.items().map((i) => i.textContent)).toEqual(['Claude: working', 'Codex: ready']);
+    expect(t.items().map((i) => i.textContent)).toEqual(['Claude Code: running', 'Codex: idle']);
   });
 
   it('a tool comes back at its time by itself, without anything new on the board', async () => {
@@ -255,10 +255,10 @@ describe('the Chat: where each tool stands, in the header', () => {
     vi.setSystemTime(NOW);
     const soon = new Date(NOW + 60_000);
     const t = await mount(board([tool('codex', 'codex-1')], [block({ until: soon.toISOString() })]));
-    expect(t.items().map((i) => i.textContent)).toEqual([`Codex: back at ${clock(soon)}`]);
+    expect(t.items().map((i) => i.textContent)).toEqual([`Codex: available at ${clock(soon)}`]);
     t.ctx.clock.now = NOW + 61_000;
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(t.items().map((i) => i.textContent)).toEqual(['Codex: ready']);
+    expect(t.items().map((i) => i.textContent)).toEqual(['Codex: idle']);
   });
 
   it('shows nothing while no tool is connected, and reads no process while another view shows', async () => {

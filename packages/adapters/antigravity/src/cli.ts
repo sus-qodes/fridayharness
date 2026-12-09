@@ -166,7 +166,7 @@ export interface AntigravityRunFlags {
   role?: string;
   hostBin?: string;
   parentStdin?: boolean;
-  /** A model id `agy models` lists; else Antigravity's own choice. */
+  /** A model id `agy models` lists; else Antigravity's default. */
   model?: string;
   effort?: string;
   /** Minutes of work one attempt may take (default 45). */

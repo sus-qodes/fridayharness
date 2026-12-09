@@ -238,7 +238,7 @@ export class IntegrationManager {
         view.problem =
           [
             dependencies && (dependencies.status === 'failed' || dependencies.status === 'refused')
-              ? `The project's packages could not be installed in Friday's copy (${dependencies.reason}).`
+              ? `The project’s packages couldn’t be installed in Friday’s worktree (${dependencies.reason}).`
               : null,
             lacking ? lacking.split(' A check or a program')[0] : null,
           ]
@@ -273,7 +273,7 @@ export class IntegrationManager {
         view.status = 'done';
       } catch (e) {
         view.status = 'failed';
-        view.problem = `The checks could not be tried: ${(e as Error).message}`;
+        view.problem = `Couldn’t run the checks (${(e as Error).message}).`;
         logger.warn('trial of the project checks failed', { message: (e as Error).message });
       } finally {
         view.running = null;
@@ -373,7 +373,7 @@ export class IntegrationManager {
           ? await resolveCommit(project.root, verifiedRef(taskId, passed.verification_id)).catch(() => null)
           : null;
       if (!kept) {
-        return record({ ...base, status: 'not_needed', summary: 'the task did not work on a task branch' });
+        return record({ ...base, status: 'not_needed', summary: 'the task didn’t work on a task branch' });
       }
     }
     // What came before: a repair follows a failed or conflicted attempt, and keeps the commit of the
@@ -420,7 +420,7 @@ export class IntegrationManager {
           // A human's repair on the task branch: its tip, committed, keeping the verified work. Its
           // content is new, so it is integrated only after its checks pass (review M7.1 R04).
           if (actor.kind !== 'human') {
-            return record({ ...base, summary: 'only a human says that a task branch holds a repair' });
+            return record({ ...base, summary: 'only you can say that a task branch holds a repair' });
           }
           if (!unresolved || !verifiedCommit) {
             return record({
@@ -430,7 +430,7 @@ export class IntegrationManager {
             });
           }
           if (!content.head || content.tree !== (await treeOf(tree.path, content.head))) {
-            return record({ ...base, summary: 'the repair is not committed: commit it on the task branch first' });
+            return record({ ...base, summary: 'the repair isn’t committed. Commit it on the task branch first' });
           }
           if (!(await isAncestor(tree.path, verifiedCommit, content.head))) {
             return record({
@@ -480,7 +480,7 @@ export class IntegrationManager {
       }
       if (!taskCommit) return record({ ...base, summary: 'the task branch has no commit' });
       if ((await treeOf(project.root, taskCommit)) !== candidate) {
-        return record({ ...base, task_commit: taskCommit, summary: 'the task commit does not hold the verified tree' });
+        return record({ ...base, task_commit: taskCommit, summary: 'the task commit doesn’t hold the verified tree' });
       }
 
       // 2. The goal branch, created from the main checkout's HEAD the first time.
@@ -494,7 +494,7 @@ export class IntegrationManager {
       const repair = opts.repaired ? ' (your repair)' : '';
       // The summaries a person reads on the task page, in their words (2026-11-19): no branch names,
       // commit ids, "fast-forward" or "revision"; the branch and commits are shown beside them.
-      const noCheck = 'none of your project’s checks is for this kind of task';
+      const noCheck = 'None of your project’s checks is for this type of task';
 
       // 3. Already there, a fast-forward, or a merge.
       if (await isAncestor(project.root, taskCommit, goalHead)) {
@@ -505,7 +505,7 @@ export class IntegrationManager {
             task_commit: taskCommit,
             base_commit: goalHead,
             merged_commit: goalHead,
-            summary: 'already in the goal’s work',
+            summary: 'already in the goal branch',
           });
         }
         // After a failed attempt, the goal branch reached the work some other way (a human resolved
@@ -523,7 +523,7 @@ export class IntegrationManager {
           base_commit: goalHead,
           merged_commit: goalHead,
           checks: outcome.results,
-          summary: `already in the goal’s work, put right there after the failed try; ${outcome.ran ? `${outcome.results.length} check(s) passed on it` : noCheck}`,
+          summary: `already in the goal branch, fixed there after the failed attempt. ${outcome.ran ? `${outcome.results.length} check(s) passed on it` : noCheck}`,
         });
       }
       if (await isAncestor(project.root, goalHead, taskCommit)) {
@@ -535,7 +535,7 @@ export class IntegrationManager {
             task_commit: taskCommit,
             base_commit: goalHead,
             merged_commit: taskCommit,
-            summary: 'merged into the goal: nothing else had changed there, so it went in as it was checked',
+            summary: 'merged into the goal branch. Nothing else had changed there, so it went in as it was checked',
           });
         }
         // A repair is new content: its checks run before the goal branch moves to it. The goal
@@ -561,14 +561,14 @@ export class IntegrationManager {
           base_commit: goalHead,
           merged_commit: taskCommit,
           checks: outcome.results,
-          summary: `merged into the goal${repair}, as it was: ${outcome.ran ? `${outcome.results.length} check(s) passed on it` : noCheck}`,
+          summary: `merged into the goal branch${repair}, as it was. ${outcome.ran ? `${outcome.results.length} check(s) passed on it` : noCheck}`,
         });
       }
       // Where this task and the goal's other tasks only added lines at the same place of a file
       // (an entry in a changelog, a route in a list), both additions are kept (2026-11-18).
       const merged = await mergeJoining(project.root, goalHead, taskCommit);
       const joined = merged.joined?.length
-        ? `; both sides' added lines were kept in ${merged.joined.slice(0, 5).join(', ')}${merged.joined.length > 5 ? ` and ${merged.joined.length - 5} more` : ''}`
+        ? `. Both sides' added lines were kept in ${merged.joined.slice(0, 5).join(', ')}${merged.joined.length > 5 ? ` and ${merged.joined.length - 5} more` : ''}`
         : '';
       // Work made in a folder of its own goes back to its agent there before a person is asked;
       // a person's own repair, and work made in the project folder, do not.
@@ -582,7 +582,7 @@ export class IntegrationManager {
             task_commit: taskCommit,
             base_commit: goalHead,
             conflicts: files,
-            summary: `${files.length} file(s) clash with other work of the goal`,
+            summary: `${files.length === 1 ? '1 file conflicts' : `${files.length} files conflict`} with other changes of the goal`,
           },
           canGoBack
             ? `Your verified work collides with what other tasks of this goal changed meanwhile, in ${files.length} file(s): ${files.slice(0, 20).join(', ')}${files.length > 20 ? ` and ${files.length - 20} more` : ''}. Keep what both sides meant.`
@@ -631,8 +631,8 @@ export class IntegrationManager {
         checks: outcome.results,
         summary: `${
           outcome.ran
-            ? `merged into the goal${repair}; ${outcome.results.length} check(s) passed on it merged with the goal’s other work`
-            : `merged into the goal${repair}; ${noCheck}`
+            ? `merged into the goal branch${repair}. ${outcome.results.length} check(s) passed on it merged with the goal’s other changes`
+            : `merged into the goal branch${repair}. ${noCheck}`
         }${joined}`,
       });
     } catch (e) {
@@ -716,9 +716,9 @@ export class IntegrationManager {
     const lacking = await this.opts.files?.(dir, { task_id: task.task_id, goal_id: goalId });
     const unprepared = [
       dependencies && (dependencies.status === 'failed' || dependencies.status === 'refused')
-        ? `; the project's packages were not installed in Friday's own copy of it (${dependencies.reason}), which may be why`
+        ? `. The project’s packages weren’t installed in Friday’s own worktree (${dependencies.reason}), which may be why`
         : '',
-      lacking ? `; Friday's own copy of it lacks a file the project lists for its copies, which may be why` : '',
+      lacking ? `. Friday’s own worktree lacks a file the project lists for its worktrees, which may be why` : '',
     ].join('');
     let failed = 0;
     let ranOut = 0;
@@ -757,14 +757,14 @@ export class IntegrationManager {
     }
     const after = await checkout.contentTree();
     const altered = after.tree !== expected ? await changedBetween(project.root, expected, after.tree) : [];
-    const where = merged ? 'once merged with the goal’s other work' : 'in Friday’s own copy of the project';
+    const where = merged ? 'once merged with the goal’s other changes' : 'in Friday’s own worktree';
     if (altered.length) {
       return {
         results,
         ran: true,
         problem: {
           checks: results,
-          summary: `the checks changed ${altered.slice(0, 5).join(', ')}${altered.length > 5 ? ` and ${altered.length - 5} more` : ''} ${where}, so what passed is not what would land; the goal was not changed`,
+          summary: `the checks changed ${altered.slice(0, 5).join(', ')}${altered.length > 5 ? ` and ${altered.length - 5} more` : ''} ${where}, so what passed isn’t what would be merged. The goal wasn’t changed`,
         },
       };
     }
@@ -782,8 +782,8 @@ export class IntegrationManager {
           // them: a busy computer is not the work (2026-11-19).
           summary:
             ranOut === failed
-              ? `${failed} required check(s) ran out of time ${where}, also on a second try with twice the time${unprepared}; the goal was not changed. Give ${failed === 1 ? 'it' : 'them'} more time in Settings → Checks, then try again`
-              : `${failed} required check(s) failed ${where}${unprepared}; the goal was not changed`,
+              ? `${failed} required check(s) ran out of time ${where}, also on a second attempt with twice the time${unprepared}. The goal wasn’t changed. Give ${failed === 1 ? 'it' : 'them'} more time in Settings > Checks, then try again`
+              : `${failed} required check(s) failed ${where}${unprepared}. The goal wasn’t changed`,
           ...(unprepared || ranOut === failed ? {} : { unfit: names.slice(0, 1200) }),
         },
       };

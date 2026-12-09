@@ -60,7 +60,7 @@ describe('the desktop Studio’s first view', () => {
     expect(root.querySelector('.sh-views [aria-current="page"]')?.textContent).toBe('Chat');
     expect(root.querySelector('.sh-chat .ch-composer')).not.toBeNull();
 
-    (root.querySelector('.sh-views [aria-label="Spatial Canvas"]') as HTMLButtonElement).click();
+    (root.querySelector('.sh-views [aria-label="Canvas"]') as HTMLButtonElement).click();
     expect((root.querySelector('.sh-studio') as HTMLElement).hidden).toBe(false);
     expect(JSON.parse(localStorage.getItem(`friday.chat.${INFO.project_id}`) ?? '{}')).toMatchObject({
       view: 'canvas',

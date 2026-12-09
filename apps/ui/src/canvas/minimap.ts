@@ -47,7 +47,7 @@ export class Minimap {
         class: ['cv-minimap', 'glass-panel'],
         role: 'group',
         tabIndex: 0,
-        aria: { label: 'Minimap: drag the frame, or use the arrow keys, to move the view' },
+        aria: { label: 'Minimap. Drag the frame or use the arrow keys to move the view.' },
         on: {
           pointerdown: (e) => this.#down(e),
           pointermove: (e) => this.#move(e),

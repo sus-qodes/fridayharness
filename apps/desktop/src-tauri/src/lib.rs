@@ -163,14 +163,14 @@ fn current_install(app: &AppHandle) -> Result<daemon::Install, CmdError> {
         .lock()
         .unwrap()
         .clone()
-        .ok_or_else(|| CmdError::shell(0, "DESKTOP-2003", "no_install", "the desktop app has not found Friday's install"))
+        .ok_or_else(|| CmdError::shell(0, "DESKTOP-2003", "no_install", "The desktop app couldn’t find Friday’s installation."))
 }
 
 /// Runs blocking work (network, dialogs, child processes) off the async runtime's workers.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, CmdError> + Send + 'static) -> Result<T, CmdError> {
     tauri::async_runtime::spawn_blocking(f)
         .await
-        .map_err(|e| CmdError::offline(format!("the desktop app failed: {e}")))?
+        .map_err(|e| CmdError::offline(format!("The desktop app hit an error. {e}")))?
 }
 
 fn request<'a>(method: &'a str, raw: &'a str, body: Option<&'a Value>, timeout: Duration) -> Request<'a> {
@@ -464,7 +464,7 @@ async fn restart_daemon(app: AppHandle) -> Result<(), CmdError> {
 #[tauri::command]
 async fn choose_project_folder(app: AppHandle) -> Result<(), CmdError> {
     if state(&app).project.read().unwrap().is_some() {
-        return Err(CmdError::bad_request("a project is already open"));
+        return Err(CmdError::bad_request("A project is already open."));
     }
     blocking(move || {
         boot(app, None, true);
@@ -544,7 +544,7 @@ async fn recent_projects(app: AppHandle) -> Result<Vec<RecentProject>, CmdError>
 async fn open_recent_project(app: AppHandle, root: String) -> Result<(), CmdError> {
     let dir = PathBuf::from(&root);
     if !state(&app).settings.lock().unwrap().is_recent(&dir) {
-        return Err(CmdError::shell(400, "DESKTOP-1009", "not_recent", "that folder is not one of your recent projects"));
+        return Err(CmdError::shell(400, "DESKTOP-1009", "not_recent", "That folder isn’t one of your recent projects."));
     }
     blocking(move || {
         switch_project(&app, Some(dir));
@@ -564,14 +564,14 @@ async fn open_project_file(app: AppHandle, kind: String) -> Result<(), CmdError>
     };
     blocking(move || {
         if !file.is_file() {
-            return Err(CmdError::bad_request("that file does not exist yet"));
+            return Err(CmdError::bad_request("That file doesn’t exist yet."));
         }
         if platform_windows::shell_open(&paths::vscode_uri(&file, None)) {
             return Ok(());
         }
         match std::process::Command::new("notepad.exe").arg(&file).spawn() {
             Ok(_) => Ok(()),
-            Err(e) => Err(CmdError::shell(500, "DESKTOP-2004", "no_editor", format!("the file could not be opened ({e})"))),
+            Err(e) => Err(CmdError::shell(500, "DESKTOP-2004", "no_editor", format!("Couldn’t open the file. {e}"))),
         }
     })
     .await
@@ -808,7 +808,7 @@ fn too_many_notifications() -> CmdError {
         "DESKTOP-1008",
         "too_many_notifications",
         format!(
-            "Friday sent {} test notifications in the last minute; try again in a minute",
+            "Friday sent {} test notifications in the last minute. Try again in a minute.",
             notify::TESTS_PER_MINUTE
         ),
     )
@@ -827,7 +827,7 @@ async fn set_shortcut(app: AppHandle, id: String, accel: String) -> Result<Vec<s
         return Err(CmdError::bad_request("unknown shortcut"));
     }
     if shortcuts::parse(&accel).is_none() {
-        return Err(CmdError::bad_request("not a shortcut: it needs Ctrl, Alt or the Windows key and one other key"));
+        return Err(CmdError::bad_request("This isn’t a valid shortcut. Use Ctrl, Alt or the Windows key with one other key."));
     }
     blocking(move || {
         let st = state(&app);
@@ -851,11 +851,11 @@ async fn open_in_editor(app: AppHandle, path: String, line: Option<u32>) -> Resu
         let own = project.key.rsplit('-').next().unwrap_or_default().to_string();
         let roots = [project.root.clone(), daemon::worktrees_dir().join(own)];
         let real = paths::allowed(&path, &project.root, &roots)
-            .ok_or_else(|| CmdError::bad_request("only files of the project and its task folders open in the editor"))?;
+            .ok_or_else(|| CmdError::bad_request("Only files in the project and its worktrees can be opened in the editor."))?;
         if platform_windows::shell_open(&paths::vscode_uri(&real, line)) {
             Ok(())
         } else {
-            Err(CmdError::shell(500, "DESKTOP-2004", "no_editor", "Windows has no handler for vscode:// links (is VS Code installed?)"))
+            Err(CmdError::shell(500, "DESKTOP-2004", "no_editor", "Windows has no handler for vscode:// links. Check that VS Code is installed."))
         }
     })
     .await
@@ -871,14 +871,14 @@ fn open_browser(app: &AppHandle) -> Result<(), CmdError> {
         .get("redirect_file")
         .and_then(Value::as_str)
         .map(PathBuf::from)
-        .ok_or_else(|| CmdError::shell(500, "DESKTOP-2005", "no_redirect_file", "this Friday wrote no sign-in file"))?;
+        .ok_or_else(|| CmdError::shell(500, "DESKTOP-2005", "no_redirect_file", "Friday didn’t create a sign-in file."))?;
     drop(answer);
     let private = daemon::real_path(&project.private_dir);
     let ok = file.extension().is_some_and(|e| e == "html")
         && file.is_file()
         && paths::inside(&daemon::real_path(&file), &private);
     if !ok || !platform_windows::shell_open(&file.to_string_lossy()) {
-        return Err(CmdError::shell(500, "DESKTOP-2005", "no_redirect_file", "the sign-in file could not be opened"));
+        return Err(CmdError::shell(500, "DESKTOP-2005", "no_redirect_file", "Couldn’t open the sign-in file."));
     }
     Ok(())
 }
@@ -901,7 +901,7 @@ fn provider_name_ok(name: &str) -> bool {
 #[tauri::command]
 async fn store_key(app: AppHandle, name: String) -> Result<Value, CmdError> {
     if !provider_name_ok(&name) {
-        return Err(CmdError::bad_request("a provider name is lower-case letters, digits, _ and -"));
+        return Err(CmdError::bad_request("A provider name can contain only lowercase letters, digits, _ and -."));
     }
     let install = current_install(&app)?;
     let root = state(&app).project.read().unwrap().as_ref().map(|p| p.root.clone());
@@ -909,9 +909,9 @@ async fn store_key(app: AppHandle, name: String) -> Result<Value, CmdError> {
         let parent = visible_studio(&app).map(|w| platform_windows::raw_hwnd(&w));
         let key = platform_windows::prompt_secret(
             parent,
-            "Friday: store a provider key",
+            "Store a provider key in Friday",
             &format!(
-                "Paste your {name} key in the password field. Friday encrypts it for this Windows user (DPAPI); it is never shown again and never reaches the browser."
+                "Paste your {name} key in the password field. Friday encrypts it for this Windows user (DPAPI). It’s never shown again and never reaches the browser."
             ),
             &name,
         )
@@ -928,8 +928,8 @@ async fn store_key(app: AppHandle, name: String) -> Result<Value, CmdError> {
         proxy::clear(&mut input);
         let out = out.map_err(|e| CmdError::shell(500, "DESKTOP-2006", "cli_failed", e))?;
         if out.code != Some(0) {
-            let first = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("the command failed");
-            return Err(CmdError::shell(500, "DESKTOP-2006", "cli_failed", format!("the key was not stored: {}", visible(first))));
+            let first = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("The command failed.");
+            return Err(CmdError::shell(500, "DESKTOP-2006", "cli_failed", format!("Couldn’t store the key. {}", visible(first))));
         }
         // Only what the page needs: not the key's length or where it is kept.
         let v = out.json().unwrap_or(Value::Null);
@@ -966,15 +966,15 @@ fn planner_account(provider: &str) -> Option<(&'static str, bool)> {
 /// day where Friday knows a price, requests a day where it does not.
 fn spending_words(project: &str, provider: &str, budget: f64, calls: Option<u32>) -> Result<(String, Vec<String>), CmdError> {
     let (whose, priced) =
-        planner_account(provider).ok_or_else(|| CmdError::bad_request("this is not a planner Friday can approve here"))?;
-    let tail = "The project's own limit still applies; the lower of the two holds.";
+        planner_account(provider).ok_or_else(|| CmdError::bad_request("Friday can’t turn on planning with this provider here."))?;
+    let tail = "The project’s own limit still applies. The lower of the two is used.";
     if priced {
         if !budget.is_finite() || !(0.0..=100_000.0).contains(&budget) {
-            return Err(CmdError::bad_request("the budget is a number of dollars from 0 to 100000"));
+            return Err(CmdError::bad_request("The spending limit must be a dollar amount from 0 to 100000."));
         }
         let amount = format!("{}", (budget * 100.0).round() / 100.0);
         let text = format!(
-            "Let Friday write plans for {} with {} on this computer, spending at most ${} a day?\n\n{}",
+            "Friday will write plans for {} with {} on this computer, spending at most ${} a day.\n\n{}",
             visible(project),
             whose,
             amount,
@@ -982,12 +982,12 @@ fn spending_words(project: &str, provider: &str, budget: f64, calls: Option<u32>
         );
         return Ok((text, vec!["--budget".into(), amount]));
     }
-    let n = calls.ok_or_else(|| CmdError::bad_request("say how many requests a day planning may make"))?;
+    let n = calls.ok_or_else(|| CmdError::bad_request("Enter how many requests a day planning may make."))?;
     if !(1..=10_000).contains(&n) {
-        return Err(CmdError::bad_request("the requests a day are a whole number from 1 to 10000"));
+        return Err(CmdError::bad_request("Requests a day must be a whole number from 1 to 10000."));
     }
     let text = format!(
-        "Let Friday write plans for {} with {} on this computer, with at most {} requests a day?\n\nTo plan, Friday sends the goal and a summary of the project there. Friday knows no price for it, so it counts requests instead of dollars: a plan is usually one or two.\n\n{}",
+        "Friday will write plans for {} with {} on this computer, with at most {} requests a day.\n\nTo plan, Friday sends the goal and a summary of the project there. Friday knows no price for it, so it counts requests instead of dollars. A plan usually takes one or two requests.\n\n{}",
         visible(project),
         whose,
         n,
@@ -1013,7 +1013,7 @@ async fn allow_spending(
     let project = current_project(&app)?;
     let (text, limit) = spending_words(&project.name, &provider, budget, calls)?;
     blocking(move || {
-        let d = Dialog { title: "Friday: allow planning?".into(), text, confirm: "Allow".into(), danger: true };
+        let d = Dialog { title: "Turn on planning?".into(), text, confirm: "Turn on planning".into(), danger: true };
         if !ask(&app, &d) {
             return Err(confirm::cancelled_error());
         }
@@ -1023,7 +1023,7 @@ async fn allow_spending(
         let out = daemon::run_cli(&install, Some(&project.root), &args, None, Duration::from_secs(60))
         .map_err(|e| CmdError::shell(500, "DESKTOP-2006", "cli_failed", e))?;
         if out.code != Some(0) {
-            let first = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("the command failed");
+            let first = out.stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("The command failed.");
             return Err(CmdError::shell(500, "DESKTOP-2006", "cli_failed", visible(first)));
         }
         Ok(out.json().unwrap_or(Value::Null))
@@ -1059,7 +1059,7 @@ fn set_status(app: &AppHandle, state_name: &'static str, message: Option<String>
 }
 
 /// What a start says, as it begins and as it ends, for the project opened as `session`. A start
-/// can take half a minute, and its "Friday did not start" dialog can stay open for as long as its
+/// can take half a minute, and its "Friday couldn't start" dialog can stay open for as long as its
 /// person likes: another project may have been opened meanwhile. Then nothing is said (false), so
 /// the project that is open now never reads as starting, ready or failed on the word of the one
 /// before. Every status a start loop writes goes through here (`a_start_speaks_only_for_its_own_session`).
@@ -1086,8 +1086,8 @@ fn tell_status(app: &AppHandle, status: DaemonStatus) {
         "ready" => None,
         "starting" => Some("Starting Friday…".to_string()),
         "stopping" => Some("Stopping Friday…".to_string()),
-        "stopped" => Some("Friday is stopped".to_string()),
-        "failed" => Some("Friday did not start".to_string()),
+        "stopped" => Some("Friday isn’t running".to_string()),
+        "failed" => Some("Friday couldn’t start".to_string()),
         _ => Some("No project open".to_string()),
     };
     if let Some(line) = line {
@@ -1107,13 +1107,13 @@ fn pick_folder(app: &AppHandle, title: &str) -> Option<PathBuf> {
 }
 
 /// The project: `--project`, the last one opened, or a folder picker; a folder without Friday
-/// offers "Set up Friday here".
+/// offers "Set up Friday".
 fn choose_project(app: &AppHandle, initial: Option<PathBuf>) -> Option<daemon::Project> {
     let mut next = initial.filter(|d| d.is_dir());
     loop {
         let dir = match next.take() {
             Some(d) => d,
-            None => pick_folder(app, "Friday: choose your project's folder")?,
+            None => pick_folder(app, "Choose your project folder")?,
         };
         match daemon::open_project(&dir) {
             Ok(Some(p)) => {
@@ -1126,10 +1126,10 @@ fn choose_project(app: &AppHandle, initial: Option<PathBuf>) -> Option<daemon::P
             }
             Ok(None) => {
                 let text = format!(
-                    "Set up Friday in {}?\n\nFriday will create .friday/config.yaml and .friday/.gitignore. The code graph builds in the background after the project opens.",
+                    "Friday will create .friday/config.yaml and .friday/.gitignore in {}. The code graph is indexed in the background after the project opens.",
                     visible(&dir.to_string_lossy())
                 );
-                match ask3(app, "Friday: set up Friday here?", &text, "Set up Friday here", "Choose another folder", MessageDialogKind::Info) {
+                match ask3(app, "Set up Friday in this folder?", &text, "Set up Friday", "Choose another folder", MessageDialogKind::Info) {
                     Choice::First => {
                         if set_up_here(app, &dir) {
                             next = Some(dir);
@@ -1139,7 +1139,7 @@ fn choose_project(app: &AppHandle, initial: Option<PathBuf>) -> Option<daemon::P
                     Choice::Cancel => return None,
                 }
             }
-            Err(e) => tell(app, "Friday: this project cannot be opened", &visible(&e), MessageDialogKind::Error),
+            Err(e) => tell(app, "Couldn’t open this project", &visible(&e), MessageDialogKind::Error),
         }
     }
 }
@@ -1150,12 +1150,12 @@ fn set_up_here(app: &AppHandle, dir: &std::path::Path) -> bool {
     match daemon::run_cli(&install, Some(dir), &["init", "--json", "--no-hosts", "--defer-graph"], None, Duration::from_secs(60)) {
         Ok(out) if out.code == Some(0) => true,
         Ok(out) => {
-            let msg = out.stderr.lines().chain(out.stdout.lines()).find(|l| !l.trim().is_empty()).unwrap_or("init failed").to_string();
-            tell(app, "Friday: set up failed", &visible(&msg), MessageDialogKind::Error);
+            let msg = out.stderr.lines().chain(out.stdout.lines()).find(|l| !l.trim().is_empty()).unwrap_or("Setup failed.").to_string();
+            tell(app, "Couldn’t set up Friday", &visible(&msg), MessageDialogKind::Error);
             false
         }
         Err(e) => {
-            tell(app, "Friday: set up failed", &visible(&e), MessageDialogKind::Error);
+            tell(app, "Couldn’t set up Friday", &visible(&e), MessageDialogKind::Error);
             false
         }
     }
@@ -1169,7 +1169,7 @@ const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
 #[tauri::command]
 async fn save_first_version(app: AppHandle, window: WebviewWindow) -> Result<bool, CmdError> {
     if window.label() != STUDIO {
-        return Err(CmdError::bad_request("Open Project setup in Studio"));
+        return Err(CmdError::bad_request("Open Project setup in the main Friday window."));
     }
     blocking(move || {
         let project = current_project(&app)?;
@@ -1185,10 +1185,10 @@ async fn save_first_version(app: AppHandle, window: WebviewWindow) -> Result<boo
 /// needed and saves the files as they are, leaving out what tools make and files with secrets.
 fn offer_first_version(app: &AppHandle, install: &daemon::Install, dir: &std::path::Path) -> bool {
     let text = format!(
-        "Save the first Git version in {}?\n\nFriday initializes Git if needed and commits the files as they are. It leaves out generated folders such as node_modules and secret files such as .env. A saved version lets managed workers use Git worktrees.",
+        "Friday initializes Git in {} if needed and commits the files as they are. It leaves out generated folders such as node_modules and secret files such as .env. A first commit lets the agents Friday starts work in Git worktrees.",
         visible(&dir.to_string_lossy())
     );
-    let choice = ask3(app, "Friday: save a first version?", &text, "Save a first version", "Not now", MessageDialogKind::Info);
+    let choice = ask3(app, "Initialize Git repository?", &text, "Initialize Git repository", "Not now", MessageDialogKind::Info);
     if choice != Choice::First {
         return false;
     }
@@ -1201,20 +1201,20 @@ fn offer_first_version(app: &AppHandle, install: &daemon::Install, dir: &std::pa
         Err(e) => (visible(&e), false, false),
     };
     if no_git {
-        let open = ask3(app, "Friday: Git is not installed", &text, "Open the download page", "Close", MessageDialogKind::Warning);
+        let open = ask3(app, "Git isn’t installed", &text, "Install Git", "Close", MessageDialogKind::Warning);
         if open == Choice::First {
             platform_windows::shell_open(GIT_DOWNLOAD);
         }
         return false;
     }
-    tell(app, "Friday: first version", &text, MessageDialogKind::Info);
+    tell(app, "Initialize Git repository", &text, MessageDialogKind::Info);
     saved
 }
 
 /// What `friday git-start --json` did, in a person's words; and whether Git is missing.
 fn first_version_words(v: Option<&Value>, stderr: &str) -> (String, bool) {
     let Some(v) = v else {
-        let line = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("Friday could not save a first version.");
+        let line = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("Friday couldn’t create the first commit.");
         return (visible(line), false);
     };
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -1228,20 +1228,20 @@ fn first_version_words(v: Option<&Value>, stderr: &str) -> (String, bool) {
                 .map(|a| a.iter().filter_map(Value::as_str).take(10).map(visible).collect())
                 .unwrap_or_default();
             if !secrets.is_empty() {
-                text.push_str(&format!("\n\nLeft out, they hold secrets (they stay on this computer): {}", secrets.join(", ")));
+                text.push_str(&format!("\n\nLeft out because they contain secrets (they stay on this computer): {}", secrets.join(", ")));
             }
             if v.get("ignore_written").and_then(Value::as_bool) == Some(true) {
-                text.push_str("\n\nFriday wrote a .gitignore that lists the folders tools make, so they are never saved.");
+                text.push_str("\n\nFriday wrote a .gitignore that lists generated folders, so they’re never committed.");
             }
             if let Some(id) = v.get("identity").filter(|i| !i.is_null()) {
                 let get = |k: &str| visible(id.get(k).and_then(Value::as_str).unwrap_or(""));
                 text.push_str(&format!(
-                    "\n\nGit did not know your name yet, so this project's versions are saved as {} <{}>. You can change it in VS Code's or git's settings.",
+                    "\n\nGit didn’t have your name yet, so this project’s commits are saved as {} <{}>. You can change it in VS Code’s or Git’s settings.",
                     get("name"),
                     get("email")
                 ));
             }
-            text.push_str("\n\nAgents now work in copies of their own.");
+            text.push_str("\n\nAgents now work in their own worktrees.");
         }
         "too_big" => {
             let big: Vec<String> = v
@@ -1258,7 +1258,7 @@ fn first_version_words(v: Option<&Value>, stderr: &str) -> (String, bool) {
                 })
                 .unwrap_or_default();
             if !big.is_empty() {
-                text.push_str(&format!("\n\nThe biggest folders:\n{}", big.join("\n")));
+                text.push_str(&format!("\n\nThe largest folders:\n{}", big.join("\n")));
             }
         }
         _ => {}
@@ -1317,15 +1317,15 @@ fn ensure_install(app: &AppHandle) -> Option<daemon::Install> {
             // Friday and needs Node.js, which the agents' hooks run by name in each project.
             match ask3(
                 app,
-                "Friday: Node.js is needed",
-                "Friday runs on Node.js, and none was found on this computer.\n\nInstall Node.js 22.18 or newer (the LTS version from nodejs.org; the installer's defaults are fine), then choose Look again.",
-                "Open the download page",
-                "Look again",
+                "Node.js is required",
+                "Friday runs on Node.js, and it wasn’t found on this computer.\n\nInstall Node.js 22.18 or newer (the LTS version from nodejs.org, with the installer’s defaults), then select Refresh.",
+                "Install Node.js",
+                "Refresh",
                 MessageDialogKind::Warning,
             ) {
                 Choice::First => {
                     platform_windows::shell_open(NODE_DOWNLOAD);
-                    // Asked again once it is installed: the dialog comes back with Look again.
+                    // Asked again once it is installed: the dialog comes back with Refresh.
                 }
                 Choice::Second => {}
                 Choice::Cancel => return None,
@@ -1335,16 +1335,16 @@ fn ensure_install(app: &AppHandle) -> Option<daemon::Install> {
         let go = ask(
             app,
             &Dialog {
-                title: "Friday: where is Friday installed?".into(),
-                text: "The desktop app could not find Friday's own files (apps\\cli\\bin\\friday.mjs). Choose the folder Friday was installed or built in.".into(),
-                confirm: "Choose the folder".into(),
+                title: "Where is Friday installed?".into(),
+                text: "The desktop app couldn’t find Friday’s files (apps\\cli\\bin\\friday.mjs). Choose the folder where Friday was installed or built.".into(),
+                confirm: "Choose folder…".into(),
                 danger: false,
             },
         );
         if !go {
             return None;
         }
-        chosen = Some(pick_folder(app, "Friday: choose Friday's folder")?);
+        chosen = Some(pick_folder(app, "Choose Friday’s installation folder")?);
     }
 }
 
@@ -1352,14 +1352,14 @@ fn ensure_install(app: &AppHandle) -> Option<daemon::Install> {
 fn ensure_daemon(app: &AppHandle) {
     let Ok((project, session)) = current_session(app) else { return };
     let Some(install) = ensure_install(app) else {
-        set_status_of(app, session, "failed", Some("Friday's install was not found".into()));
+        set_status_of(app, session, "failed", Some("Friday’s installation wasn’t found.".into()));
         return;
     };
     loop {
         let result = {
             let st = state(app);
             let _one = st.lifecycle.lock().unwrap();
-            // Another project was opened since (this loop may come back from its own "Start again"
+            // Another project was opened since (this loop may come back from its own "Retry"
             // long after): the open project's flags, status and Friday are not this start's to
             // touch, and nothing is started for a project that is no longer open. A switch takes
             // the same lock, so the answer holds until this turn of the loop is done.
@@ -1401,12 +1401,12 @@ fn ensure_daemon(app: &AppHandle) {
                 }
                 let tail: Vec<String> = f.log_tail.iter().rev().take(15).rev().map(|l| visible(l)).collect();
                 let text = format!(
-                    "{}\n\nThe last lines of {}:\n{}\n\nRun Friday's checks, or start it again?",
+                    "{}\n\nLast lines of {}:\n{}\n\nRun diagnostics, or try starting Friday again.",
                     f.message,
                     daemon::console_log(&project).display(),
                     if tail.is_empty() { "(empty)".to_string() } else { tail.join("\n") }
                 );
-                match ask3(app, "Friday did not start", &text, "Run checks", "Start again", MessageDialogKind::Error) {
+                match ask3(app, "Friday couldn’t start", &text, "Run diagnostics", "Retry", MessageDialogKind::Error) {
                     Choice::First => run_checks(app, &install, &project),
                     Choice::Second => continue,
                     Choice::Cancel => return,
@@ -1436,7 +1436,7 @@ fn restart_updated(
     install: &daemon::Install,
 ) -> Result<(), daemon::StartFailure> {
     let st = state(app);
-    if !set_status_of(app, session, "starting", Some("Friday was updated: starting the new version".into())) {
+    if !set_status_of(app, session, "starting", Some("Friday was updated. Starting the new version…".into())) {
         return Ok(());
     }
     st.stopping.store(true, Ordering::SeqCst);
@@ -1455,7 +1455,7 @@ fn restart_updated(
 /// daemon wrote (its error), so "exit code 1" is not all a person gets.
 fn failure_line(f: &daemon::StartFailure) -> String {
     match f.log_tail.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()) {
-        Some(last) => format!("{}: {}", f.message, visible(&last.chars().take(300).collect::<String>())),
+        Some(last) => format!("{} Last log line: {}", f.message, visible(&last.chars().take(300).collect::<String>())),
         None => f.message.clone(),
     }
 }
@@ -1481,7 +1481,7 @@ fn run_checks(app: &AppHandle, install: &daemon::Install, project: &daemon::Proj
                     })
                     .collect();
                 if lines.is_empty() {
-                    "Every check passed.".to_string()
+                    "All diagnostics passed.".to_string()
                 } else {
                     lines.join("\n")
                 }
@@ -1490,7 +1490,7 @@ fn run_checks(app: &AppHandle, install: &daemon::Install, project: &daemon::Proj
         },
         Err(e) => visible(&e),
     };
-    tell(app, "Friday: checks", &text, MessageDialogKind::Info);
+    tell(app, "Diagnostics", &text, MessageDialogKind::Info);
 }
 
 /// The project's name as the daemon knows it.
@@ -1528,7 +1528,7 @@ fn restart_friday(app: &AppHandle) -> Result<(), CmdError> {
     if s.state == "ready" {
         Ok(())
     } else {
-        Err(CmdError::offline(s.message.unwrap_or_else(|| "Friday did not start".into())))
+        Err(CmdError::offline(s.message.unwrap_or_else(|| "Friday couldn’t start.".into())))
     }
 }
 
@@ -1617,7 +1617,7 @@ fn same_root(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// Opens another project in the app (2026-11-17). The app held one project for as long as it
 /// ran: another one meant Quit, and a start from a terminal with `--project`. Now the tray's
 /// "Open another project…", the project's name in the Studio and a second launch for another
-/// folder all come here: the folder picker (unless the folder is given), with "Set up Friday here"
+/// folder all come here: the folder picker (unless the folder is given), with "Set up Friday"
 /// for a folder that is not a project yet, as at a first launch.
 ///
 /// The project that was open keeps its Friday running or stops it, asked as on Quit: agents may
@@ -1657,11 +1657,11 @@ fn switch_project(app: &AppHandle, initial: Option<PathBuf>) {
     }
     if daemon::running(&old).is_some() {
         let text = format!(
-            "Keep Friday running in {} while you work in {}?\n\nAgents there keep working, and opening that project again brings you back to them. Stopping it keeps the work in its task folders.",
+            "Friday is running in {}. If you keep it running while you work in {}, agents there keep working, and opening that project again brings you back to them. If you stop it, changes in its worktrees are kept.",
             visible(&old.name),
             visible(&new.name)
         );
-        match ask3(app, "Friday: open another project?", &text, "Keep it running", "Stop it there", MessageDialogKind::Info) {
+        match ask3(app, "Keep Friday running?", &text, "Keep running", "Stop Friday", MessageDialogKind::Info) {
             Choice::First => {}
             Choice::Second => {
                 let _ = stop_friday(app);
@@ -1738,24 +1738,29 @@ pub(crate) fn on_tray_menu(app: &AppHandle, id: &str) {
                                 let _ = items.pause.set_text(if paused { "Pause" } else { "Resume" });
                             }
                         }
-                        Err(e) => tell(&app, "Friday", &visible(&e.message()), MessageDialogKind::Error),
+                        Err(e) => tell(
+                            &app,
+                            if paused { "Couldn’t resume Friday" } else { "Couldn’t pause Friday" },
+                            &visible(&e.message()),
+                            MessageDialogKind::Error,
+                        ),
                     }
                 }
                 "browser" => {
                     if let Err(e) = open_browser(&app) {
-                        tell(&app, "Friday: open in browser", &visible(&e.message()), MessageDialogKind::Error);
+                        tell(&app, "Couldn’t open in browser", &visible(&e.message()), MessageDialogKind::Error);
                     }
                 }
                 "stop" => {
                     if ask(&app, &confirm::stop_dialog()) {
                         if let Err(e) = stop_friday(&app) {
-                            tell(&app, "Friday", &visible(&e.message()), MessageDialogKind::Error);
+                            tell(&app, "Couldn’t stop Friday", &visible(&e.message()), MessageDialogKind::Error);
                         }
                     }
                 }
                 "restart" => {
                     if let Err(e) = restart_friday(&app) {
-                        tell(&app, "Friday", &visible(&e.message()), MessageDialogKind::Error);
+                        tell(&app, "Couldn’t restart Friday", &visible(&e.message()), MessageDialogKind::Error);
                     }
                 }
                 "open_project" => switch_project(&app, None),
@@ -1771,9 +1776,9 @@ fn quit(app: &AppHandle) {
     if running {
         match ask3(
             app,
-            "Friday: quit the desktop app?",
-            "Keep Friday running for this project after the app closes? Agents keep working, and the app or the shortcut brings you back.",
-            "Keep Friday running",
+            "Keep Friday running after quitting?",
+            "If Friday keeps running for this project after the app closes, agents keep working, and the app or the shortcut brings you back.",
+            "Keep running",
             "Stop Friday",
             MessageDialogKind::Info,
         ) {
@@ -1846,7 +1851,7 @@ fn create_windows(app: &tauri::App) -> tauri::Result<()> {
         .on_download(|_, _| false)
         .build()?;
     WebviewWindowBuilder::new(app, STUDIO, WebviewUrl::App("index.html".into()))
-        .title("Friday Studio")
+        .title("Friday")
         .inner_size(1440.0, 900.0)
         .min_inner_size(960.0, 640.0)
         .center()
@@ -2087,14 +2092,14 @@ mod tests {
     #[test]
     fn the_first_version_is_told_with_what_was_left_out_and_under_which_name() {
         let saved = serde_json::json!({
-            "status": "started", "message": "4 files saved as the first version.", "files": 4,
+            "status": "started", "message": "4 files added in the initial commit.", "files": 4,
             "secrets": ["config/server.pem"], "ignore_written": true,
             "identity": { "name": "rahul", "email": "rahul@desk" }, "big": []
         });
         let (text, no_git) = first_version_words(Some(&saved), "");
         assert!(!no_git);
-        assert!(text.starts_with("4 files saved as the first version."));
-        assert!(text.contains("they hold secrets (they stay on this computer): config/server.pem"));
+        assert!(text.starts_with("4 files added in the initial commit."));
+        assert!(text.contains("they contain secrets (they stay on this computer): config/server.pem"));
         assert!(text.contains("Friday wrote a .gitignore"));
         assert!(text.contains("saved as rahul <rahul@desk>"));
         let big = serde_json::json!({
@@ -2102,8 +2107,8 @@ mod tests {
             "big": [{ "path": "vendor/", "bytes": 734_003_200 }]
         });
         let (text, _) = first_version_words(Some(&big), "");
-        assert!(text.contains("The biggest folders:\n  vendor/  700 MB"));
-        assert!(!text.contains("copies of their own"));
+        assert!(text.contains("The largest folders:\n  vendor/  700 MB"));
+        assert!(!text.contains("their own worktrees"));
         let (text, no_git) = first_version_words(Some(&serde_json::json!({ "status": "no_git", "message": "Git is not installed" })), "");
         assert!(no_git);
         assert_eq!(text, "Git is not installed");
@@ -2320,11 +2325,11 @@ mod tests {
         };
         // The last line that says something: the daemon's own error.
         assert_eq!(
-            failure_line(&f("Friday stopped while starting (exit code 1)", &["starting", "config.yaml: bad key  ", "", "  "])),
-            "Friday stopped while starting (exit code 1): config.yaml: bad key"
+            failure_line(&f("Friday stopped while starting (exit code 1).", &["starting", "config.yaml: bad key  ", "", "  "])),
+            "Friday stopped while starting (exit code 1). Last log line: config.yaml: bad key"
         );
         // An empty log leaves the shell's words alone.
-        assert_eq!(failure_line(&f("could not run node: not found", &[])), "could not run node: not found");
+        assert_eq!(failure_line(&f("Couldn’t run Node.js. not found", &[])), "Couldn’t run Node.js. not found");
         // A long line is cut, and a control character in it is never sent to the page raw.
         let noisy = format!("{}\u{1b}[2J", "e".repeat(400));
         let long = failure_line(&f("x", &[noisy.as_str()]));

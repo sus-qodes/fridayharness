@@ -159,7 +159,7 @@ export const TURN_RESERVATION_MS = 2 * 60 * 1000;
  * granted" and nothing ever said it was granted, so an agent waited on a decision already made.
  */
 const PENDING_REASON = (approvalId: string): string =>
-  `the person was asked in Friday, under "Waiting for you" (${approvalId}). Go on with whatever else the task needs: you get a message when they decide, and what you asked for passes then. If nothing else is left, end your turn and say you wait for ${approvalId}`;
+  `the person was asked in Friday, under "Needs input" (${approvalId}). Go on with whatever else the task needs: you get a message when they decide, and what you asked for passes then. If nothing else is left, end your turn and say you wait for ${approvalId}`;
 
 /** What a `routing_blocked` error carries (review F01). */
 interface RoutingBlock {
@@ -962,7 +962,7 @@ interface CapStop {
 
 /** The fatal error an attempt ends with at the task's spending cap; the recovery assessment names it. */
 const capReason = (s: CapStop): string =>
-  `budget_exceeded: attempt ${s.attempt} reported ${usd(s.cost_usd)}, at or above the task's spending cap of ${usd(s.cap_usd)} (routing.task_budget_usd)`;
+  `budget_exceeded: attempt ${s.attempt} reported ${usd(s.cost_usd)}, at or above the task’s spending limit of ${usd(s.cap_usd)} (routing.task_budget_usd)`;
 const RUN_EVENT: Partial<Record<RunStatus, string>> = {
   ACTIVE: 'run.accepted',
   DECLINED: 'run.declined',
@@ -1461,17 +1461,17 @@ export class FridayState {
       const sessionTree = harness.host_cwd ? this.q.worktreeAt(task.project_id, harness.host_cwd) : undefined;
       if (tree && tree.worktree_id === sessionTree?.worktree_id) return null;
       if (tree) {
-        return `This task has its own copy of the project at ${tree.path}. Open that folder in your editor so the agent there can take the task.`;
+        return `This task has its own worktree at ${tree.path}. Open that folder in your editor so the agent there can take the task.`;
       }
     }
     if (this.config.worktreeMode !== 'per_task') {
       return (
         this.config.worktreeSetupHint ??
-        'A task that changes files works in its own copy of the project, and that is off for now. Open Project setup to see what it needs, then restart Friday.'
+        'A task that changes files works in its own worktree, and worktrees are off for now. Open Project setup to see what’s needed, then restart Friday.'
       );
     }
     return harness && harness.attach_mode !== 'spawn'
-      ? 'This task needs its own copy of the project before the agent in your editor can take it. Open the task, press “Prepare its own copy”, then open the folder it shows in your editor.'
+      ? 'This task needs its own worktree before the agent in your editor can take it. Open the task, select “Create worktree”, then open the folder it shows in your editor.'
       : null;
   }
 
@@ -1835,7 +1835,7 @@ export class FridayState {
     if (!d?.constraints?.length || d.model === null || d.model === observed) return;
     const task = this.q.task(projectId, run.task_id);
     if (task.current_run_id !== run.run_id || !['RUNNING', 'WAITING', 'ASSIGNED'].includes(task.status)) return;
-    const reason = `the host reports running ${observed}, but ${d.constraints.join(', ')} allowed only ${d.model}`;
+    const reason = `the agent reports running ${observed}, but ${d.constraints.join(', ')} allowed only ${d.model}`;
     ctx.emit({
       type: 'routing.violated',
       payload: { task_id: run.task_id, run_id: run.run_id, requested: d.model, observed, constraints: d.constraints },
@@ -3587,7 +3587,7 @@ export class FridayState {
       kind: 'recovery_needed',
       goal_id: task.goal_id ?? null,
       task_id: task.task_id,
-      question: `${task.task_id} was stopped at its spending cap: attempt ${stop.attempt} reported ${usd(stop.cost_usd)} against routing.task_budget_usd ${usd(stop.cap_usd)}. Raise the cap in .friday/config.yaml before it runs again, or cancel it`,
+      question: `${task.task_id} stopped at its spending limit. Attempt ${stop.attempt} reported ${usd(stop.cost_usd)} against a limit of ${usd(stop.cap_usd)} (routing.task_budget_usd). Raise the limit in .friday/config.yaml before it runs again, or cancel it.`,
       options: [
         `friday recover ${task.task_id} --action reassign`,
         `friday recover ${task.task_id} --action restart`,
@@ -3635,7 +3635,7 @@ export class FridayState {
       kind: 'recovery_needed',
       goal_id: task.goal_id ?? null,
       task_id: task.task_id,
-      question: `${who} stopped at its spending limit: this attempt ${cost === null ? 'reached' : `cost ${usd(cost)}, and reached`} the limit of ${usd(cap.cap_usd)} per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.`,
+      question: `${who} stopped at its spending limit. This attempt ${cost === null ? 'reached' : `cost ${usd(cost)}, and reached`} the limit of ${usd(cap.cap_usd)} per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.`,
       options: [`friday recover ${task.task_id} --action reassign`, `friday task cancel ${task.task_id}`],
       details: {
         reason: 'budget_exceeded',
@@ -5304,7 +5304,7 @@ export class FridayState {
     if (h.status === 'REGISTERED' || h.status === 'RECONNECTING') {
       return {
         code: 'pending_registration',
-        reason: `${host} is registering (${h.status.toLowerCase()}). Finish connecting before dispatching tasks.`,
+        reason: `${host} is registering (${h.status.toLowerCase()}). Finish connecting before assigning tasks.`,
       };
     }
     if (!hookOnly && !this.q.isHarnessLive(h.harness_id, now)) {
@@ -5329,8 +5329,8 @@ export class FridayState {
         code: 'tools_missing',
         reason:
           h.vendor === 'codex'
-            ? 'Friday’s tools have not connected. Allow the friday tools in Codex, or reopen the project in Codex.'
-            : 'Friday’s tools have not connected. If they do not appear, reload the Friday MCP server in Antigravity or reopen the project.',
+            ? 'Friday’s tools haven’t connected. Allow the friday tools in Codex, or reopen the project in Codex.'
+            : 'Friday’s tools haven’t connected. If they don’t appear, reload the Friday MCP server in Antigravity or reopen the project.',
       };
     }
     const gap = this.enforcementGap(h);
@@ -6339,8 +6339,8 @@ export class FridayState {
             task_id: rec.task_id,
             question:
               rec.status === 'conflicted'
-                ? `The checked work of ${named} clashes with other work of its goal in ${rec.conflicts.length} file(s): ${rec.conflicts.slice(0, 10).join(', ')}. How should it be resolved?`
-                : `The checked work of ${named} could not be added to its goal: ${rec.summary ?? 'Friday recorded no reason'}. What now?`,
+                ? `The changes from ${named} passed checks but conflict with other changes in its goal in ${rec.conflicts.length} file(s): ${rec.conflicts.slice(0, 10).join(', ')}. How should the conflict be resolved?`
+                : `The changes from ${named} passed checks but couldn’t be merged into its goal. ${rec.summary ? `Reason: ${rec.summary}.` : 'Friday recorded no reason.'} What should happen next?`,
             options: [
               `resolve it on ${rec.branch ?? 'the goal branch'}, then run "friday integrate ${rec.task_id}"`,
               'plan a task that resolves it',
@@ -7158,9 +7158,9 @@ export class FridayState {
           }>(approvalId, projectId);
         if (!row) throw new FridayError('invalid_request', `approval ${approvalId} not found`);
         if (row.status !== 'pending')
-          throw new FridayError('invalid_state_transition', `approval is already ${row.status}`);
+          throw new FridayError('invalid_state_transition', `This approval is already ${row.status}.`);
         if (row.expires_at && row.expires_at <= ctx.now)
-          throw new FridayError('approval_expired', 'approval request expired');
+          throw new FridayError('approval_expired', 'This approval request expired.');
         ctx.emit({
           type: 'approval.decided',
           payload: {

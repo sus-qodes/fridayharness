@@ -175,7 +175,7 @@ export type ShellRegion =
   | 'settingsHub';
 
 export interface ShellOptions {
-  /** The connection strip's "Try again" (the sync engine's `retry`). */
+  /** The connection strip's "Retry" (the sync engine's `retry`). */
   onRetry?: () => void;
   /** The strip's words and button once Friday stopped, where the app starts it itself (`StripOptions.stopped`). */
   stopped?: { message: string; action: string };
@@ -215,14 +215,14 @@ export function mountShell(
   const components: Component[] = [];
   const stops: (() => void)[] = [];
   const failed = (what: string, e: unknown): void => {
-    ctx.toast({ kind: 'error', text: `${what} could not start`, detail: errorDetail(e), timeoutMs: 0 });
+    ctx.toast({ kind: 'error', text: `Couldn’t start ${what}.`, detail: errorDetail(e), timeoutMs: 0 });
   };
 
   for (const register of areas.register) {
     try {
       register(ctx);
     } catch (e) {
-      failed('A part of the interface', e);
+      failed('part of the interface', e);
     }
   }
 
@@ -233,7 +233,7 @@ export function mountShell(
   const chat = h('div', { class: ['sh-chat', 'ch-region'], hidden: true });
   const settingsHub = h('div', { class: 'sh-settings-hub' });
   const stage = h('div', { class: 'sh-stage' }, studio, chat, settingsHub, notch, dock);
-  const rail = h('aside', { class: ['sh-rail', 'scroll'], tabIndex: -1, aria: { label: 'Waiting for you' } });
+  const rail = h('aside', { class: ['sh-rail', 'scroll'], tabIndex: -1, aria: { label: 'Needs input' } });
   const main = h('div', { class: 'sh-main' }, stage, rail);
   const palette = h('div', { class: 'sh-palette-layer' });
   const overlays = h('div', { class: 'sh-overlays' }, palette, services.confirms.el, services.toasts.el);
@@ -248,12 +248,12 @@ export function mountShell(
   } catch {}
 
   const expandBtn = button(
-    [icon('chevronLeft', 14), h('span', null, 'Waiting for you'), expandBadge],
+    [icon('chevronLeft', 14), h('span', null, 'Needs input'), expandBadge],
     () => setRailCollapsed(false),
     {
       class: 'sh-rail-expand-btn',
-      ariaLabel: 'Expand Waiting for you panel',
-      title: 'Expand Waiting for you panel (Ctrl+\\)',
+      ariaLabel: 'Expand Needs input panel',
+      title: 'Expand Needs input panel (Ctrl+\\)',
     },
   );
   expandBtn.style.display = 'none';
@@ -326,20 +326,20 @@ export function mountShell(
     },
   };
 
-  mount('The header', top, () => mountHeader(ctx, { onShowWaiting: hooks.onShowWaiting }));
-  mount('The banners', top, () => mountBanners(ctx, { reload: opts.reload }));
-  mount('The connection strip', top, () =>
+  mount('the header', top, () => mountHeader(ctx, { onShowWaiting: hooks.onShowWaiting }));
+  mount('the banners', top, () => mountBanners(ctx, { reload: opts.reload }));
+  mount('the connection status', top, () =>
     mountConnectionStrip(ctx.store, { onRetry: opts.onRetry, ...(opts.stopped ? { stopped: opts.stopped } : {}) }),
   );
   if (ctx.registry.drawers.has('project-setup')) mount('Project setup', top, () => mountProjectSetupNotice(ctx));
-  mount('The Studio', studio, () => areas.studio(ctx, studio));
-  mount('The Chat', chat, () =>
+  mount('Canvas', studio, () => areas.studio(ctx, studio));
+  mount('Chat', chat, () =>
     areas.chat
       ? areas.chat(ctx, chat)
       : mountChat(ctx, chat, opts.storage === undefined ? {} : { storage: opts.storage }),
   );
-  mount('The Settings Hub', settingsHub, () => mountSettingsHub(ctx));
-  mount('The decisions', rail, () =>
+  mount('Settings', settingsHub, () => mountSettingsHub(ctx));
+  mount('the Needs input panel', rail, () =>
     areas.tray(ctx, rail, {
       // Beside a conversation the button closes the list; beside the board it folds the rail away.
       onCollapse: () => {
@@ -349,15 +349,15 @@ export function mountShell(
     }),
   );
   const checklistArea = areas.gettingStarted;
-  if (checklistArea) mount('Getting started', rail, () => mountChecklist(ctx, checklistArea));
-  mount('The dock', dock, () => areas.dock(ctx, dock));
-  mount('The palette', palette, () => areas.palette(ctx, palette));
+  if (checklistArea) mount('the Getting started checklist', rail, () => mountChecklist(ctx, checklistArea));
+  mount('the dock', dock, () => areas.dock(ctx, dock));
+  mount('the command palette', palette, () => areas.palette(ctx, palette));
   const notchArea = areas.notch;
-  if (notchArea && opts.notch !== false) mount('The Notch', notch, () => notchArea(ctx, notch, hooks));
+  if (notchArea && opts.notch !== false) mount('the Notch', notch, () => notchArea(ctx, notch, hooks));
   // Drawers and modals sit under the confirm dialogs and the toasts.
   ctx.registry.modal('feedback', (c, _r, close) => feedbackSheet(c, close));
-  mount('The drawers', overlays, () => mountDrawerHost(ctx, services.layers), services.confirms.el);
-  mount('The dialogs', overlays, () => mountModalHost(ctx, services.layers), services.confirms.el);
+  mount('panels', overlays, () => mountDrawerHost(ctx, services.layers), services.confirms.el);
+  mount('dialogs', overlays, () => mountModalHost(ctx, services.layers), services.confirms.el);
   // The onboarding tour (plan §7.10): Friday walks first-time users through the loop. The
   // spotlight dims under the stage, and both sit above the drawers.
   // It is a tour of the board: every stop points at the dock, the canvas or the rail. A project
@@ -366,7 +366,7 @@ export function mountShell(
   let tour: TourHandle | null = null;
   let startTour: (() => void) | null = null;
   mount(
-    'The tour',
+    'the tour',
     overlays,
     () => {
       const spotlight = createSpotlight();
@@ -407,19 +407,19 @@ export function mountShell(
           if (ctx.store.select('ui').activeView === 'settings') leaveSettings(ctx);
           else openDrawer(ctx, { kind: 'settings' });
         },
-        description: 'Toggle Settings Hub',
+        description: 'Toggle Settings',
       },
       {
         key: '\\',
         ctrl: true,
         run: () => toggleRail(),
-        description: 'Toggle Waiting for you panel',
+        description: 'Toggle Needs input panel',
       },
       {
         key: 'b',
         ctrl: true,
         run: () => toggleRail(),
-        description: 'Toggle Waiting for you panel',
+        description: 'Toggle Needs input panel',
       },
       {
         key: '/',
@@ -427,7 +427,7 @@ export function mountShell(
         run: () => {
           openModal(ctx, { kind: 'feedback' });
         },
-        description: 'Open Friday Oversight & Feedback sheet',
+        description: 'Open feedback',
       },
     ],
   });
@@ -513,7 +513,7 @@ export function mountShell(
               key: 'Escape',
               inFields: false,
               run: () => leaveSettings(ctx),
-              description: 'Leave Settings',
+              description: 'Close Settings',
             },
           ],
         });
@@ -542,7 +542,7 @@ export function mountShell(
     try {
       stops.push(start(ctx));
     } catch (e) {
-      failed('A background service', e);
+      failed('a background service', e);
     }
   }
 
@@ -652,9 +652,8 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
         session = readSession(env.sessionStorage);
         if (!session) {
           if (e instanceof AuthError) return showLogin('used-link');
-          if (e instanceof OfflineError)
-            return showLogin('unreachable', { action: { label: 'Try again', run: reload } });
-          return showLogin('error', { detail: errorDetail(e), action: { label: 'Try again', run: reload } });
+          if (e instanceof OfflineError) return showLogin('unreachable', { action: { label: 'Retry', run: reload } });
+          return showLogin('error', { detail: errorDetail(e), action: { label: 'Retry', run: reload } });
         }
       }
     } else {
@@ -737,7 +736,7 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
         const detail = next.lastError && next.lastError !== UNREACHABLE_MESSAGE ? next.lastError : null;
         queueMicrotask(() => {
           stop();
-          showLogin('unreachable', { detail, action: { label: 'Try again', run: reload } });
+          showLogin('unreachable', { detail, action: { label: 'Retry', run: reload } });
         });
       }
     });
@@ -745,6 +744,6 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
     void engine.start();
     return { kind: 'running', ctx, engine, shell, stop };
   } catch (e) {
-    return showLogin('error', { detail: errorDetail(e), action: { label: 'Try again', run: reload } });
+    return showLogin('error', { detail: errorDetail(e), action: { label: 'Retry', run: reload } });
   }
 }

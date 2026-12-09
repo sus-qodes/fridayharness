@@ -49,7 +49,7 @@ const MODEL_NAMES: Readonly<Record<string, string>> = {
   'gpt-5.6-luna': 'GPT-5.6 Luna',
   'gemini-4-argon': 'Gemini 4 Argon',
   'gemini-3.8-flash': 'Gemini 3.8 Flash',
-  'antigravity-default': "Antigravity's own choice",
+  'antigravity-default': 'Antigravity default',
 };
 
 /** How hard a model thinks, as Antigravity's model ids end ("-high"). */
@@ -77,7 +77,7 @@ export function workerModelLabel(id: string): string {
 }
 
 /**
- * Why a kind of task gets its model and effort, in a person's words, for PC setup and Settings
+ * Why a type of task gets its model and effort, in a person's words, for PC setup and Settings
  * (2026-12-04). The decision's own `reason` ("claude-opus-5-5, rank 4 for role frontend_engineer")
  * stays what a task's routing record carries; this is built from the decision's fields instead.
  */
@@ -88,24 +88,24 @@ export function plainWorkerReason(decision: RoutingDecision): string {
       : decision.effort_reason === 'personal effort preference'
         ? 'You chose the effort.'
         : decision.effort_reason === 'host default'
-          ? 'The tool sets the effort.'
+          ? 'The agent sets the effort.'
           : `${decision.effort[0]?.toUpperCase()}${decision.effort.slice(1)} effort for ${decision.effort_reason}.`;
   let why: string;
   if (decision.blocked) {
     why = decision.pin_id?.startsWith('personal:')
-      ? 'You chose a model that no connected tool can run now. Choose another, or connect a tool that runs it.'
+      ? 'You chose a model that no connected agent can run now. Choose another, or connect an agent that runs it.'
       : decision.source === 'pin'
-        ? 'This project pins a model that no connected tool can run now.'
-        : 'None of your connected tools can run a model for this kind of task yet.';
+        ? 'This project pins a model that no connected agent can run now.'
+        : 'None of your connected agents can run a model for this type of task yet.';
   } else if (decision.source === 'pin') {
     why = decision.pin_id?.startsWith('personal:') ? 'You chose this model.' : 'This project pins this model.';
   } else if (decision.selected_rank === 1) {
-    why = 'Ranked first for this kind of task.';
+    why = 'Ranked first for this type of task.';
   } else if (decision.selected_rank !== null) {
     const place = ORDINAL[decision.selected_rank - 1] ?? `number ${decision.selected_rank}`;
-    why = `Ranked ${place} for this kind of task: the ones ranked above it cannot run on your tools right now.`;
+    why = `Ranked ${place} for this type of task. The models ranked above it can’t run on your agents right now.`;
   } else {
-    why = 'The tool runs its own model.';
+    why = 'The agent runs its own model.';
   }
   return effort ? `${why} ${effort}` : why;
 }
@@ -124,7 +124,7 @@ export function quotaPool(connection: string, _model: string | null): string {
   return key ? `api:${key[1]}` : connection;
 }
 
-/** A route a person can name as the fallback of a kind of task. */
+/** A route a person can name as the fallback of a type of task. */
 export interface FallbackOption {
   model: string;
   model_label: string;
@@ -135,7 +135,7 @@ export interface FallbackOption {
 }
 
 /**
- * What happens when the primary route of a kind of task reaches its quota: the work goes on with
+ * What happens when the primary route of a type of task reaches its quota: the work goes on with
  * one named route, it waits for the primary (the person's choice), or there is no route to go to.
  */
 export type QuotaFallback =
@@ -173,7 +173,7 @@ export function quotaFallback(
   if (choice?.mode === 'wait') return { kind: 'wait' };
   const from = input.vendor ?? primary.selected_harness;
   if (primary.blocked || from === null) {
-    return { kind: 'none', reason: 'This kind of task has no primary yet, so there is nothing to switch from.' };
+    return { kind: 'none', reason: 'This type of task has no primary yet, so there’s nothing to switch from.' };
   }
   const pool = quotaPool(from, primary.model);
   const named = choice?.mode === 'route' ? choice : null;
@@ -181,7 +181,7 @@ export function quotaFallback(
   if (named && quotaPool(named.connection, named.model) === pool) {
     return {
       kind: 'none',
-      reason: `${chosen} uses the same quota as the primary, so both run out together. Choose another fallback.`,
+      reason: `${chosen} shares a usage limit with the primary, so both run out together. Choose another fallback.`,
     };
   }
   // The run's own harness, what it declared and who assigned it describe the primary only.
@@ -193,7 +193,7 @@ export function quotaFallback(
     vendor: null,
     harness_models: null,
     model_control: 'set',
-    // The person's model for this kind of task is their primary; their effort is for the kind of task.
+    // The person's model for this type of task is their primary; their effort is for the type of task.
     personalPreference: (role) => ({
       model: named?.model ?? null,
       effort: input.personalPreference?.(role)?.effort ?? null,
@@ -213,7 +213,7 @@ export function quotaFallback(
   if (named && (model !== named.model || connection !== named.connection)) {
     return {
       kind: 'none',
-      reason: `${chosen} cannot run this kind of task now. Choose another fallback, or connect that tool again.`,
+      reason: `${chosen} can’t run this type of task now. Choose another fallback, or connect that agent again.`,
     };
   }
   if (model === null || connection === null) {
@@ -221,10 +221,10 @@ export function quotaFallback(
       kind: 'none',
       reason:
         decision.source === 'pin' || decision.pin_id !== null
-          ? 'This project pins a model that no other connected tool can run.'
+          ? 'This project pins a model that no other connected agent can run.'
           : charged
-            ? 'The other tools that can run this kind of task are charged per use. Friday switches to one only when you choose it as the fallback.'
-            : `Only ${connectionLabel(from)} can run this kind of task now.`,
+            ? 'The other agents that can run this type of task are charged per use. Friday switches to one only when you choose it as the fallback.'
+            : `Only ${connectionLabel(from)} can run this type of task now.`,
     };
   }
   const metered = input.meteredHost?.(connection) ?? false;
@@ -239,11 +239,11 @@ export function quotaFallback(
     effort_host_controlled: decision.effort === null,
     reason: named
       ? metered
-        ? 'You chose this fallback. It is charged per use.'
+        ? 'You chose this fallback. It’s charged per use.'
         : 'You chose this fallback.'
       : decision.source === 'pin'
-        ? 'This project pins this model, and this tool runs it too.'
-        : 'The next choice for this kind of task that does not use the same quota.',
+        ? 'This project pins this model, and this agent runs it too.'
+        : 'The next choice for this type of task that doesn’t share the same usage limit.',
   };
 }
 

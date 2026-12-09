@@ -5,16 +5,17 @@
  *
  * 2026-11-17: a proposed plan was approve or reject, nothing between, and a note sent with a
  * rejection of a first plan went nowhere. Now:
- * - **Edit before approving…** opens the plan in the editor as it was proposed; proposing the
- *   edited plan replaces it.
- * - **Reject and ask again** rejects it and asks the planner for a new one from the note (shown
- *   while a planner is ready).
+ * - **Edit plan…** opens the plan in the editor as it was proposed; proposing the edited plan
+ *   replaces it.
+ * - **Request changes** rejects it and asks the planner for a new one from the note (shown while a
+ *   planner is ready).
  */
 import type { LivePlanTask, LivePlanVersion } from '@friday/protocol';
+import { TASK_KIND } from '../model/status.js';
 import { hasHidden, visible } from '../model/text.js';
 import { type AppContext, type Component, type ModalRequest, openModal } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
-import { cleanText, plural, stripEscapes, truncate } from '../ui/format.js';
+import { cleanText, humanize, plural, stripEscapes, truncate } from '../ui/format.js';
 import { ARMING_TEXT, armDecisions, type Clock } from './arming.js';
 import { decisionText, errorText, HIDDEN_WARNING, nextId } from './common.js';
 
@@ -23,10 +24,10 @@ export interface PlanReviewOptions {
 }
 
 export const CHANGE_LOOK: Record<string, { label: string; tone: string }> = {
-  new: { label: 'new', tone: 'badge-info' },
-  keep: { label: 'keep', tone: 'badge-muted' },
-  rework: { label: 'rework', tone: 'badge-warn' },
-  drop: { label: 'drop', tone: 'badge-danger' },
+  new: { label: 'New', tone: 'badge-info' },
+  keep: { label: 'Keep', tone: 'badge-muted' },
+  rework: { label: 'Request changes', tone: 'badge-warn' },
+  drop: { label: 'Drop', tone: 'badge-danger' },
 };
 
 interface DiffTask {
@@ -121,7 +122,7 @@ function taskRow(t: LivePlanTask): HTMLElement {
     h(
       'div',
       { class: 'gv-plan-task-meta muted' },
-      `${t.kind} · ${t.role} · ${t.priority} priority · ${t.risk_level} risk`,
+      `${TASK_KIND[t.kind]?.label ?? humanize(t.kind)} · ${t.role.replace(/[_-]+/g, ' ')} · ${t.priority} priority · ${t.risk_level} risk`,
       t.depends_on.length ? ` · after ${t.depends_on.map((d) => visible(d)).join(', ')}` : '',
     ),
     // Who takes it once approved: one agent by name, else whoever Friday gives it to by role.
@@ -129,9 +130,9 @@ function taskRow(t: LivePlanTask): HTMLElement {
       ? h(
           'div',
           { class: 'gv-plan-task-assign' },
-          'For ',
+          'Reserved for ',
           h('span', { class: 'mono' }, visible(t.assign_to)),
-          ': kept for this agent when you approve',
+          ' when you approve the plan',
         )
       : null,
     // What the agent will be told: the description becomes its instruction, in full.
@@ -142,7 +143,7 @@ function taskRow(t: LivePlanTask): HTMLElement {
       ? h(
           'div',
           { class: 'gv-plan-criteria' },
-          h('span', { class: 'gv-k' }, plural(t.acceptance_criteria.length, 'Criterion', 'Criteria')),
+          h('span', { class: 'gv-k' }, plural(t.acceptance_criteria.length, 'criterion', 'criteria')),
           h('ul', null, ...t.acceptance_criteria.map((c) => h('li', null, decisionText(c)))),
         )
       : null,
@@ -150,7 +151,7 @@ function taskRow(t: LivePlanTask): HTMLElement {
       ? h(
           'div',
           { class: 'gv-plan-scope' },
-          h('span', { class: 'gv-k' }, 'Writes '),
+          h('span', { class: 'gv-k' }, 'Files it can change '),
           ...t.scope.write.map((g) => h('span', { class: 'pill mono' }, visible(g))),
         )
       : null,
@@ -158,7 +159,7 @@ function taskRow(t: LivePlanTask): HTMLElement {
       ? h(
           'div',
           { class: 'gv-plan-scope' },
-          h('span', { class: 'gv-k' }, 'Reads '),
+          h('span', { class: 'gv-k' }, 'Files it can read '),
           ...t.scope.read.map((g) => h('span', { class: 'pill mono' }, visible(g))),
         )
       : null,
@@ -192,7 +193,7 @@ function diffView(d: PlanDiffView): HTMLElement {
     { class: 'gv-plan-diff' },
     line('Added', d.added),
     line('Dropped', d.dropped),
-    line('Reworked', d.reworked),
+    line('Changes requested', d.reworked),
     d.changed.length
       ? h(
           'li',
@@ -222,7 +223,7 @@ export function planReview(
   if (!proposed) {
     replace(
       el,
-      h('p', { class: 'empty' }, 'No proposed plan waits for this goal.'),
+      h('p', { class: 'empty' }, 'This goal has no plan waiting for approval.'),
       h(
         'div',
         { class: 'gv-actions gv-actions-end' },
@@ -240,7 +241,7 @@ export function planReview(
   const gone = h(
     'p',
     { class: 'gv-gone', role: 'alert', hidden: true },
-    'This proposal was decided elsewhere or replaced by a newer one.',
+    'This plan was decided elsewhere or replaced by a newer one.',
   );
   const diffBox = h(
     'div',
@@ -255,7 +256,7 @@ export function planReview(
     id: noteId,
     rows: 2,
     maxLength: 2000,
-    placeholder: 'What should be different (the planner reads it when it plans again)',
+    placeholder: 'What should change (the planning model reads this when it plans again)',
   });
   const approve = button('Approve plan', () => undefined, { class: 'btn btn-primary gv-decide' });
   // "Put this goal into my project when it has all passed" (2026-11-17): a choice for this goal
@@ -272,18 +273,18 @@ export function planReview(
     h(
       'span',
       null,
-      'When every task of this goal has passed its checks, put it into my project without asking. Friday still stops if a file I changed is in the way.',
+      'Auto-merge this goal when every task has passed its checks, without asking. Friday still stops if a file you changed conflicts with it.',
     ),
   );
-  const reject = button('Reject with note', () => undefined, { class: 'btn btn-danger gv-decide' });
+  const reject = button('Reject plan', () => undefined, { class: 'btn btn-danger gv-decide' });
   // The plan as it was proposed, in the editor: what a person changes there replaces this version.
   const editFirst = button(
-    'Edit before approving…',
+    'Edit plan…',
     () => openModal(ctx, { kind: 'plan-editor', id: goalId, mode: active ? 'revision' : 'first', seed: 'proposed' }),
     { class: 'btn' },
   );
   const plannerReady = () => ctx.store.select('board')?.brain?.planner_available === true;
-  const again = button('Reject and ask again', () => undefined, { class: 'btn gv-decide' });
+  const again = button('Request changes', () => undefined, { class: 'btn gv-decide' });
   again.hidden = !plannerReady();
   const tasks = [...p.tasks].sort((x, y) => x.position - y.position);
   const sameFiles = tasksOnSameFiles(tasks);
@@ -298,7 +299,7 @@ export function planReview(
       h(
         'span',
         { class: 'badge badge-info' },
-        p.proposed_by.kind === 'master_brain' ? 'Friday’s planner' : humanOrOther(p.proposed_by.kind),
+        p.proposed_by.kind === 'master_brain' ? 'Planning model' : humanOrOther(p.proposed_by.kind),
       ),
     ),
     goal ? h('p', { class: 'gv-from' }, 'Goal: ', truncate(cleanText(goal.request), 300)) : null,
@@ -317,7 +318,7 @@ export function planReview(
       ? h(
           'div',
           { class: 'gv-needs-human' },
-          h('strong', null, 'The planner asks: '),
+          h('strong', null, 'The planning model asks: '),
           cleanText(p.needs_human.question),
           p.needs_human.why ? h('p', { class: 'field-hint' }, cleanText(p.needs_human.why)) : null,
         )
@@ -328,18 +329,18 @@ export function planReview(
       ? h(
           'p',
           { class: 'gv-plan-overlap field-hint' },
-          `These tasks may change the same files and do not depend on each other, so Friday runs them one after the other, not together: ${sameFiles
+          `These tasks may change the same files and don’t depend on each other, so Friday runs them one at a time, not in parallel: ${sameFiles
             .slice(0, 4)
             .map(([a, b]) => `${visible(a)} and ${visible(b)}`)
             .join('; ')}${sameFiles.length > 4 ? '; …' : ''}.`,
         )
       : null,
-    h('h4', { class: 'section-title' }, active ? `Against the active plan v${active.version}` : 'Changes'),
+    h('h4', { class: 'section-title' }, active ? `Compared with the active plan v${active.version}` : 'Changes'),
     diffBox,
     h(
       'div',
       { class: 'field' },
-      h('label', { class: 'field-label', for: noteId }, 'Note (sent with a rejection)'),
+      h('label', { class: 'field-label', for: noteId }, 'Note (sent when you reject the plan or request changes)'),
       note,
     ),
     landRow,
@@ -354,10 +355,10 @@ export function planReview(
       (r) => {
         if (disposed) return;
         const d = readPlanDiff(r.diff);
-        replace(diffBox, d ? diffView(d) : h('p', { class: 'muted' }, 'The diff could not be read.'));
+        replace(diffBox, d ? diffView(d) : h('p', { class: 'muted' }, 'Couldn’t load the diff.'));
       },
       (e: unknown) => {
-        if (!disposed) replace(diffBox, h('p', { class: 'muted' }, `The diff could not be read (${errorText(e)}).`));
+        if (!disposed) replace(diffBox, h('p', { class: 'muted' }, `Couldn’t load the diff (${errorText(e)}).`));
       },
     );
   }
@@ -378,14 +379,14 @@ export function planReview(
       if (busy || !gone.hidden) return;
       const text = note.value.trim();
       if (!text) {
-        setText(status, 'Say in the note what should be different: the planner plans again from it.');
+        setText(status, 'Write in the note what should change. The planning model plans again from it.');
         note.focus();
         return;
       }
       busy = true;
       again.disabled = true;
       setText(status, 'Rejecting…');
-      const rejected = await ctx.act('Reject the plan', () => ctx.api.rejectPlan(p.plan_id, p.version, text));
+      const rejected = await ctx.act('Couldn’t reject the plan', () => ctx.api.rejectPlan(p.plan_id, p.version, text));
       if (!rejected) {
         busy = false;
         again.disabled = false;
@@ -393,11 +394,11 @@ export function planReview(
         return;
       }
       // The rejection stands whatever follows; the new plan is a model call and can take a minute.
-      if (!disposed) setText(status, 'Rejected. Asking the planner for a new plan… (this can take a minute)');
+      if (!disposed) setText(status, 'Plan rejected. Requesting a new plan… (this can take a minute)');
       const asked = await ctx.act(
-        'Ask for a new plan',
+        'Couldn’t request a new plan',
         () => ctx.api.replan(goalId, text),
-        'The planner was asked for a new plan from your note',
+        'New plan requested, based on your note',
       );
       busy = false;
       ctx.refresh();
@@ -406,7 +407,7 @@ export function planReview(
       else
         setText(
           status,
-          'The plan is rejected, but the planner could not be asked. Ask again from the goal, or write the plan yourself.',
+          'The plan was rejected, but Friday couldn’t request a new one. Request a new plan from the goal, or write the plan yourself.',
         );
     }),
   );
@@ -418,10 +419,14 @@ export function planReview(
       busy = true;
       approve.disabled = true;
       setText(status, 'Approving…');
-      const r = await ctx.act('Approve the plan', () => ctx.api.approvePlan(p.plan_id, p.version), 'Plan approved');
+      const r = await ctx.act(
+        'Couldn’t approve the plan',
+        () => ctx.api.approvePlan(p.plan_id, p.version),
+        'Plan approved',
+      );
       // The tick for this goal: said after the approval stands, and only when it differs from the project's own.
       if (r && landTick.checked) {
-        await ctx.act('Land this goal without asking', () => ctx.api.goalLanding(goalId, 'goal'));
+        await ctx.act('Couldn’t turn on auto-merge for this goal', () => ctx.api.goalLanding(goalId, 'goal'));
       }
       busy = false;
       approve.disabled = false;
@@ -440,7 +445,7 @@ export function planReview(
       setText(status, 'Rejecting…');
       const text = note.value.trim();
       const r = await ctx.act(
-        'Reject the plan',
+        'Couldn’t reject the plan',
         () => ctx.api.rejectPlan(p.plan_id, p.version, text || undefined),
         'Plan rejected',
       );
@@ -480,5 +485,5 @@ export function planReview(
 }
 
 function humanOrOther(kind: string): string {
-  return kind === 'human' ? 'written by a person' : kind;
+  return kind === 'human' ? 'Written by you' : humanize(kind);
 }

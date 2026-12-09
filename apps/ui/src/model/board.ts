@@ -19,6 +19,7 @@ import type {
   UsageView,
   VerificationView,
 } from '@friday/protocol';
+import { agentName } from './agent-names.js';
 import type { LayoutGroup, LayoutInput, LayoutItem, LayoutPod } from './layout.js';
 import { storyHeight, storyOfGoal } from './story.js';
 
@@ -93,6 +94,8 @@ export interface GoalGroup {
 export interface PodModel {
   id: string;
   agentKey: string;
+  /** The agent as every screen names it ("Claude Code", "Claude Code 2"); null when the board knows no session of it. */
+  name: string | null;
   agent: AgentView;
   harness: HarnessEntry | null;
   /** The visible task the agent works on. */
@@ -281,6 +284,7 @@ export function deriveBoard(snapshot: UiSnapshot | null, opts: BoardOptions = { 
     const pod: PodModel = {
       id: podId(agent.agent_key),
       agentKey: agent.agent_key,
+      name: agentName(snapshot, agent.agent_key),
       agent,
       harness: agent.harness_id ? (board.harnessById.get(agent.harness_id) ?? null) : null,
       taskId,
@@ -489,7 +493,7 @@ export function layoutInputOf(board: Board): LayoutInput {
   if (board.loose.length) {
     groups.push({
       id: LOOSE_GROUP,
-      label: 'Loose tasks',
+      label: 'Tasks without a goal',
       items: board.loose.map((id) => {
         const t = board.tasks.get(id) as SnapshotTask;
         return { id, w: NODE_SIZE.task.w, h: taskCardHeight(taskCardParts(board, t, false)), deps: t.dependencies };
@@ -500,16 +504,6 @@ export function layoutInputOf(board: Board): LayoutInput {
   return { groups, pods };
 }
 
-/** Hosts by the name a person knows them by. */
-const HOST_NAMES: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-  cursor: 'Cursor',
-  gemini: 'Gemini CLI',
-  opencode: 'OpenCode',
-};
-
 /** One agent a task can be given to, with what a person needs to choose it. */
 export interface AgentChoice {
   agent_key: string;
@@ -517,7 +511,11 @@ export interface AgentChoice {
   /** `claude-code`, `antigravity`, …; null when Friday has not seen the agent's host. */
   host: string | null;
   connected: boolean;
-  /** "dev-1 · Antigravity · not open now", for a menu or a select. */
+  /** The agent as every screen names it ("Claude Code", "Claude Code 2"); its key when the board knows no session of it. */
+  name: string;
+  /** True when `name` is that name, not the key. */
+  named: boolean;
+  /** "Antigravity · not open now", for a menu or a select. */
   label: string;
   /** What happens once it is given: it starts by itself, or waits for its person. */
   note: string;
@@ -539,7 +537,7 @@ export function agentChoices(snapshot: UiSnapshot | null, exceptKey: string | nu
     .map((a) => {
       const host = (a.harness_id && hostOf.get(a.harness_id)) || null;
       const connected = !NOT_CONNECTED.has(a.status);
-      const name = host ? (HOST_NAMES[host] ?? host) : null;
+      const name = agentName(snapshot, a.agent_key);
       const attachedByPerson = host === 'antigravity';
       const state = connected ? '' : attachedByPerson ? 'not open now' : 'not connected';
       return {
@@ -547,12 +545,14 @@ export function agentChoices(snapshot: UiSnapshot | null, exceptKey: string | nu
         role: a.role,
         host,
         connected,
-        label: [a.agent_key, name, state].filter(Boolean).join(' · '),
+        name: name ?? a.agent_key,
+        named: !!name,
+        label: [name ?? a.agent_key, state].filter(Boolean).join(' · '),
         note: attachedByPerson
-          ? 'waits until you type /friday in Antigravity'
+          ? 'the task starts after you type /friday in Antigravity'
           : connected
-            ? 'it starts the task'
-            : 'it waits until this agent is connected',
+            ? 'the agent starts the task'
+            : 'the task starts after this agent connects',
       };
     })
     .sort((x, y) => Number(y.connected) - Number(x.connected) || x.agent_key.localeCompare(y.agent_key));

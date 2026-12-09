@@ -20,9 +20,9 @@ export const PLANNER_DEFAULT = '';
 
 /** The models offered, with what each means for a plan's cost beside the default. */
 export const PLANNER_MODELS: readonly { id: string; label: string }[] = [
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5: about half the cost, and faster' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 · about half the cost, and faster' },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2: the most capable, about twice the cost' },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2 · most capable, about twice the cost' },
 ];
 
 /** The model that runs when this machine chose none: the project's, or Friday's default for `auto`. */
@@ -40,8 +40,8 @@ export function plannerModelOptions(
     {
       value: PLANNER_DEFAULT,
       label: fromProject
-        ? `The project’s setting (${modelName(plain(standing, 80))})`
-        : `Friday’s default (${modelName(standing)})`,
+        ? `Project setting (${modelName(plain(standing, 80))})`
+        : `Friday default (${modelName(standing)})`,
     },
     // The default is the first line already: listing its model again would be two ways to say one thing.
     ...PLANNER_MODELS.filter((m) => m.id !== standing).map((m) => ({ value: m.id, label: m.label })),
@@ -63,11 +63,11 @@ export function plannerModelRow(ctx: AppContext, brain: BrainStatusView): HTMLEl
     picker.disabled = true;
     void ctx
       .act(
-        'Choose the planner’s model',
+        'Couldn’t save the planning model',
         () => ctx.api.choosePlannerModel(value || null),
         value
-          ? `Plans are written by ${modelName(value)} from the next one`
-          : `Plans are written by ${modelName(defaultPlannerModel(choice))} again`,
+          ? `${modelName(value)} writes plans starting with the next one.`
+          : `${modelName(defaultPlannerModel(choice))} writes plans again.`,
       )
       .then((done) => {
         picker.disabled = false;
@@ -76,18 +76,18 @@ export function plannerModelRow(ctx: AppContext, brain: BrainStatusView): HTMLEl
         else picker.value = choice.here ?? PLANNER_DEFAULT;
       });
   });
-  picker.setAttribute('aria-label', 'Planner model');
+  picker.setAttribute('aria-label', 'Planning model');
   return h(
     'div',
     { class: 'hub-row pn-planner-model' },
     h(
       'div',
       { class: 'text' },
-      h('span', { class: 'title' }, 'Planner model'),
+      h('span', { class: 'title' }, 'Planning model'),
       h(
         'span',
         { class: 'detail' },
-        'Which model writes the plans. Kept on this computer, and used from the next plan.',
+        'The model that writes plans. Kept on this computer and used starting with the next plan.',
       ),
     ),
     picker,

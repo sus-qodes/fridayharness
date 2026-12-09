@@ -373,12 +373,15 @@ describe('helpers', () => {
     const ag = choices.find((c) => c.agent_key === 'dev-1');
     expect(ag).toMatchObject({
       host: 'antigravity',
-      label: 'dev-1 · Antigravity · not open now',
-      note: 'waits until you type /friday in Antigravity',
+      name: 'Antigravity',
+      named: true,
+      label: 'Antigravity · not open now',
+      note: 'the task starts after you type /friday in Antigravity',
     });
     expect(choices.find((c) => c.agent_key === 'codex-1')).toMatchObject({
-      label: 'codex-1 · Codex',
-      note: 'it starts the task',
+      name: 'Codex',
+      label: 'Codex',
+      note: 'the agent starts the task',
     });
     // The holder of a task is not offered it again.
     expect(agentChoices(s, 'claude-1').map((c) => c.agent_key)).toEqual(['codex-1', 'dev-1']);

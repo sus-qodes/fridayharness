@@ -18,6 +18,7 @@ import type {
   VerificationView,
 } from '@friday/protocol';
 import { openGoalConversation } from '../chat/index.js';
+import { agentName } from '../model/agent-names.js';
 import { hostLabel, modelName } from '../model/models.js';
 import {
   CHECK_WORDS,
@@ -38,6 +39,7 @@ import { append, button, type Child, h, replace } from '../ui/dom.js';
 import { cleanText, duration, humanize, plural, shortId, timeAgo, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import {
+  agentEl,
   badge,
   empty,
   errorNote,
@@ -47,6 +49,7 @@ import {
   meter,
   mono,
   section,
+  sentence,
   shortSha,
   statusPill,
   type Tone,
@@ -93,14 +96,17 @@ type InspectedTask = TaskView &
   Partial<Pick<SnapshotTask, 'agent_key' | 'waiting_note' | 'delegation_note' | 'waits_for' | 'why' | 'tool_calls'>>;
 
 /**
- * Why the task went to its agent and runs on its model (2026-11-18): "Why claude-1: the best fit of
- * the free agents. Why Claude Opus 5.5: you chose it for every task (Settings → Models)." Null when
+ * Why the task went to its agent and runs on its model (2026-11-18): "Why Claude Code: the best fit
+ * of the free agents. Why Claude Opus 5.5: you chose it for every task (Settings → Models)." The
+ * agent by the name every screen gives it; by its key when the board does not know it. Null when
  * Friday has nothing on record.
  */
-export function whyLine(why: SnapshotTask['why']): string | null {
+export function whyLine(why: SnapshotTask['why'], board?: Parameters<typeof agentName>[0]): string | null {
   if (!why) return null;
   const parts: string[] = [];
-  if (why.agent && why.agent_key) parts.push(`Why ${cleanText(why.agent_key)}: ${why.agent}.`);
+  if (why.agent && why.agent_key) {
+    parts.push(`Why ${agentName(board, why.agent_key) ?? cleanText(why.agent_key)}: ${why.agent}.`);
+  }
   if (why.model && why.model_reason) parts.push(`Why ${modelName(why.model)}: ${why.model_reason}.`);
   return parts.length ? parts.join(' ') : null;
 }
@@ -209,6 +215,13 @@ const TONE_OF_CHECK: Record<string, Tone> = {
 /** Checks that ran (or run now): what "passed of run" counts. */
 const NOT_RUN = new Set(['NOT_REQUESTED', 'QUEUED', 'CANCELLED']);
 
+/** Where the list of changed files comes from when it is not read from the task's worktree. */
+const CHANGES_FROM: Record<Exclude<TaskDiff['source'], 'worktree'>, string> = {
+  verified: 'From the checked commit',
+  integrated: 'From the merged commit',
+  none: 'From the agent’s report',
+};
+
 const INTEGRATION_TONE: Record<IntegrationView['status'], Tone> = {
   integrated: 'good',
   conflicted: 'warn',
@@ -230,7 +243,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       { id: 'overview', label: 'Overview' },
       { id: 'changes', label: 'Changes' },
       { id: 'history', label: 'History' },
-      { id: 'context', label: 'What the agent was given' },
+      { id: 'context', label: 'Context' },
     ],
     initial,
     (tab) => show(tab),
@@ -303,7 +316,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         'div',
         { class: 'dr-insp-ids muted' },
         h('span', { class: 'dr-mono', title: t.task_id }, t.task_id),
-        t.agent_key ? [' · agent ', mono(t.agent_key)] : null,
+        t.agent_key ? [' · agent ', agentEl(ctx.store.select('board'), t.agent_key)] : null,
         t.role ? ` · role ${cleanText(t.role)}` : null,
         t.plan_key ? [' · plan key ', mono(t.plan_key)] : null,
       ),
@@ -317,7 +330,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       switch (a) {
         case 'verify':
           buttons.push(
-            button([icon('check', 14), 'Verify'], () => openModal(ctx, { kind: 'verify', id }), {
+            button([icon('check', 14), 'Review changes'], () => openModal(ctx, { kind: 'verify', id }), {
               class: 'btn btn-primary',
             }),
           );
@@ -329,12 +342,12 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
               () => {
                 void ctx
                   .act(
-                    'Continue the task',
+                    'Couldn’t continue the task',
                     () => ctx.api.continueTask(id),
                     (r) =>
                       r.continued
-                        ? 'The agent continues in the same session'
-                        : `Not continued: ${cleanText(r.reason ?? 'no reason given')}`,
+                        ? 'The agent is continuing in the same session'
+                        : `The task wasn’t continued. ${sentence(cleanText(r.reason ?? 'no reason was given'))}`,
                   )
                   .then(() => ctx.refresh());
               },
@@ -345,10 +358,10 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         case 'rework':
           buttons.push(
             button(
-              [icon('rework', 14), 'Rework'],
+              [icon('rework', 14), 'Request changes'],
               () => {
                 void ctx
-                  .act('Send the task back for rework', () => ctx.api.taskAction(id, 'rework'), 'Sent back for rework')
+                  .act('Couldn’t request changes', () => ctx.api.taskAction(id, 'rework'), 'Changes requested')
                   .then(() => ctx.refresh());
               },
               { class: 'btn' },
@@ -362,9 +375,9 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
           break;
         case 'unstick':
           buttons.push(
-            button('Not moving?…', () => openModal(ctx, { kind: 'recover', id }), {
+            button('Reassign or restart…', () => openModal(ctx, { kind: 'recover', id }), {
               class: 'btn btn-ghost',
-              title: 'Give the task to another agent, or start it again. The work so far is kept.',
+              title: 'Reassign the task to another agent, or restart it. The changes so far are kept.',
             }),
           );
           break;
@@ -377,7 +390,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
     const goalId = v.task.goal_id;
     if (goalId) {
       buttons.push(
-        button('Open conversation', () => void openGoalConversation(ctx, goalId), {
+        button('Open chat', () => void openGoalConversation(ctx, goalId), {
           class: 'btn btn-ghost',
           dataset: { action: 'open-conversation' },
         }),
@@ -390,7 +403,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
    * The task's frozen pair: what runs it and what continues on a quota. Read once per attempt (a
    * new attempt freezes a new decision); the heading shows only when a decision names a pair.
    */
-  const routingBox = section('Worker routing');
+  const routingBox = section('Models and agents');
   routingBox.hidden = true;
   routingBox.dataset.role = 'routing-pair';
   let routingFor: string | null = null;
@@ -409,9 +422,9 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         routingBox.replaceChildren(
           ...(title ? [title] : []),
           facts([
-            ['Primary', pair.primary ?? '—'],
+            ['Primary model', pair.primary ?? '—'],
             [
-              'Fallback on quota',
+              'Fallback model',
               h(
                 'span',
                 { dataset: { role: 'quota-fallback' } },
@@ -426,7 +439,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             { class: 'dr-text muted' },
             pair.preview
               ? 'What Friday would use if this task started now.'
-              : 'Fixed when this attempt started: a later change in Settings applies to the next task.',
+              : 'Fixed when this attempt started. A later change in Settings applies to the next task.',
           ),
         );
       },
@@ -440,7 +453,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   }
 
   async function cancel(v: View): Promise<void> {
-    await cancelTask(ctx, v.task, { reason: 'cancelled in the inspector' });
+    await cancelTask(ctx, v.task, { reason: 'canceled in the inspector' });
   }
 
   function taskLink(taskId: string): HTMLElement {
@@ -450,17 +463,18 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       { class: 'dr-dep' },
       button(
         [
-          t ? statusPill(t.status) : badge('not on the board', 'muted'),
+          t ? statusPill(t.status) : badge('Not on the Canvas', 'muted'),
           h('span', null, t ? truncate(cleanText(t.summary), 90) : shortId(taskId)),
         ],
         () => openDrawer(ctx, { kind: 'inspector', id: taskId }),
-        { class: 'dr-link', title: `Inspect ${taskId}` },
+        // The task by its summary; one the board does not hold has only its id.
+        { class: 'dr-link', title: t ? `View task “${truncate(cleanText(t.summary), 90)}”` : `View task ${taskId}` },
       ),
     );
   }
 
   function renderVerification(ver: VerificationView | null): Child {
-    if (!ver) return empty('Not checked yet.');
+    if (!ver) return empty('Checks haven’t run yet.');
     const run = ver.checks.filter((c) => !NOT_RUN.has(c.status));
     const passed = run.filter((c) => c.status === 'PASSED').length;
     // Friday's own checks alone (scope, credentials, evidence): none of the project's ran, because
@@ -478,7 +492,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         ? h(
             'p',
             { class: 'dr-text muted', dataset: { role: 'friday-only' } },
-            'Checked by Friday only: this project has no checks of its own set (tests, lint, build). Friday checked that the changes stay in scope, hold no credentials and were run, not that the project’s tests pass.',
+            'Only built-in checks ran. This project has no project checks configured (tests, lint, build). Friday checked that the changes stay in scope, contain no secrets and were run. It didn’t check that the project’s tests pass.',
           )
         : null,
       ver.summary ? h('p', { class: 'dr-text' }, truncate(cleanText(ver.summary), 600)) : null,
@@ -491,7 +505,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                 'li',
                 { class: 'dr-check' },
                 ranOutOfTime(c)
-                  ? badge('Ran out of time', 'warn')
+                  ? badge('Timed out', 'warn')
                   : badge(wordsFor(CHECK_WORDS, c.status), TONE_OF_CHECK[c.status] ?? 'muted'),
                 // Friday's own checks by what they check; the name as the daemon has it in the tooltip.
                 h(
@@ -500,8 +514,8 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                   checkName(c.name),
                 ),
                 h('span', { class: 'muted' }, duration(c.duration_ms)),
-                c.required ? null : badge('advisory', 'muted'),
-                c.origin === 'friday' ? badge('Friday', 'info', "Friday's own check: it runs no project code") : null,
+                c.required ? null : badge('Advisory', 'muted'),
+                c.origin === 'friday' ? badge('Built-in', 'info', 'Built-in check. It runs no project code.') : null,
                 // What it found, in words, in place of a line of rule codes.
                 findingsList(c),
                 c.summary && !summaryIsCodes(c)
@@ -516,7 +530,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   }
 
   function renderIntegration(i: IntegrationView | null): Child {
-    if (!i) return empty('Not merged into its goal yet.');
+    if (!i) return empty('Not merged into the goal branch yet.');
     return [
       h(
         'div',
@@ -530,7 +544,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         ? h(
             'div',
             null,
-            h('div', { class: 'muted' }, 'Conflicting files:'),
+            h('div', { class: 'muted' }, 'Conflicting files'),
             h(
               'ul',
               { class: 'dr-paths' },
@@ -542,7 +556,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   }
 
   /**
-   * What was allowed for this task and still holds, each with "Take back". The heading shows only
+   * What was allowed for this task and still holds, each with "Revoke". The heading shows only
    * while there is something under it, which is seldom.
    */
   let grants: ReturnType<typeof taskGrants> | null = null;
@@ -558,7 +572,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       h(
         'p',
         { class: 'dr-text muted' },
-        'You allowed these without asking again. Take one back and the agent asks the next time.',
+        'You allowed these without asking again. Revoke one and the agent asks next time.',
       ),
       made.el,
     );
@@ -577,13 +591,13 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       panels.overview,
       actionButtons(v),
       v.run?.workspace === 'pending' && t.status === 'ASSIGNED'
-        ? h('p', { class: 'dr-banner', role: 'status' }, 'Preparing the task worktree before the worker starts.')
+        ? h('p', { class: 'dr-banner', role: 'status' }, 'Preparing the worktree before the agent starts.')
         : null,
       t.status === 'WAITING' && t.waiting_note
         ? h(
             'div',
             { class: 'dr-banner dr-banner-warn', role: 'note' },
-            h('strong', null, 'The agent says: '),
+            h('strong', null, 'Reason (from the agent): '),
             h('span', { class: 'dr-text' }, truncate(cleanText(t.waiting_note), 1000)),
           )
         : null,
@@ -596,10 +610,10 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             prepared?.warnings.map((warning) => h('p', null, warning)),
             prepared
               ? button(
-                  'Copy folder path',
+                  'Copy path',
                   () => {
                     void ctx.platform.copy(prepared.path).then((copied) => {
-                      if (copied) ctx.toast({ kind: 'success', text: 'Folder path copied' });
+                      if (copied) ctx.toast({ kind: 'success', text: 'Copied path' });
                     });
                   },
                   { class: 'btn' },
@@ -619,7 +633,9 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
               truncate(waitNoteText(t, cleanText(t.delegation_note), hasStarted(t, v.run)), 400),
             )
           : null,
-      whyLine(t.why) ? h('p', { class: 'dr-why muted', dataset: { role: 'why' } }, whyLine(t.why)) : null,
+      whyLine(t.why, ctx.store.select('board'))
+        ? h('p', { class: 'dr-why muted', dataset: { role: 'why' } }, whyLine(t.why, ctx.store.select('board')))
+        : null,
       routingSection(v),
       section(
         'Description',
@@ -638,37 +654,37 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       // Section titles in a person's words (2026-11-19): Verification, Scope, Integration were Friday's.
       section('Checks', renderVerification(v.verification)),
       section(
-        'Files it may change',
+        'Files it can change',
         h(
           'div',
           { class: 'dr-scope' },
-          h('span', { class: 'muted' }, 'may change'),
+          h('span', { class: 'muted' }, 'Can change'),
           scope.write.length
             ? h(
                 'span',
                 { class: 'row-wrap' },
                 scope.write.map((g) => h('span', { class: 'pill dr-pill-write' }, visible(g))),
               )
-            : h('span', { class: 'muted' }, 'nothing'),
-          h('span', { class: 'muted' }, 'may read'),
+            : h('span', { class: 'muted' }, 'Nothing'),
+          h('span', { class: 'muted' }, 'Can read'),
           scope.read.length
             ? h(
                 'span',
                 { class: 'row-wrap' },
                 scope.read.map((g) => h('span', { class: 'pill' }, visible(g))),
               )
-            : h('span', { class: 'muted' }, 'the whole project'),
+            : h('span', { class: 'muted' }, 'The whole project'),
         ),
       ),
       section(
         'Depends on',
         t.dependencies.length
           ? h('ul', { class: 'dr-deps' }, t.dependencies.map(taskLink))
-          : empty('Nothing: it can start on its own.'),
+          : empty('Nothing. It can start on its own.'),
       ),
       dependents.length ? section('Needed by', h('ul', { class: 'dr-deps' }, dependents.map(taskLink))) : null,
       grantsSection(),
-      section('Merging into the goal', renderIntegration(v.integration)),
+      section('Merge', renderIntegration(v.integration)),
       section(
         'Timing',
         facts([
@@ -687,12 +703,12 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
 
   function prepareWorktreeButton(): HTMLButtonElement {
     const prepare = button(
-      // The name the board's note gives it ("press “Prepare its own copy”", `worktreeBlock`).
-      'Prepare its own copy',
+      // The board's note names this button (`worktreeBlock`): the two say the same name.
+      'Create worktree',
       () => {
         prepare.disabled = true;
         void ctx
-          .act('Prepare its own copy', () => ctx.api.createWorktree(id), 'The task’s own copy of the project is ready')
+          .act('Couldn’t create the worktree', () => ctx.api.createWorktree(id), 'The worktree is ready')
           .then((result) => {
             if (result) preparedWorktree = { ...result.worktree, warnings: result.warnings };
             const current = view();
@@ -737,7 +753,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         { class: 'row-wrap' },
         stale
           ? badge(
-              `Stale${packet.staleness.reason ? `: ${truncate(cleanText(packet.staleness.reason), 120)}` : ''}`,
+              `Stale${packet.staleness.reason ? ` · ${truncate(cleanText(packet.staleness.reason), 120)}` : ''}`,
               'warn',
             )
           : badge(`Current${packet.source_version ? ` (source ${packet.source_version.slice(0, 12)})` : ''}`, 'good'),
@@ -778,9 +794,12 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                     h('span', { class: 'spacer' }),
                     fileOf(f.source_id)
                       ? button(
-                          [icon('graph', 14), 'Code graph'],
+                          [icon('graph', 14), 'Open code graph'],
                           () => openDrawer(ctx, { kind: 'graph', path: fileOf(f.source_id) as string }),
-                          { class: 'btn btn-ghost', ariaLabel: `Code graph of ${visible(fileOf(f.source_id) ?? '')}` },
+                          {
+                            class: 'btn btn-ghost',
+                            ariaLabel: `Open code graph for ${visible(fileOf(f.source_id) ?? '')}`,
+                          },
                         )
                       : null,
                   ),
@@ -796,7 +815,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                 );
               }),
             )
-          : empty('No files: the agent was given the task, its state and its history only.'),
+          : empty('No files. The agent received only the task, its state and its history.'),
       ),
     );
     if (others.length) {
@@ -832,7 +851,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
           h(
             'li',
             null,
-            `${plural(explanation.withheld_by_permission, 'source')} withheld: the agent may not read them.`,
+            `${plural(explanation.withheld_by_permission, 'source')} withheld. The agent isn’t allowed to read ${explanation.withheld_by_permission === 1 ? 'it' : 'them'}.`,
           ),
         );
       if (cut.length) {
@@ -840,7 +859,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
           h(
             'details',
             { class: 'dr-details' },
-            h('summary', null, `${plural(cut.length, 'source')} cut by the budget`),
+            h('summary', null, `${plural(cut.length, 'source')} left out by the context budget`),
             h(
               'ul',
               { class: 'dr-list' },
@@ -869,15 +888,15 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   }
 
   async function loadContext(): Promise<void> {
-    const delivered = h('div', { class: 'dr-ctx-delivered' }, loading('Reading the delivered packet…'));
+    const delivered = h('div', { class: 'dr-ctx-delivered' }, loading('Loading the delivered context…'));
     const preview = h('div', { class: 'dr-ctx-preview' });
     const compile = button(
-      [icon('rework', 14), 'Compile a fresh preview'],
+      [icon('rework', 14), 'Compile preview'],
       () => {
         compile.disabled = true;
-        replace(preview, loading('Compiling a preview…'));
+        replace(preview, loading('Compiling preview…'));
         void ctx
-          .act('Compile a context preview', async () => {
+          .act('Couldn’t compile a context preview', async () => {
             const packet = await ctx.api.compileContext(id);
             let explanation: ContextExplanation | null = null;
             try {
@@ -900,7 +919,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                       'span',
                       null,
                       badge('Preview', 'strong'),
-                      ' Compiled for a human just now: not what the agent received.',
+                      ' Compiled for you just now. This isn’t what the agent received.',
                     ),
                   )
                 : null,
@@ -914,7 +933,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       const d = await ctx.api.deliveredContext(id);
       if (destroyed) return;
       if (!d.context_id) {
-        replace(delivered, empty('No agent was given anything for this task yet.'));
+        replace(delivered, empty('No agent has received context for this task yet.'));
         return;
       }
       const r = await explainOf(d.context_id);
@@ -928,13 +947,13 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             'span',
             null,
             'Delivered to ',
-            d.agent_key ? mono(d.agent_key) : 'the agent',
+            d.agent_key ? agentEl(ctx.store.select('board'), d.agent_key) : 'the agent',
             ` (${shortId(d.context_id)})`,
           ),
         ),
       );
     } catch (e) {
-      if (!destroyed) replace(delivered, errorNote('Could not read the delivered context', e));
+      if (!destroyed) replace(delivered, errorNote('Couldn’t load the delivered context', e));
     }
   }
 
@@ -947,7 +966,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   function renderChangesInfo(v: View): void {
     const run = v.run;
     if (!run) {
-      replace(changesInfo, empty('Not tried yet: the task has no folder of its own.'));
+      replace(changesInfo, empty('No attempts yet. The task has no worktree.'));
       return;
     }
     const root = run.execution_root;
@@ -955,12 +974,12 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       changesInfo,
       facts([
         [
-          'Try',
-          `${run.attempt} · ${humanize(run.status)}${run.workspace === 'pending' ? ' · its folder is being prepared' : ''}`,
+          'Attempt',
+          `${run.attempt} · ${humanize(run.status)}${run.workspace === 'pending' ? ' · its worktree is being prepared' : ''}`,
         ],
         ['Branch', run.branch_ref ? mono(run.branch_ref) : '—'],
         [
-          'Task folder',
+          'Worktree',
           root
             ? h(
                 'span',
@@ -968,7 +987,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                 mono(root),
                 button(icon('expand', 14), () => ctx.platform.openInEditor(root), {
                   class: 'btn btn-ghost btn-icon',
-                  ariaLabel: 'Open the task folder in VS Code',
+                  ariaLabel: 'Open the worktree in VS Code',
                   title: 'Open in VS Code',
                 }),
               )
@@ -981,9 +1000,9 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             ? h(
                 'span',
                 { class: 'dr-mono', title: v.verification.commit_sha },
-                `${shortSha(v.verification.commit_sha)} (verified)`,
+                `${shortSha(v.verification.commit_sha)} (checked)`,
               )
-            : h('span', { class: 'muted' }, 'not checked yet'),
+            : h('span', { class: 'muted' }, 'Not checked yet'),
         ],
         ['Model', run.model_observed ?? run.model_requested ?? '—'],
       ]),
@@ -991,7 +1010,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   }
 
   async function loadChangedFiles(): Promise<void> {
-    replace(changedFiles, loading('Reading the changed files…'));
+    replace(changedFiles, loading('Loading changed files…'));
     let diff: TaskDiff;
     try {
       const d = await ctx.api.taskDiff(id, true);
@@ -1000,8 +1019,8 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       if (!destroyed)
         replace(
           changedFiles,
-          errorNote('Could not read the changed files', e),
-          button('Try again', () => void loadChangedFiles(), { class: 'btn' }),
+          errorNote('Couldn’t load the changed files', e),
+          button('Retry', () => void loadChangedFiles(), { class: 'btn' }),
         );
       return;
     }
@@ -1015,14 +1034,14 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         { class: 'row-wrap' },
         diff.source === 'worktree'
           ? dirty
-            ? badge('Dirty: uncommitted changes', 'warn')
-            : badge('Clean: everything is committed', 'good')
-          : badge(`From the ${diff.source === 'none' ? "agent's report" : `${diff.source} work`}`, 'info'),
+            ? badge('Uncommitted changes', 'warn')
+            : badge('All changes committed', 'good')
+          : badge(CHANGES_FROM[diff.source], 'info'),
         h('span', null, plural(diff.files.length, 'changed file')),
         h('span', { class: 'spacer' }),
         button([icon('rework', 14), 'Refresh'], () => void loadChangedFiles(), { class: 'btn btn-ghost' }),
         diff.files.length
-          ? button([icon('file', 14), 'Open the diff'], () => openDrawer(ctx, { kind: 'diff', id }), { class: 'btn' })
+          ? button([icon('file', 14), 'View diff'], () => openDrawer(ctx, { kind: 'diff', id }), { class: 'btn' })
           : null,
       ),
       diff.files.length
@@ -1036,11 +1055,14 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                 button(
                   [
                     mono(f.path, 'dr-item-path'),
-                    badge(f.change, f.change === 'added' ? 'good' : f.change === 'deleted' ? 'danger' : 'info'),
-                    f.protected ? badge('protected', 'warn') : null,
-                    f.link ? badge('link', 'warn') : null,
-                    f.binary ? badge('binary', 'muted') : null,
-                    f.too_large ? badge('too large', 'muted') : null,
+                    badge(
+                      humanize(f.change),
+                      f.change === 'added' ? 'good' : f.change === 'deleted' ? 'danger' : 'info',
+                    ),
+                    f.protected ? badge('Protected', 'warn') : null,
+                    f.link ? badge('Link', 'warn') : null,
+                    f.binary ? badge('Binary', 'muted') : null,
+                    f.too_large ? badge('Too large', 'muted') : null,
                     f.added !== null
                       ? h(
                           'span',
@@ -1052,7 +1074,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
                       : null,
                   ],
                   () => openDrawer(ctx, { kind: 'diff', id, path: f.path }),
-                  { class: 'dr-item', title: `Show the diff of ${visible(f.path)}` },
+                  { class: 'dr-item', title: `View the diff of ${visible(f.path)}` },
                 ),
                 !f.protected && !f.link && f.change !== 'deleted'
                   ? button(icon('expand', 14), () => ctx.platform.openInEditor(joinPath(root, f.path)), {
@@ -1070,7 +1092,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             'ul',
             { class: 'dr-notes muted' },
             diff.notes.map((n) => h('li', null, truncate(cleanText(n), 300))),
-            diff.truncated ? h('li', null, 'The list reached its cap.') : null,
+            diff.truncated ? h('li', null, 'The list reached its size limit.') : null,
           )
         : null,
     );
@@ -1086,7 +1108,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
     replace(
       historyList,
       events.map((e) => {
-        const line = describeEvent(e);
+        const line = describeEvent(e, ctx.store.select('board'));
         return h(
           'li',
           { class: ['dr-event', `dr-event-${line.tone}`] },
@@ -1104,7 +1126,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   }
 
   async function loadHistory(): Promise<void> {
-    replace(panels.history, loading('Reading the history…'));
+    replace(panels.history, loading('Loading history…'));
     try {
       const page = await ctx.api.taskEvents(id, { limit: HISTORY_PAGE });
       if (destroyed) return;
@@ -1115,8 +1137,8 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
       if (!destroyed)
         replace(
           panels.history,
-          errorNote('Could not read the history', e),
-          button('Try again', () => void loadHistory(), { class: 'btn' }),
+          errorNote('Couldn’t load the history', e),
+          button('Retry', () => void loadHistory(), { class: 'btn' }),
         );
     }
   }
@@ -1125,7 +1147,9 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
     const before = olderBefore(events);
     if (before === null) return;
     b.disabled = true;
-    const page = await ctx.act('Load older events', () => ctx.api.taskEvents(id, { before, limit: HISTORY_PAGE }));
+    const page = await ctx.act('Couldn’t load older events', () =>
+      ctx.api.taskEvents(id, { before, limit: HISTORY_PAGE }),
+    );
     if (destroyed) return;
     b.disabled = false;
     if (!page) return;
@@ -1185,7 +1209,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
   if (view()) {
     renderIfChanged();
   } else {
-    replace(header, loading('Reading the task…'));
+    replace(header, loading('Loading task…'));
     void ctx.api
       .task(id)
       .then((d) => {
@@ -1202,7 +1226,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         render();
       })
       .catch((e: unknown) => {
-        if (!destroyed) replace(header, errorNote('Could not read the task', e));
+        if (!destroyed) replace(header, errorNote('Couldn’t load the task', e));
       });
   }
   show(initial);

@@ -20,6 +20,7 @@ import {
   panel,
   pathText,
   plain,
+  refusalText,
   section,
   Teardown,
 } from './common.js';
@@ -39,8 +40,14 @@ export function applyWarning(changes: readonly ClaudeSetupChange[], host = 'Clau
   if (tracked.length) {
     lines.push(`Git tracks ${tracked.length === 1 ? 'this one' : 'these'}, so the change shows in your next commit:`);
     for (const c of tracked) lines.push(`  ${visible(c.path)}`);
-  } else lines.push('None of them is tracked by git.');
+  } else lines.push('None of them is tracked by Git.');
   return lines;
+}
+
+/** What happens to a file ("create", "update"), as a label: its first letter raised. */
+function actionWord(action: string): string {
+  const word = plain(action, 30) || 'change';
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 /** One file of a setup plan: what happens to it, whether git tracks it, and its diff. */
@@ -51,9 +58,9 @@ export function changeView(c: ClaudeSetupChange): HTMLElement {
     h(
       'div',
       { class: 'row' },
-      badge(plain(c.action, 30) || 'change', 'info'),
+      badge(actionWord(c.action), 'info'),
       pathText(c.path, 'pn-grow'),
-      c.tracked ? badge('tracked by git', 'warn') : badge('not tracked', 'muted'),
+      c.tracked ? badge('Tracked by Git', 'warn') : badge('Not tracked', 'muted'),
     ),
     c.note ? h('div', { class: 'muted' }, plain(c.note, 600)) : null,
     c.diff ? agentText(c.diff, 'pre') : null,
@@ -70,7 +77,7 @@ export function claudeSetupModal(
   let busy = false;
 
   const key = input({ class: 'input mono', value: DEFAULT_SETUP_KEY, maxLength: 64 });
-  const keyField = field('Agent key', key, { hint: 'the agent this Claude Code session works as' });
+  const keyField = field('Agent key', key, { hint: 'The agent this Claude Code session works as.' });
   const previewBtn = button([icon('eye', 14), 'Preview'], () => void preview(), { class: 'btn' });
   const applyBtn = button([icon('check', 14), 'Apply'], () => void apply(), {
     class: 'btn btn-primary',
@@ -93,7 +100,7 @@ export function claudeSetupModal(
   function update() {
     const ok = AGENT_KEY_RE.test(agentKey());
     keyField.setError(
-      ok || !agentKey() ? null : 'use lowercase letters, digits and dashes, starting with a letter or digit',
+      ok || !agentKey() ? null : 'Use lowercase letters, digits and dashes, starting with a letter or digit.',
     );
     previewBtn.disabled = busy || !ok;
     applyBtn.disabled = busy || !ok || !plan;
@@ -113,9 +120,9 @@ export function claudeSetupModal(
         : h(
             'div',
             { class: 'hidden-warning' },
-            'Friday did not find Claude Code on this machine; install it before the VS Code steps.',
+            'Friday didn’t find Claude Code on this computer. Install it before the VS Code steps.',
           ),
-      p.applied ? note('This setup is already applied; applying again rewrites the same files.') : null,
+      p.applied ? note('This setup is already applied. Applying again rewrites the same files.') : null,
       changes.length === 0
         ? h('div', { class: 'muted' }, 'Nothing to change.')
         : h('ul', { class: 'pn-list pn-changes-files' }, changes.map(changeView)),
@@ -130,9 +137,9 @@ export function claudeSetupModal(
     const k = agentKey();
     const r = await actWithError(
       ctx,
-      'Preview the setup',
+      'Couldn’t preview the setup',
       () => ctx.api.claudeSetupPlan(k),
-      (e) => showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`),
+      (e) => showServer(refusalText(e)),
     );
     busy = false;
     if (td.done) return;
@@ -155,9 +162,9 @@ export function claudeSetupModal(
     const k = agentKey();
     const r = await actWithError(
       ctx,
-      'Apply the setup',
+      'Couldn’t apply the setup',
       () => ctx.api.claudeSetupApply(k),
-      (e) => showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`),
+      (e) => showServer(refusalText(e)),
       'Claude Code is set up',
     );
     busy = false;
@@ -170,9 +177,9 @@ export function claudeSetupModal(
     const root = ctx.store.select('board')?.project.root ?? '';
     replace(
       resultBox,
-      section('Is it connected?', setupChecksView(r.doctor, 'Claude Code')),
+      section('Connection status', setupChecksView(r.doctor, 'Claude Code')),
       section(
-        'Then, in VS Code',
+        'Next, in VS Code',
         h(
           'ol',
           { class: 'pn-steps' },
@@ -189,12 +196,12 @@ export function claudeSetupModal(
           h('li', null, 'In the Claude Code panel, type:', copyLine(ctx, '/friday start', 'start command')),
         ),
         note(
-          `Claude Code then works as ${visible(agentKey())}; it shows in the Agents list as “connected from VS Code”.`,
+          `Claude Code then works as ${visible(agentKey())}. It appears in the Agents list as “Connected from VS Code”.`,
         ),
         // Its own prompts stay its own (2026-11-17): a person who expected Friday's approvals alone
         // met a second question before every edit, and nothing here had said so.
         note(
-          'Claude Code keeps its own permission prompts: it may still ask you before an edit or a command, in its panel, until you allow that there. Friday checks what it does either way.',
+          'Claude Code keeps its own permission prompts. It may still ask you before an edit or a command, in its panel, until you allow that there. Friday checks its actions either way.',
         ),
       ),
     );
@@ -204,7 +211,7 @@ export function claudeSetupModal(
   const el = panel(
     'pn-claude-setup',
     note(
-      'Friday writes Claude Code’s project settings so that a session you open in VS Code works through Friday: it takes its tasks from Friday, and Friday sees and checks what it does. Preview first: nothing changes until you apply.',
+      'Friday writes Claude Code’s project settings so that a session you open in VS Code works through Friday. It takes its tasks from Friday, and Friday monitors and checks its actions. Preview first. Nothing changes until you apply.',
     ),
     keyField.el,
     h('div', { class: 'pn-actions pn-actions-start' }, previewBtn, applyBtn),

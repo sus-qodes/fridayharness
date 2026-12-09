@@ -116,11 +116,11 @@ describe('editConfigText', () => {
     // A section that is a reference to another: writing into it would write into both.
     const aliased = `${base}defaults: &d\n  allow_remote: false\nproviders:\n  anthropic: *d\n  claude-code: *d\n`;
     expect(() => editConfigText(aliased, { 'providers.claude-code.allow_remote': true })).toThrow(
-      /providers\.claude-code is not a section of settings/,
+      /providers\.claude-code isn’t a section of settings/,
     );
     // A section that is a plain value.
     expect(() => editConfigText(`${base}verification: later\n`, { 'verification.auto_on_completion': true })).toThrow(
-      /verification is not a section of settings/,
+      /verification isn’t a section of settings/,
     );
     for (const bad of [aliased, `${base}verification: later\n`]) {
       try {
@@ -138,8 +138,10 @@ describe('editConfigText', () => {
   });
 
   it('refuses a setting the interface does not change, a value it does not take, and broken YAML', () => {
-    expect(() => editConfigText(fresh(), { 'verification.checks': [] })).toThrow(/not a setting the interface changes/);
-    expect(() => editConfigText(fresh(), { sandbox: true })).toThrow(/not a setting/);
+    expect(() => editConfigText(fresh(), { 'verification.checks': [] })).toThrow(
+      /isn’t a setting that can be changed here/,
+    );
+    expect(() => editConfigText(fresh(), { sandbox: true })).toThrow(/isn’t a setting/);
     expect(() => editConfigText(fresh(), { 'master_brain.provider': 'gpt' })).toThrow(/master_brain.provider/);
     expect(() => editConfigText(fresh(), { 'providers.claude-code.daily_budget_usd': -1 })).toThrow(/daily_budget_usd/);
     expect(() => editConfigText('a: [', { 'master_brain.provider': 'none' })).toThrow(/not valid YAML/);
@@ -217,12 +219,12 @@ describe('editConfigText', () => {
   it('never loosens what always asks or is never allowed, and takes no level but ask or allow', () => {
     for (const cls of ['git.push', 'git.force', 'network.publish', 'secrets.read', 'friday.internal', 'read.local']) {
       expect(() => editConfigText(fresh(), { [`autonomy.${cls}`]: 'auto' }), cls).toThrow(
-        /not a setting the interface changes/,
+        /isn’t a setting that can be changed here/,
       );
     }
     expect(() => editConfigText(fresh(), { 'autonomy.package.install': 'never' })).toThrow(/autonomy.package.install/);
     expect(() => editConfigText(fresh(), { 'autonomy.package.install': true })).toThrow(/autonomy.package.install/);
-    expect(() => editConfigText(fresh(), { autonomy: { 'git.push': 'auto' } })).toThrow(/not a setting/);
+    expect(() => editConfigText(fresh(), { autonomy: { 'git.push': 'auto' } })).toThrow(/isn’t a setting/);
   });
 
   it('sets plan approval and the settings of planning with an Anthropic key', () => {

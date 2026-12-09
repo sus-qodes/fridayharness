@@ -40,9 +40,9 @@ export interface GoalFormState {
 
 function listError(items: readonly string[], what: string): string | undefined {
   const filled = items.map((s) => s.trim()).filter(Boolean);
-  if (filled.length > GOAL_LIMITS.items) return `at most ${GOAL_LIMITS.items} ${what}`;
+  if (filled.length > GOAL_LIMITS.items) return `Use at most ${GOAL_LIMITS.items} ${what}.`;
   if (filled.some((s) => Array.from(s).length > GOAL_LIMITS.itemMax))
-    return `each has at most ${GOAL_LIMITS.itemMax} characters`;
+    return `Each can have at most ${GOAL_LIMITS.itemMax} characters.`;
   return undefined;
 }
 
@@ -50,8 +50,9 @@ function listError(items: readonly string[], what: string): string | undefined {
 export function goalFormState(form: GoalForm, brain: BrainStatusView | null | undefined): GoalFormState {
   const errors: GoalFormState['errors'] = {};
   const n = Array.from(form.request.trim()).length;
-  if (n < GOAL_LIMITS.requestMin) errors.request = `describe the goal in at least ${GOAL_LIMITS.requestMin} characters`;
-  else if (n > GOAL_LIMITS.requestMax) errors.request = `at most ${GOAL_LIMITS.requestMax} characters`;
+  if (n < GOAL_LIMITS.requestMin)
+    errors.request = `Describe the goal in at least ${GOAL_LIMITS.requestMin} characters.`;
+  else if (n > GOAL_LIMITS.requestMax) errors.request = `Use at most ${GOAL_LIMITS.requestMax} characters.`;
   const c = listError(form.constraints, 'constraints');
   if (c) errors.constraints = c;
   const o = listError(form.outcomes, 'outcomes');
@@ -197,18 +198,19 @@ export function newGoalModal(
     },
   );
 
-  const planBtn = button([icon('bolt', 14), 'Let Friday plan'], () => void submit(true), {
+  const planBtn = button([icon('bolt', 14), 'Plan with Friday'], () => void submit(true), {
     class: 'btn btn-primary',
   });
-  const writeBtn = button([icon('goal', 14), 'Write the plan myself'], () => void submit(false), { class: 'btn' });
+  const writeBtn = button([icon('goal', 14), 'Write plan'], () => void submit(false), { class: 'btn' });
   // Without a plan (2026-11-18): a question is answered and nothing changed; one task starts at once.
-  const askBtn = button([icon('question', 14), 'Just answer this'], () => void submit(false, 'ask'), {
+  const askBtn = button([icon('question', 14), 'Ask'], () => void submit(false, 'ask'), {
     class: 'btn',
-    title: 'One agent reads the project and answers. Nothing is changed, checked or landed',
+    title: 'One agent reads the project and answers. Nothing is changed, checked or merged.',
   });
-  const doBtn = button([icon('play', 14), 'Do it now, one agent'], () => void submit(false, 'do'), {
+  const doBtn = button([icon('play', 14), 'Do now'], () => void submit(false, 'do'), {
     class: 'btn',
-    title: 'One agent starts on this at once: no plan to wait for or approve. Its work is checked and landed as usual',
+    title:
+      'One agent starts on this right away, with no plan to wait for or approve. Its changes are checked and merged as usual.',
   });
   const plannerLine = h('div', { class: 'pn-planner-why' });
 
@@ -238,7 +240,7 @@ export function newGoalModal(
       plannerLine.hidden = false;
       plannerLine.replaceChildren(
         note(state.plannerText, ' You can always write the plan yourself.'),
-        linkButton('Open Settings → Planner', () => {
+        linkButton('Open Settings > Planning', () => {
           closeModal(ctx);
           openDrawer(ctx, { kind: 'settings', tab: 'planner' });
         }),
@@ -259,15 +261,19 @@ export function newGoalModal(
     busy = true;
     update();
     const goal = await ctx.act(
-      mode === 'ask' ? 'Ask the question' : mode === 'do' ? 'Start the task' : 'Create the goal',
+      mode === 'ask'
+        ? 'Couldn’t ask the question'
+        : mode === 'do'
+          ? 'Couldn’t start the task'
+          : 'Couldn’t create the goal',
       () => ctx.api.createGoal(goalBody(form, plan, mode)),
       mode === 'ask'
-        ? 'Asked: the answer appears here when it is ready'
+        ? 'Question sent. The answer appears here when it’s ready.'
         : mode === 'do'
-          ? 'Started: one agent takes it now'
+          ? 'Task started. One agent is taking it now.'
           : plan
-            ? 'Goal created: Friday is planning it'
-            : 'Goal created: write its plan',
+            ? 'Goal created. Friday is planning it.'
+            : 'Goal created. Write its plan.',
     );
     busy = false;
     if (td.done) return;

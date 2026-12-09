@@ -39,7 +39,7 @@ describe('makeAct (plan §6 rule 6)', () => {
       throw new OfflineError('Failed to fetch');
     });
     expect(toasts[0]).toEqual({ kind: 'error', text: 'Verify', detail: OFFLINE_DETAIL });
-    expect(OFFLINE_DETAIL).toBe('Friday is not reachable');
+    expect(OFFLINE_DETAIL).toBe('Friday isn’t running.');
   });
 
   it('leaves the terminal command in brackets out of a refusal, and keeps the sentence (2026-11-17)', () => {
@@ -57,14 +57,25 @@ describe('makeAct (plan §6 rule 6)', () => {
       errorDetail(
         new ApiError(409, 'COS-2010', 'invalid_state_transition', 'it is stale. Reject it ("friday plan reject").'),
       ),
-    ).toBe('it is stale. Reject it. (COS-2010)');
+    ).toBe('it is stale. Reject it (COS-2010)');
+  });
+
+  it('gives the code the place of a message’s closing full stop, and keeps an ellipsis', () => {
+    expect(
+      errorDetail(new ApiError(409, 'DESKTOP-1003', 'cancelled', 'You canceled this in the confirmation dialog.')),
+    ).toBe('You canceled this in the confirmation dialog (DESKTOP-1003)');
+    expect(errorDetail(new ApiError(409, 'COS-2010', 'invalid_state_transition', 'still starting...'))).toBe(
+      'still starting... (COS-2010)',
+    );
+    // No code: the sentence stays whole.
+    expect(errorDetail(new Error('The folder picker closed.'))).toBe('The folder picker closed.');
   });
 
   it('formats every kind of failure without throwing', () => {
     expect(errorDetail(new AuthError('COS-3005', 'expired'))).toBe('expired (COS-3005)');
     expect(errorDetail(new Error('plain'))).toBe('plain');
-    expect(errorDetail('a string')).toBe('something went wrong');
-    expect(errorDetail(null)).toBe('something went wrong');
+    expect(errorDetail('a string')).toBe('Something went wrong.');
+    expect(errorDetail(null)).toBe('Something went wrong.');
     const hostile = errorDetail(
       new ApiError(400, 'COS-1000', 'x', `<img src=x onerror=alert(1)>‮\u001b[31m${'y'.repeat(5000)}`),
     );

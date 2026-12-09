@@ -30,22 +30,22 @@ function open(o: { planner?: boolean; proposed?: boolean; active?: boolean; answ
 describe('change this goal', () => {
   it('asks the planner for a new version from what the person wrote', async () => {
     const { ctx, m, closed } = open({ answers: { [`POST /goals/${GID}/replan`]: { result: 'proposed plan_1 v2' } } });
-    expect(m.title).toBe('Change this goal');
+    expect(m.title).toBe('Change goal');
     expect(m.el.textContent).toContain(`Goal: Ship the checkout ${HOSTILE}`);
     expect(m.el.querySelector('img')).toBeNull();
     // What happens to the work in hand is said before anything is asked.
     expect(m.el.textContent).toContain('you review before anything starts. Tasks that are finished stay as they are.');
-    const ask = buttonBy(m.el, 'Ask the planner');
+    const ask = buttonBy(m.el, 'Update plan');
     expect(ask.disabled).toBe(true);
-    type(controlBy<HTMLTextAreaElement>(m.el, 'What should be different?'), '  also test the empty cart  ');
+    type(controlBy<HTMLTextAreaElement>(m.el, 'What should change?'), '  also test the empty cart  ');
     expect(ask.disabled).toBe(false);
     ask.click();
-    expect(m.el.textContent).toContain('Asking the planner… (a model call can take a minute)');
+    expect(m.el.textContent).toContain('Planning… This can take a minute.');
     await flush();
     expect(ctx.transport.to('POST', `/goals/${GID}/replan`)[0]?.body).toEqual({ note: 'also test the empty cart' });
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'The planner proposed a change: review it on the board',
+      text: 'Friday proposed a new version of the plan. Review it on the Canvas.',
     });
     expect(ctx.refreshes).toBe(1);
     expect(closed()).toBe(1);
@@ -54,12 +54,12 @@ describe('change this goal', () => {
 
   it('says so when the planner proposed nothing, and stays open with the error when it could not be asked', async () => {
     const none = open({ answers: { [`POST /goals/${GID}/replan`]: { result: 'skipped: the budget is spent' } } });
-    type(controlBy<HTMLTextAreaElement>(none.m.el, 'What should be different?'), 'x');
-    buttonBy(none.m.el, 'Ask the planner').click();
+    type(controlBy<HTMLTextAreaElement>(none.m.el, 'What should change?'), 'x');
+    buttonBy(none.m.el, 'Update plan').click();
     await flush();
     expect(none.ctx.toasts.at(-1)).toEqual({
       kind: 'warn',
-      text: 'The planner proposed no change',
+      text: 'Friday proposed no changes to the plan',
       detail: 'skipped: the budget is spent',
     });
     none.m.destroy();
@@ -70,48 +70,48 @@ describe('change this goal', () => {
         },
       },
     });
-    type(controlBy<HTMLTextAreaElement>(failing.m.el, 'What should be different?'), 'x');
-    buttonBy(failing.m.el, 'Ask the planner').click();
+    type(controlBy<HTMLTextAreaElement>(failing.m.el, 'What should change?'), 'x');
+    buttonBy(failing.m.el, 'Update plan').click();
     await flush();
     expect(failing.m.el.querySelector('.pn-server-error')?.textContent).toBe(`offline ${HOSTILE}`);
     expect(failing.m.el.querySelector('img')).toBeNull();
     expect(failing.closed()).toBe(0);
     // What was typed is still there to send again.
-    expect(controlBy<HTMLTextAreaElement>(failing.m.el, 'What should be different?').value).toBe('x');
-    expect(buttonBy(failing.m.el, 'Ask the planner').disabled).toBe(false);
+    expect(controlBy<HTMLTextAreaElement>(failing.m.el, 'What should change?').value).toBe('x');
+    expect(buttonBy(failing.m.el, 'Update plan').disabled).toBe(false);
     failing.m.destroy();
   });
 
   it('opens the editor to write the change, which is the only way while no planner is ready', () => {
     const ready = open();
-    buttonBy(ready.m.el, 'Write the change myself').click();
+    buttonBy(ready.m.el, 'Edit plan').click();
     expect(ready.ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: GID, mode: 'revision' });
     ready.m.destroy();
     const without = open({ planner: false });
-    expect(buttonBy(without.m.el, 'Ask the planner').hidden).toBe(true);
-    expect(without.m.el.textContent).toContain('No planner is ready, so the change is yours to write');
-    expect(buttonBy(without.m.el, 'Write the change myself').classList.contains('btn-primary')).toBe(true);
+    expect(buttonBy(without.m.el, 'Update plan').hidden).toBe(true);
+    expect(without.m.el.textContent).toContain('Planning is off, so you write the change yourself');
+    expect(buttonBy(without.m.el, 'Edit plan').classList.contains('btn-primary')).toBe(true);
     without.m.destroy();
   });
 
   it('says when a version already waits, and when there is nothing to change', () => {
     const waiting = open({ proposed: true });
     expect(waiting.m.el.textContent).toContain(
-      'Version 2 is already proposed and waits for your review; a new one replaces it.',
+      'Version 2 is already proposed and waiting for your review. A new one replaces it.',
     );
     waiting.m.destroy();
     const none = open({ active: false });
-    expect(none.m.el.textContent).toContain('This goal has no running plan to change.');
+    expect(none.m.el.textContent).toContain('This goal has no active plan to change.');
     expect(none.m.el.querySelector('button')).toBeNull();
     none.m.destroy();
     const gone = changeGoalModal(makeContext(), { kind: 'change-goal', id: 'goal_missing' }, () => undefined);
-    expect(gone.el.textContent).toContain('This goal is not on the board.');
+    expect(gone.el.textContent).toContain('This goal wasn’t found.');
     gone.destroy();
   });
 
   it('reads the planner’s answer as a toast', () => {
     expect(replanToast('proposed plan_1 v3 with 2 task(s)').kind).toBe('success');
-    expect(replanToast(undefined)).toEqual({ kind: 'warn', text: 'The planner proposed no change' });
+    expect(replanToast(undefined)).toEqual({ kind: 'warn', text: 'Friday proposed no changes to the plan' });
     expect(replanToast('x'.repeat(900)).detail?.length).toBeLessThanOrEqual(301);
   });
 });

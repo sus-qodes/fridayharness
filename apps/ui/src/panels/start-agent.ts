@@ -43,6 +43,7 @@ import { truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import {
   actWithError,
+  agentName,
   checkbox,
   field,
   fold,
@@ -51,7 +52,9 @@ import {
   note,
   panel,
   plain,
+  refusalText,
   select,
+  sentence,
   Teardown,
 } from './common.js';
 
@@ -95,7 +98,7 @@ export interface AgentForm {
     /** Minutes per try, as typed (2026-12-03). */
     time_limit: string;
   };
-  /** `model`: '' for Antigravity's own choice; `time_limit`: minutes per try, as typed. */
+  /** `model`: '' for Antigravity default; `time_limit`: minutes per try, as typed. */
   antigravity: { model: string; effort: AntigravityEffort; time_limit: string };
 }
 
@@ -191,16 +194,17 @@ export function formErrors(form: AgentForm): {
   if (typed !== null) {
     const t = Number(typed);
     if (!typed.trim() || !Number.isInteger(t) || t < TIME_LIMIT.min || t > TIME_LIMIT.max)
-      errors.time_limit = `whole minutes from ${TIME_LIMIT.min} to ${TIME_LIMIT.max}`;
+      errors.time_limit = `Enter whole minutes from ${TIME_LIMIT.min} to ${TIME_LIMIT.max}.`;
   }
   if (!AGENT_KEY_RE.test(form.agent_key))
-    errors.agent_key = 'use lowercase letters, digits and dashes (up to 64), starting with a letter or digit';
+    errors.agent_key =
+      'Use lowercase letters, digits and dashes (up to 64 characters), starting with a letter or digit.';
   if (!ROLE_RE.test(form.role))
-    errors.role = 'a lowercase word such as developer, backend, frontend or qa (letters, digits, - and _)';
+    errors.role = 'Use a lowercase word such as developer, backend, frontend or qa (letters, digits, - and _).';
   if (form.host === 'claude-code' && form.claude.limit === 'set') {
     const n = Number(form.claude.max_budget_usd);
     if (!form.claude.max_budget_usd.trim() || !Number.isFinite(n) || n < BUDGET.min || n > BUDGET.max)
-      errors.max_budget_usd = `between ${BUDGET.min} and ${BUDGET.max} dollars`;
+      errors.max_budget_usd = `Enter an amount between ${BUDGET.min} and ${BUDGET.max} dollars.`;
   }
   return errors;
 }
@@ -256,20 +260,20 @@ export function signInLine(info: AgentHost | undefined, label: string): string |
   // Antigravity's sign-in is read from its model list, which only a signed-in Antigravity gives.
   if (info?.host === 'antigravity') {
     if (info.sign_in === 'signed_in')
-      return 'Signed in. Each try uses your Antigravity plan’s limits, as your own use does.';
+      return 'Signed in. Each attempt counts toward your Antigravity plan’s usage limit, as your own use does.';
     if (info.sign_in === 'unknown')
-      return 'Friday could not read the models Antigravity offers: if it is not signed in, open Antigravity once (run agy) and sign in, then Check again.';
+      return 'Friday couldn’t read the models Antigravity offers. If it isn’t signed in, open Antigravity once (run agy) and sign in, then select Refresh.';
     return null;
   }
   switch (info?.sign_in) {
     case 'subscription':
-      return 'Signed in with a subscription: nothing is charged per try.';
+      return 'Signed in with a subscription. Nothing is charged per attempt.';
     case 'api_key':
-      return 'Signed in with an API key or a cloud account: each try of a task is charged to it.';
+      return 'Signed in with an API key or a cloud account. Each attempt of a task is charged to it.';
     case 'signed_in':
       return 'Signed in.';
     case 'none':
-      return `Friday found no sign-in for ${label} on this computer. Open ${label} once and sign in, then Check again; an agent that is not signed in fails its first task. If you sign in another way, start it anyway.`;
+      return `Friday found no sign-in for ${label} on this computer. Open ${label} once and sign in, then select Refresh. An agent that isn’t signed in fails its first task. If you sign in another way, start it anyway.`;
     default:
       return null;
   }
@@ -307,7 +311,7 @@ export function startAgentModal(
     closeModal(ctx);
     openDrawer(ctx, {
       ...drawer,
-      back: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start an agent' },
+      back: { modal: { kind: 'start-agent', mode: 'resume' }, label: 'Back to Start agent' },
     });
   };
   /** The key the page chose; replaced when the host changes or the profiles arrive, kept once typed. */
@@ -323,7 +327,7 @@ export function startAgentModal(
       // Listed, not offered, so nobody looks for them in vain.
       ...COMING_SOON.map((name) => ({
         value: `soon:${name}` as HostName,
-        label: `${name}: coming soon`,
+        label: `${name} (coming soon)`,
         disabled: true,
       })),
     ],
@@ -337,22 +341,26 @@ export function startAgentModal(
     },
   );
   hostSelect.disabled = editing;
-  const hostNote = h('div', { class: 'field-hint', aria: { live: 'polite' } }, 'Checking which hosts are installed…');
+  const hostNote = h('div', { class: 'field-hint', aria: { live: 'polite' } }, 'Checking which agents are installed…');
   const signInNote = h('div', { class: 'field-hint pn-sign-in', aria: { live: 'polite' }, hidden: true });
-  const checkHosts = button([icon('rework', 14), 'Check again'], () => void loadHosts(true), {
+  const checkHosts = button([icon('rework', 14), 'Refresh'], () => void loadHosts(true), {
     class: 'btn btn-ghost',
-    title: 'Look for the installed hosts, and how they are signed in, again',
+    title: 'Refresh which agents are installed and how they’re signed in',
   });
-  const hostField = field('Host', hostSelect);
+  const hostField = field('Agent', hostSelect);
   hostField.el.append(
     h('div', { class: 'row pn-host-check' }, hostNote, h('span', { class: 'spacer' }), checkHosts),
     signInNote,
     editing
-      ? h('div', { class: 'field-hint' }, 'An agent keeps its host and its key; start a new agent for another one.')
+      ? h(
+          'div',
+          { class: 'field-hint' },
+          'The agent and its key can’t be changed here. To use a different one, start a new agent.',
+        )
       : h(
           'div',
           { class: 'field-hint pn-antigravity-hint' },
-          'Rather open Antigravity yourself and type /friday there? ',
+          'Prefer to open Antigravity yourself and type /friday there? ',
           // A drawer under a dialog takes no input: the dialog closes first (plan §7.4).
           linkButton('Connect Antigravity', () => leaveFor({ kind: 'agents', tab: 'antigravity' })),
         ),
@@ -360,14 +368,14 @@ export function startAgentModal(
 
   const key = input({ class: 'input mono', value: form.agent_key, maxLength: 64 });
   key.disabled = editing;
-  const keyField = field('Agent key', key, { hint: 'how Friday names this agent; a new key for each agent' });
+  const keyField = field('Agent key', key, { hint: 'Friday’s name for this agent. Each agent needs its own key.' });
   key.addEventListener('input', () => {
     form.agent_key = key.value;
     update();
   });
 
   const role = input({ class: 'input mono', value: form.role, maxLength: 32 });
-  const roleField = field('Role', role, { hint: 'tasks are matched to agents by role' });
+  const roleField = field('Role', role, { hint: 'Tasks are matched to agents by role.' });
   role.addEventListener('input', () => {
     form.role = role.value;
     update();
@@ -386,10 +394,10 @@ export function startAgentModal(
       const known = offered.some((m) => m.id === form.antigravity.model);
       const model = select<string>(
         [
-          { value: '', label: "Antigravity's own choice" },
+          { value: '', label: 'Antigravity default' },
           ...offered.map((m) => ({ value: m.id, label: plain(m.label, 80) })),
           ...(form.antigravity.model && !known
-            ? [{ value: form.antigravity.model, label: `${plain(form.antigravity.model, 80)} (not offered now)` }]
+            ? [{ value: form.antigravity.model, label: `${plain(form.antigravity.model, 80)} (no longer offered)` }]
             : []),
         ],
         form.antigravity.model,
@@ -399,7 +407,7 @@ export function startAgentModal(
       );
       const effort = select<AntigravityEffort>(
         [
-          { value: '', label: "Antigravity's default" },
+          { value: '', label: 'Antigravity’s default' },
           { value: 'low', label: 'Low' },
           { value: 'medium', label: 'Medium' },
           { value: 'high', label: 'High' },
@@ -420,19 +428,19 @@ export function startAgentModal(
         form.antigravity.time_limit = minutes.value;
         update();
       });
-      timeField = field('Time limit per try (minutes)', minutes, {
-        hint: 'Friday stops a try that works longer, counting only while this computer is awake.',
+      timeField = field('Time limit per attempt (minutes)', minutes, {
+        hint: 'Friday stops an attempt that runs longer. Only time while this computer is awake counts.',
       });
       optionsBox.replaceChildren(
         h(
           'div',
           { class: 'pn-grid2' },
-          field('Model', model, offered.length ? { hint: 'the ones Antigravity offers you' } : {}).el,
+          field('Model', model, offered.length ? { hint: 'The models Antigravity offers you.' } : {}).el,
           field('Effort', effort).el,
           timeField.el,
         ),
         note(
-          'Antigravity reports no price, so Friday shows its tokens. Every try uses your Antigravity plan’s limits, as your own use does, so Friday runs one Antigravity at a time.',
+          'Antigravity reports no price, so Friday shows its tokens. Every attempt counts toward your Antigravity plan’s usage limit, as your own use does, so Friday runs one Antigravity at a time.',
         ),
       );
       return;
@@ -440,7 +448,7 @@ export function startAgentModal(
     if (form.host === 'claude-code') {
       const effort = select<ClaudeEffort>(
         [
-          { value: '', label: "Claude Code's default" },
+          { value: '', label: 'Claude Code’s default' },
           { value: 'low', label: 'Low' },
           { value: 'medium', label: 'Medium' },
           { value: 'high', label: 'High' },
@@ -466,7 +474,7 @@ export function startAgentModal(
       const limit = select<AgentForm['claude']['limit']>(
         [
           { value: 'none', label: 'No limit' },
-          { value: 'set', label: 'Stop a try at (USD)' },
+          { value: 'set', label: 'Stop an attempt at (USD)' },
         ],
         form.claude.limit,
         (v) => {
@@ -476,8 +484,8 @@ export function startAgentModal(
           update();
         },
       );
-      budgetField = field('Spending limit per try', limit, {
-        hint: 'A limit matters when each try is charged (an API key). With a subscription nothing is charged per try.',
+      budgetField = field('Spending limit per attempt', limit, {
+        hint: 'A limit matters when each attempt is charged (an API key). With a subscription, nothing is charged per attempt.',
       });
       budgetField.el.append(h('div', { class: 'pn-limit-amount' }, budget));
       optionsBox.replaceChildren(h('div', { class: 'pn-grid2' }, field('Effort', effort).el, budgetField.el));
@@ -498,10 +506,10 @@ export function startAgentModal(
           }
           void ctx
             .confirm({
-              title: 'Give Codex full access?',
+              title: 'Allow full access for Codex?',
               body: [
-                'With full access Codex runs its commands with no sandbox: they can change any file and reach the network.',
-                'Friday cannot check each thing Codex does before it does it; only Codex’s own sandbox limits it.',
+                'With full access, Codex runs its commands with no sandbox. They can change any file and reach the network.',
+                'Friday can’t check each action before Codex takes it. Only Codex’s own sandbox limits it.',
               ],
               confirmLabel: 'Allow full access',
               danger: true,
@@ -522,7 +530,7 @@ export function startAgentModal(
         [
           { value: '', label: 'Your Codex setting' },
           { value: 'unelevated', label: 'Unelevated' },
-          { value: 'elevated', label: "Elevated (needs an administrator's setup)" },
+          { value: 'elevated', label: 'Elevated (needs an administrator’s setup)' },
         ],
         form.codex.windows_sandbox,
         (v) => {
@@ -531,7 +539,7 @@ export function startAgentModal(
       );
       const effort = select<CodexEffort>(
         [
-          { value: '', label: "Codex's default" },
+          { value: '', label: 'Codex’s default' },
           { value: 'minimal', label: 'Minimal' },
           { value: 'low', label: 'Low' },
           { value: 'medium', label: 'Medium' },
@@ -564,15 +572,15 @@ export function startAgentModal(
         form.codex.time_limit = minutes.value;
         update();
       });
-      timeField = field('Time limit per try (minutes)', minutes, {
-        hint: 'Friday stops a try that works longer, counting only while this computer is awake.',
+      timeField = field('Time limit per attempt (minutes)', minutes, {
+        hint: 'Friday stops an attempt that runs longer. Only time while this computer is awake counts.',
       });
       optionsBox.replaceChildren(
         h(
           'div',
           { class: 'pn-grid2' },
           field('Sandbox', sandbox).el,
-          field('Windows sandbox', windows, { hint: 'on Windows only' }).el,
+          field('Windows sandbox', windows, { hint: 'Windows only.' }).el,
           field('Effort', effort).el,
           field('Service tier', tier).el,
           timeField.el,
@@ -589,7 +597,7 @@ export function startAgentModal(
   });
   const serverError = h('div', { class: 'field-error pn-server-error', hidden: true, role: 'alert' });
   const submitBtn = button(
-    editing ? [icon('check', 14), 'Save'] : [icon('play', 14), 'Start the agent'],
+    editing ? [icon('check', 14), 'Save'] : [icon('play', 14), 'Start agent'],
     () => void submit(),
     { class: 'btn btn-primary' },
   );
@@ -625,12 +633,13 @@ export function startAgentModal(
     const info = hostInfo();
     const label = HOSTS.find((x) => x.host === form.host)?.label ?? form.host;
     if (hostsFailed)
-      hostNote.textContent = 'Friday could not check the installed hosts; it checks again when the agent starts.';
-    else if (hosts === null) hostNote.textContent = 'Checking which hosts are installed…';
-    else if (!info) hostNote.textContent = 'Friday did not report this host.';
-    else if (!info.found) hostNote.textContent = `Not found: ${plain(info.reason ?? 'it is not installed', 300)}`;
+      hostNote.textContent = 'Friday couldn’t check which agents are installed. It checks again when the agent starts.';
+    else if (hosts === null) hostNote.textContent = 'Checking which agents are installed…';
+    else if (!info) hostNote.textContent = 'Friday didn’t report this agent.';
+    else if (!info.found)
+      hostNote.textContent = `Not found. ${sentence(plain(info.reason ?? 'It isn’t installed', 300))}`;
     else if (!info.supported)
-      hostNote.textContent = `Found${info.version ? ` ${plain(info.version, 40)}` : ''}, which Friday cannot start: ${plain(info.reason ?? 'unknown version', 200)}. Update ${label}, then Check again.`;
+      hostNote.textContent = `Found${info.version ? ` ${plain(info.version, 40)}` : ''}, but Friday can’t start it. ${sentence(plain(info.reason ?? 'Unknown version', 200))} Update ${label}, then select Refresh.`;
     else
       hostNote.textContent = `Found${info.version ? ` ${plain(info.version, 40)}` : ''}${info.path ? ` at ${visible(truncate(info.path, 120))}` : ''}`;
     const said = info?.found ? signInLine(info, label) : null;
@@ -695,31 +704,33 @@ export function startAgentModal(
     const onError = (e: { status?: number | null; code?: string | null; message: string }) => {
       // A 409 says who holds the key: shown as the daemon wrote it.
       serverError.hidden = false;
-      serverError.textContent =
-        e.status === 409 ? plain(e.message, 1000) : `${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`;
+      serverError.textContent = e.status === 409 ? plain(e.message, 1000) : refusalText(e);
     };
     let done = false;
+    // The agent as every screen names it ("Claude Code 2"); one the board has no session of, by its product.
+    const nameOf = (key: string, host: string): string =>
+      agentName(ctx.store.select('board'), key) ?? HOSTS.find((x) => x.host === host)?.label ?? plain(key, 80);
     if (editing && profile) {
       const was = profile;
       const r = await actWithError(
         ctx,
-        'Save the agent',
+        'Couldn’t save the agent',
         () => ctx.api.updateAgent(was.agent_key, updateBody(form, was)),
         onError,
         (x) =>
           x.running
-            ? `Saved. A new spending limit applies from the next try of ${was.agent_key}; the rest from its next start (Stop, then Start again)`
-            : `Saved: ${was.agent_key} starts with it next time`,
+            ? `Saved. A new spending limit applies from the next attempt of ${nameOf(was.agent_key, was.host)}. The other changes apply the next time it starts (Stop, then Start again).`
+            : `Saved. ${nameOf(was.agent_key, was.host)} uses the changes the next time it starts.`,
       );
       done = Boolean(r);
     } else {
       const body = launchBody(form);
       const r = await actWithError(
         ctx,
-        'Start the agent',
+        'Couldn’t start the agent',
         () => ctx.api.launchAgent(body),
         onError,
-        `Started ${body.agent_key}`,
+        `Started ${nameOf(body.agent_key, body.host)}`,
       );
       done = Boolean(r);
     }
@@ -735,10 +746,10 @@ export function startAgentModal(
     'div',
     { class: 'pn-models-note' },
     note(
-      'There is no model to choose here: Friday picks the model for each task. To use one model for everything, or for one kind of work, open Settings → Models.',
+      'There’s no model to choose here. Friday picks the model for each task. To use one model for all tasks, or for one type of work, open Settings > Models.',
     ),
     // A drawer under a dialog takes no input: the dialog closes first (plan §7.4).
-    linkButton('Open the model choices', () => leaveFor({ kind: 'settings', tab: 'routing' })),
+    linkButton('Open Settings > Models', () => leaveFor({ kind: 'settings', tab: 'routing' })),
   );
 
   const el = panel(
@@ -748,8 +759,8 @@ export function startAgentModal(
     autostartBox,
     note(
       editing
-        ? 'A new spending limit applies from the agent’s next try. Everything else applies the next time it starts; what it runs with now stays as it is.'
-        : 'Friday remembers this agent; with "Start with Friday" it starts whenever Friday does.',
+        ? 'A new spending limit applies from the agent’s next attempt. Everything else applies the next time it starts. What it’s running with now stays as it is.'
+        : 'Friday saves this agent. With “Start with Friday” on, it starts whenever Friday does.',
     ),
     options,
     editing ? null : modelsNote,
@@ -782,7 +793,7 @@ export function startAgentModal(
           renderOptions();
         } else {
           serverError.hidden = false;
-          serverError.textContent = `Friday does not remember an agent ${plain(editKey, 80)}; it may have been forgotten meanwhile.`;
+          serverError.textContent = `Friday has no saved agent ${plain(editKey, 80)}. It may have been removed in the meantime.`;
         }
       } else refreshKey();
       update();
@@ -790,12 +801,13 @@ export function startAgentModal(
     .catch(() => {
       if (td.done || !editing) return;
       serverError.hidden = false;
-      serverError.textContent = 'Friday could not read the remembered agents; close this and try again.';
+      serverError.textContent = 'Friday couldn’t read the saved agents. Close this dialog and try again.';
       update();
     });
 
   return {
-    title: editing ? `Edit ${editKey}` : 'Start an agent',
+    // The agent by the name every screen gives it; one that isn't running has only its key here.
+    title: editing ? `Edit ${agentName(board, editKey) ?? editKey}` : 'Start agent',
     size: 'md',
     el,
     destroy() {

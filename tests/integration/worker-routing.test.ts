@@ -1,5 +1,5 @@
 /**
- * The pair a kind of task runs on inside a project (2026-12-05): its primary and its fallback on
+ * The pair a type of task runs on inside a project (2026-12-05): its primary and its fallback on
  * quota, as `GET` and `POST routing/preferences` give them. A fallback a person names is saved and
  * read back, one that cannot exist is refused in plain words, and a connection turned off in this
  * PC's setup (`pc-setup.json`, which the desktop app writes) is named nowhere, from the next
@@ -96,7 +96,7 @@ describe('worker routing inside a project: the fallback on quota', () => {
     expect(row(await preview(td))).toEqual(answered);
     const file = path.join(ws().stateDir, `worker-${ROLE}.json`);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ model: null, effort: null, fallback: choice });
-    // Another kind of task keeps its own.
+    // Another type of task keeps its own.
     expect(row(await preview(td), 'frontend_engineer').personal).toBeNull();
 
     // "Wait for primary" is a choice too, and Automatic takes the choice away again.
@@ -120,7 +120,7 @@ describe('worker routing inside a project: the fallback on quota', () => {
     expect(unknown.status).toBe(400);
     expect(unknown.body.error).toMatchObject({
       code: 'COS-1000',
-      message: 'Friday does not know a model called "gpt-9-made-up". Choose a fallback from the list.',
+      message: 'Friday doesn’t know a model called "gpt-9-made-up". Choose a fallback from the list.',
     });
 
     // A model Friday knows, through a tool that does not run it.
@@ -129,13 +129,13 @@ describe('worker routing inside a project: the fallback on quota', () => {
       fallback: { mode: 'route', model: 'claude-sonnet-5-5', connection: 'codex' },
     });
     expect(wrongTool.status).toBe(400);
-    expect(wrongTool.body.error?.message).toBe('Codex cannot run Claude Sonnet 5.5. Choose a fallback from the list.');
+    expect(wrongTool.body.error?.message).toBe('Codex can’t run Claude Sonnet 5.5. Choose a fallback from the list.');
     const noTool = await saveRaw(td, {
       ...primary,
       fallback: { mode: 'route', model: 'claude-sonnet-5-5', connection: 'notepad' },
     });
     expect(noTool.status).toBe(400);
-    expect(noTool.body.error?.message).toBe('notepad cannot run Claude Sonnet 5.5. Choose a fallback from the list.');
+    expect(noTool.body.error?.message).toBe('notepad can’t run Claude Sonnet 5.5. Choose a fallback from the list.');
 
     // A bad fallback beside a good model saves neither.
     const both = await saveRaw(td, {
@@ -160,8 +160,8 @@ describe('worker routing inside a project: what PC setup turned off', () => {
     const withoutClaude = await preview(td);
     expect(named(withoutClaude).has('claude-code')).toBe(false);
     expect(row(withoutClaude)).toMatchObject({ connection: 'codex' });
-    // Codex is all that is left for this kind of task, so there is nothing to fall back to.
-    expect(row(withoutClaude).fallback).toEqual({ kind: 'none', reason: 'Only Codex can run this kind of task now.' });
+    // Codex is all that is left for this type of task, so there is nothing to fall back to.
+    expect(row(withoutClaude).fallback).toEqual({ kind: 'none', reason: 'Only Codex can run this type of task now.' });
 
     // The other way round, and a connection that is no worker (a key) changes nothing here.
     grants(['codex', 'api-openai']);
@@ -225,7 +225,7 @@ describe('worker routing inside a project: what PC setup turned off', () => {
     await expect(assign()).rejects.toMatchObject({
       code: 'COS-7003',
       message: expect.stringContaining(
-        "Codex is turned off in Friday's setup on this PC, so Friday gives it no work. Turn it on there, or give this task to another tool.",
+        'Codex is turned off in Friday’s setup on this computer, so Friday assigns it no work. Turn it on there, or assign this task to another agent.',
       ),
     });
     await new Promise((r) => setTimeout(r, 300));
@@ -264,7 +264,7 @@ describe('worker routing inside a project: a tool that is charged per use', () =
     expect(charged.fallback).toEqual({
       kind: 'none',
       reason:
-        'The other tools that can run this kind of task are charged per use. Friday switches to one only when you choose it as the fallback.',
+        'The other agents that can run this type of task are charged per use. Friday switches to one only when you choose it as the fallback.',
     });
     const options = charged.fallback_options.filter((o) => o.connection === 'codex');
     expect(options.length).toBeGreaterThan(0);
@@ -285,7 +285,7 @@ describe('worker routing inside a project: a tool that is charged per use', () =
       kind: 'route',
       connection: 'codex',
       metered: true,
-      reason: 'You chose this fallback. It is charged per use.',
+      reason: 'You chose this fallback. It’s charged per use.',
     });
   }, 120_000);
 });

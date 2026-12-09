@@ -230,7 +230,7 @@ describe('the rows of a scan', () => {
       id: 'claude-code',
       label: 'Claude Code',
       status: 'ready',
-      detail: 'Can plan and run managed tasks.',
+      detail: 'Can plan, and can run tasks when Friday starts it.',
       tool: 'claude',
       tool_label: 'Claude',
       kind: 'managed',
@@ -254,7 +254,7 @@ describe('the rows of a scan', () => {
       id: 'local',
       label: 'Local model server',
       status: 'unverified',
-      detail: 'Endpoint configured. Verify it in Planner settings.',
+      detail: 'Endpoint configured. Verify it in Settings > Planning.',
       tool: 'local',
       tool_label: 'Local models',
       kind: 'local',
@@ -296,7 +296,11 @@ describe('the rows of a scan', () => {
           tool('claude-code', 'api_key'),
           tool('codex', 'none'),
           tool('cursor'),
-          { ...tool('gemini'), supported: false, reason: 'spawn mode needs Gemini CLI 0.30 or newer; this is 0.1' },
+          {
+            ...tool('gemini'),
+            supported: false,
+            reason: 'Friday needs Gemini CLI 0.30 or newer to start agents. This is 0.1',
+          },
         ],
         // Installed, but not something the managed checks start: the IDE, OpenCode, DeepSeek Harness.
         installed: (id) => id === 'antigravity' || id === 'opencode' || id === 'deepseek',
@@ -307,16 +311,19 @@ describe('the rows of a scan', () => {
       status: 'ready',
       kind: 'managed',
       metered: true,
-      detail: 'Can plan and run managed tasks. Signed in with an API key, which is charged per use.',
+      detail: 'Can plan, and can run tasks when Friday starts it. Signed in with an API key, which is charged per use.',
     });
     expect(row('codex')).toMatchObject({ status: 'setup', metered: false });
     expect(row('cursor')).toMatchObject({
       status: 'unverified',
       tool: 'cursor',
       capabilities: ['managed_worker', 'attach_editor'],
-      detail: 'Can run managed tasks. Sign in inside the tool and check again.',
+      detail: 'Can run tasks when Friday starts it. Sign in to the agent itself, then refresh.',
     });
-    expect(row('gemini')).toMatchObject({ status: 'setup', detail: expect.stringContaining('Gemini CLI 0.30') });
+    expect(row('gemini')).toMatchObject({
+      status: 'setup',
+      detail: 'Friday needs Gemini CLI 0.30 or newer to start agents. This is 0.1.',
+    });
     // The Antigravity IDE alone is an editor its person opens: Friday starts nothing.
     expect(row('antigravity')).toMatchObject({
       status: 'project',
@@ -361,7 +368,7 @@ describe('the answer of a scan', () => {
     expect(charged.recommended_brain).toBeNull();
   });
 
-  it('pairs each kind of task with a fallback, and honours the connections turned off', () => {
+  it('pairs each type of task with a fallback, and honours the connections turned off', () => {
     const scan = scanOf({ managed: [tool('claude-code', 'subscription'), tool('codex', 'subscription')] });
     const report = scanReport(scan, [], env);
     expect(report.workers).toHaveLength(6);
@@ -379,7 +386,7 @@ describe('the answer of a scan', () => {
     expect(off.connections.find((c) => c.id === 'codex')).toMatchObject({ status: 'ready' });
     for (const w of off.workers) {
       expect(w.connection, w.role).toBe('claude-code');
-      expect(w.fallback, w.role).toEqual({ kind: 'none', reason: 'Only Claude Code can run this kind of task now.' });
+      expect(w.fallback, w.role).toEqual({ kind: 'none', reason: 'Only Claude Code can run this type of task now.' });
       expect(w.fallback_options, w.role).toEqual([]);
     }
     // A saved choice of this PC is read from its state folder.
@@ -404,7 +411,7 @@ describe('the answer of a scan', () => {
     expect(architect?.fallback).toEqual({
       kind: 'none',
       reason:
-        'The other tools that can run this kind of task are charged per use. Friday switches to one only when you choose it as the fallback.',
+        'The other agents that can run this type of task are charged per use. Friday switches to one only when you choose it as the fallback.',
     });
     for (const w of report.workers) {
       if (w.connection !== 'claude-code') continue;
@@ -425,7 +432,7 @@ describe('the answer of a scan', () => {
       model: 'openai/gpt-6-astra',
       connection: 'codex',
       metered: true,
-      reason: 'You chose this fallback. It is charged per use.',
+      reason: 'You chose this fallback. It’s charged per use.',
     });
     // A tool on a subscription is not marked.
     const free = scanReport(

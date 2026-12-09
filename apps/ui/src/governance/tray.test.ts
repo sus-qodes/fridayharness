@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeContext, type TestContext } from '../test/context.js';
 import {
+  makeAgent,
   makeApproval,
   makeEscalation,
   makeGoal,
+  makeHarness,
   makeInboxItem,
   makePlan,
   makeScenario,
@@ -98,7 +100,7 @@ describe('the "Waiting for you" tray', () => {
   it('shows an empty state', () => {
     ctx = makeContext({ snapshot: makeSnapshot() });
     const tray = mountDecisionsTray(ctx, host);
-    expect(host.textContent).toContain('Nothing waits for you.');
+    expect(host.textContent).toContain('You’re all caught up.');
     expect(host.querySelector('.gv-tray-count')?.hasAttribute('hidden')).toBe(true);
     // Focusable: the header's count and the Notch's chip hand it the keyboard.
     expect(host.querySelector<HTMLElement>('.gv-tray')?.tabIndex).toBe(-1);
@@ -123,14 +125,14 @@ describe('the "Waiting for you" tray', () => {
     });
     const tray = mountDecisionsTray(ctx, host);
     const text = host.textContent ?? '';
-    expect(text).toContain('Work to check');
-    expect(text).toContain(`claude-1 says it is done · Add ${HOSTILE}`);
-    expect(text).toContain('Goal ready to land');
+    expect(text).toContain('Changes to review');
+    expect(text).toContain(`claude-1 finished · Add ${HOSTILE}`);
+    expect(text).toContain('Goal ready to merge');
     expect(host.querySelector('img')).toBeNull();
     const rows = [...host.querySelectorAll<HTMLButtonElement>('.gv-tray-list button')];
-    rows.find((b) => b.textContent?.includes('Work to check'))?.click();
+    rows.find((b) => b.textContent?.includes('Changes to review'))?.click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'verify', id: 't1' });
-    rows.find((b) => b.textContent?.includes('Goal ready to land'))?.click();
+    rows.find((b) => b.textContent?.includes('Goal ready to merge'))?.click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'land', id: 'goal_done' });
     tray.destroy();
   });
@@ -191,7 +193,7 @@ describe('the "Waiting for you" tray', () => {
     const tray = mountDecisionsTray(ctx, host);
     expect(host.querySelector('.gv-tray-count')?.textContent).toBe('1');
     const row = host.querySelector('.gv-tray-message') as HTMLElement;
-    expect(row.querySelector('.gv-tray-label')?.textContent).toBe('A message waits for your reply');
+    expect(row.querySelector('.gv-tray-label')?.textContent).toBe('A message needs your reply');
     expect(row.querySelector('.gv-tray-sub')?.textContent).toContain('claude-1');
     expect(row.querySelector('.gv-tray-sub')?.textContent).toContain('Which plan names?');
     expect(row.textContent).not.toContain('‮');
@@ -203,7 +205,7 @@ describe('the "Waiting for you" tray', () => {
     // Replied (the delivery left the inbox): the row leaves and the count follows.
     ctx.board(makeSnapshot());
     expect(host.querySelector('.gv-tray-message')).toBeNull();
-    expect(host.textContent).toContain('Nothing waits for you.');
+    expect(host.textContent).toContain('You’re all caught up.');
     tray.destroy();
   });
 
@@ -226,7 +228,7 @@ describe('the "Waiting for you" tray', () => {
     ctx = makeContext({ snapshot: makeSnapshot({ policy_untrusted: true }) });
     const tray = mountDecisionsTray(ctx, host);
     const row = host.querySelector('.gv-tray-policy') as HTMLElement;
-    expect(row.querySelector('.gv-tray-label')?.textContent).toBe('Project settings wait for your trust');
+    expect(row.querySelector('.gv-tray-label')?.textContent).toBe('Project settings need your approval');
     (row.querySelector('.gv-tray-row') as HTMLButtonElement).click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'policy', drawer: null });
     ctx.board(makeSnapshot({ policy_untrusted: false }));
@@ -234,16 +236,44 @@ describe('the "Waiting for you" tray', () => {
     tray.destroy();
   });
 
+  it('names agents by their product when the board knows their session (docs/WORDING.md)', () => {
+    const t = makeTask({
+      task_id: 'task_0000000000000000000000ww01',
+      status: 'WAITING',
+      waiting_reason: 'blocked',
+      agent_key: 'claude-1',
+    });
+    ctx = makeContext({
+      snapshot: makeSnapshot({
+        agents: [makeAgent()],
+        harnesses: [makeHarness()],
+        tasks: [t],
+        approvals: [makeApproval({ task_id: null })],
+      }),
+    });
+    const tray = mountDecisionsTray(ctx, host);
+    expect(host.querySelector('.gv-tray-approval .gv-tray-label')?.textContent).toBe(
+      'Claude Code wants to commit or change branches',
+    );
+    expect(host.querySelector('.gv-tray-waiting .gv-tray-label')?.textContent).toBe('Claude Code needs your input');
+    tray.destroy();
+  });
+
   it('keeps an open card across snapshot re-reads, so it stays armed', () => {
     ctx = makeContext({ snapshot: makeSnapshot({ approvals: [makeApproval()] }) });
     const tray = mountDecisionsTray(ctx, host);
+    // The row says who wants to do what, and the exact command under it.
+    expect(host.querySelector('.gv-tray-approval .gv-tray-label')?.textContent).toBe(
+      'agent_000000000000000000000ag01 wants to commit or change branches',
+    );
+    expect(host.querySelector('.gv-tray-approval .gv-tray-sub')?.textContent).toBe('git commit -m "pricing"');
     (host.querySelector('.gv-tray-row') as HTMLButtonElement).click();
     const card = host.querySelector('.gv-approval');
     ctx.board(makeSnapshot({ approvals: [makeApproval()] }));
     expect(host.querySelector('.gv-approval')).toBe(card);
     ctx.board(makeSnapshot({ approvals: [] }));
     expect(host.querySelector('.gv-approval')).toBeNull();
-    expect(host.textContent).toContain('Nothing waits for you.');
+    expect(host.textContent).toContain('You’re all caught up.');
     tray.destroy();
   });
 

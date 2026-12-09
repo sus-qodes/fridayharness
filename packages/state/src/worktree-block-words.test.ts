@@ -12,8 +12,9 @@ const human: Actor = { kind: 'human', id: 'operator' };
 
 /**
  * What the board says of a task that waits for its own copy of the project (2026-12-06). It is
- * read by a person who never opens a terminal: no command, no task id, no "worktree", and the
- * thing to press inside Friday is named.
+ * read by a person who never opens a terminal: no command, no task id, and the thing to press
+ * inside Friday is named. The copy is called a worktree, as the button is (docs/WORDING.md,
+ * 2026-12-09), and never "its own copy" or "task folder".
  */
 describe('the words for a task that waits for its own copy of the project', () => {
   const ws = useTestWorkspace();
@@ -77,15 +78,15 @@ describe('the words for a task that waits for its own copy of the project', () =
 
   function plain(text: string | null): void {
     expect(text).toBeTruthy();
-    expect(text).not.toMatch(/worktree|friday task|task_[a-z0-9]/i);
+    expect(text).not.toMatch(/friday task|task_[a-z0-9]|its own copy|task folder/i);
     expect(text).toMatch(/\.$/);
   }
 
-  it('names "Prepare its own copy" when the task has no copy yet and its agent works in an editor', () => {
+  it('names "Create worktree" when the task has no copy yet and its agent works in an editor', () => {
     const { state, task, editor } = setup({ worktreeMode: 'per_task' });
     const text = state.worktreeBlock(task, editor(ws().projectDir));
     plain(text);
-    expect(text).toContain('Open the task, press “Prepare its own copy”');
+    expect(text).toContain('Open the task, select “Create worktree”');
     // An agent Friday starts gets its copy by itself: nothing to say.
     expect(state.worktreeBlock(task)).toBeNull();
   });
@@ -109,7 +110,7 @@ describe('the words for a task that waits for its own copy of the project', () =
     });
     const text = state.worktreeBlock(task, editor(ws().projectDir));
     expect(text).toBe(
-      `This task has its own copy of the project at ${folder}. Open that folder in your editor so the agent there can take the task.`,
+      `This task has its own worktree at ${folder}. Open that folder in your editor so the agent there can take the task.`,
     );
     // The editor open in that copy takes it.
     expect(state.worktreeBlock(task, editor(folder))).toBeNull();

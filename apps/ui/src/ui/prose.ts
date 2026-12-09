@@ -94,7 +94,10 @@ export function prose(text: string): HTMLElement {
   }
   endPara();
   if (all.length > MAX_LINES) {
-    el.append(h('p', { class: 'pr-p muted' }, `(${all.length - MAX_LINES} more lines are not shown here)`));
+    const more = all.length - MAX_LINES;
+    el.append(
+      h('p', { class: 'pr-p muted' }, `(${more} more ${more === 1 ? 'line isn’t' : 'lines aren’t'} shown here)`),
+    );
   }
   return el;
 }

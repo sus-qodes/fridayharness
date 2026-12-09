@@ -60,7 +60,7 @@ export function noteInstall(
   if (setup.status === 'passed') {
     const open = state.q.escalations(projectId, 'pending').some((e) => e.kind === INSTALL_BROKEN);
     if (!open) return null;
-    state.settleProjectQuestions(projectId, INSTALL_BROKEN, 'the packages install again in a new task folder');
+    state.settleProjectQuestions(projectId, INSTALL_BROKEN, 'the packages install again in a new worktree');
     return 'closed';
   }
   if (setup.status !== 'failed') return null;
@@ -97,7 +97,7 @@ export function noteInstall(
     kind: INSTALL_BROKEN,
     goal_id: null,
     task_id: null,
-    question: `This project's packages cannot be installed in a new task folder: ${lockfile} does not match package.json. Each agent then has to install by itself, which costs minutes on every task, or fails. Have an agent repair ${lockfile}?`,
+    question: `This project’s packages can’t be installed in a new worktree because ${lockfile} doesn’t match package.json. Each agent then has to install by itself, which costs minutes on every task, or fails. Have an agent repair ${lockfile}?`,
     options: ['have an agent repair it', 'not now'],
     details: {
       key,

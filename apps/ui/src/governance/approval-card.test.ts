@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeAgent, makeApproval, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeApproval, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { approvalCard } from './approval-card.js';
 import { takeRequestedReach } from './decisions.js';
 
@@ -89,7 +89,7 @@ describe('approval card', () => {
     expect(el.querySelector('.gv-risk')?.textContent).toBe('Medium risk');
     // Too long for the card: Allow once opens the full view.
     expect(el.querySelector('.gv-path-note')?.hasAttribute('hidden')).toBe(false);
-    expect(el.textContent).toContain('expires in 1 h');
+    expect(el.textContent).toContain('Expires in 1 h');
     card.destroy();
   });
 
@@ -100,27 +100,55 @@ describe('approval card', () => {
       r.querySelector('dt')?.textContent,
       r.querySelector('dd')?.textContent,
     ]);
-    expect(rows.at(-1)).toEqual(['Asks to', 'Install packages']);
+    expect(rows.at(-1)).toEqual(['Action', 'Install packages']);
+    // Who wants to do what is the card's title (docs/WORDING.md §3).
+    expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('claude-1 wants to install packages');
     const asks = card.el.querySelector('.gv-meta-row:last-child dd') as HTMLElement;
     expect(asks.title).toBe('package.install');
     expect(asks.classList.contains('mono')).toBe(false);
     // Exactly what would run is shown in full under it, as before.
-    expect(card.el.querySelector('.gv-target')?.textContent).toContain('Exactly this');
+    expect(card.el.querySelector('.gv-target .gv-field-label')?.textContent).toBe('Command');
     expect(card.el.querySelector('.gv-target')?.textContent).toContain('npm install zod');
-    expect(card.el.querySelector('.gv-purpose')?.textContent).toContain('The agent’s reason');
+    expect(card.el.querySelector('.gv-purpose')?.textContent).toContain('Reason (from the agent)');
     card.destroy();
     // One Friday has no words for is shown as the policy names it.
     const other = approvalCard(ctx, makeApproval({ capability: 'future.thing' }));
     const dd = other.el.querySelector('.gv-meta-row:last-child dd') as HTMLElement;
     expect(dd.textContent).toBe('future.thing');
     expect(dd.classList.contains('mono')).toBe(true);
+    expect(other.el.querySelector('.gv-card-title')?.textContent).toBe('claude-1 wants approval for future.thing');
+    // Only a request to run something calls its target a command.
+    expect(other.el.querySelector('.gv-target .gv-field-label')?.textContent).toBe('Target');
     other.destroy();
+  });
+
+  it('names the agent by its product in the title and the Agent row when the board knows its session, and keeps the key in the tooltip', () => {
+    ctx.board(
+      makeSnapshot({
+        agents: [makeAgent()],
+        harnesses: [makeHarness()],
+        tasks: [makeTask()],
+        approvals: [makeApproval()],
+      }),
+    );
+    const card = mount(makeApproval({ capability: 'package.install', target: 'npm install zod' }));
+    expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('Claude Code wants to install packages');
+    const rows = [...card.el.querySelectorAll('.gv-meta-row')].map((r) => [
+      r.querySelector('dt')?.textContent,
+      r.querySelector('dd')?.textContent,
+    ]);
+    expect(rows[0]).toEqual(['Agent', 'Claude Code']);
+    // The key Friday knows the agent by is for whoever looks for it; a product name is not monospaced.
+    const who = card.el.querySelector('.gv-meta-row dd') as HTMLElement;
+    expect(who.title).toBe('Agent key: claude-1');
+    expect(who.classList.contains('mono')).toBe(false);
+    card.destroy();
   });
 
   it('an expired request offers no decision', () => {
     const card = mount(makeApproval({ expired: true }));
     expect(card.el.querySelector('.gv-actions')?.hasAttribute('hidden')).toBe(true);
-    expect(card.el.querySelector('.gv-expiry')?.textContent).toBe('expired');
+    expect(card.el.querySelector('.gv-expiry')?.textContent).toBe('Expired');
     expect(card.el.textContent).toContain('This request expired');
     card.destroy();
   });
@@ -164,9 +192,9 @@ describe('approval card', () => {
     const names = [...card.el.querySelectorAll('.gv-actions:not([hidden]) > button')].map(
       (b) => b.querySelector('span')?.textContent,
     );
-    expect(names.slice(0, 3)).toEqual(['Allow this file…', 'Just this edit', 'Deny']);
+    expect(names.slice(0, 3)).toEqual(['Allow this file…', 'Allow this edit', 'Deny']);
     expect(buttonNamed(card.el, 'Allow this file…').classList.contains('btn-primary')).toBe(true);
-    expect(buttonNamed(card.el, 'Just this edit').classList.contains('btn-primary')).toBe(false);
+    expect(buttonNamed(card.el, 'Allow this edit').classList.contains('btn-primary')).toBe(false);
     expect(buttonNamed(card.el, 'Allow this file…').getAttribute('aria-keyshortcuts')).toBe('1');
     arm(card.el);
     ctx.confirmAnswer = true;
@@ -209,8 +237,10 @@ describe('approval card', () => {
     ctx.confirmAnswer = false;
     buttonNamed(card.el, 'Allow for this task…').click();
     await flush();
-    expect(ctx.confirms.at(-1)?.title).toBe('Allow this for the whole task?');
-    expect([ctx.confirms.at(-1)?.body].flat().join(' ')).toContain('again on this task without asking');
+    expect(ctx.confirms.at(-1)?.title).toBe('Allow for this task?');
+    expect([ctx.confirms.at(-1)?.body].flat().join(' ')).toContain(
+      'The agent can then repeat exactly this action on this task without asking.',
+    );
     expect(ctx.transport.calls).toHaveLength(0);
     // A yes grants it: no second view, no hold.
     ctx.confirmAnswer = true;
@@ -321,7 +351,7 @@ describe('approval card', () => {
       press(card.el.querySelector('button') as HTMLElement, '2');
       await flush();
       // The same as its button: one confirmation, then the grant for the task.
-      expect(ctx.confirms.at(-1)?.title).toBe('Allow this for the whole task?');
+      expect(ctx.confirms.at(-1)?.title).toBe('Allow for this task?');
       card.destroy();
     });
 

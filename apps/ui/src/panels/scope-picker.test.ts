@@ -45,7 +45,7 @@ describe('scope picker counts', () => {
     expect(calls[0]?.body).toEqual({ globs: ['backend/**', 'nothing/**'] });
     expect(changes.at(-1)).toEqual(['backend/**', 'nothing/**']);
     const counts = Array.from(picker.el.querySelectorAll('.pn-glob-count')).map((e) => e.textContent);
-    expect(counts).toEqual(['3 files', 'matches no tracked file']);
+    expect(counts).toEqual(['3 files', 'Matches no tracked files']);
     expect(picker.el.querySelectorAll('.pn-glob-zero')).toHaveLength(1);
     picker.destroy();
   });
@@ -88,7 +88,7 @@ describe('scope picker counts', () => {
     });
     const picker = scopePicker(ctx, { label: 'Write scope', value: ['a/**'], onChange: () => undefined });
     await vi.advanceTimersByTimeAsync(MATCH_DEBOUNCE_MS);
-    expect(picker.el.querySelector('.pn-glob-count')?.textContent).toBe('not counted');
+    expect(picker.el.querySelector('.pn-glob-count')?.textContent).toBe('Not counted');
     picker.destroy();
   });
 });
@@ -151,7 +151,7 @@ describe('scope picker editing', () => {
     expect(picker.el.querySelector('.pn-browser')?.textContent).toMatch(/Only the first entries/);
     buttonBy(picker.el, 'Add backend/**').click();
     expect(changes.at(-1)).toEqual(['backend/**']);
-    buttonBy(picker.el, 'Open the folder backend').click();
+    buttonBy(picker.el, 'Open folder backend').click();
     await flush();
     expect(ctx.transport.calls.some((c) => c.path.endsWith('/files?dir=backend'))).toBe(true);
     buttonBy(picker.el, 'Add backend/server.ts').click();

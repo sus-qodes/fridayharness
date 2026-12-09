@@ -188,7 +188,7 @@ export interface PcConnection {
 }
 
 /**
- * What a person chose to happen when a kind of task's primary reaches its quota: the next suitable
+ * What a person chose to happen when a type of task's primary reaches its quota: the next suitable
  * route Friday finds, nothing until the primary is back, or one route they named.
  */
 export type WorkerFallbackChoice =
@@ -196,7 +196,7 @@ export type WorkerFallbackChoice =
   | { mode: 'wait' }
   | { mode: 'route'; model: string; connection: string };
 
-/** A route a person can name as the fallback of a kind of task. */
+/** A route a person can name as the fallback of a type of task. */
 export interface WorkerFallbackOption {
   model: string;
   model_label: string;
@@ -805,7 +805,7 @@ export interface AgentOptions {
   effort?: string;
   /**
    * Antigravity (2026-12-02): the model its person chose from those `agy models` lists; left out,
-   * Antigravity's own choice.
+   * Antigravity default.
    */
   model?: string;
   /** Antigravity: minutes of work one attempt may take before Friday stops it (45 when left out). */

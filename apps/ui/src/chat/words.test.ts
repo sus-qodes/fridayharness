@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { makeAgent, makeHarness, makeSnapshot } from '../test/fixtures.js';
 import { makeAttempt, makeConversation, makeMessage, makeReply, makeWork } from './test-support.js';
 import {
   attemptLine,
@@ -22,15 +23,15 @@ import {
 describe('a conversation’s state in words', () => {
   it('says working, queued, failed, and waiting with how many decisions', () => {
     expect(conversationState(makeConversation({ state: 'idle' }))).toEqual({ tone: 'idle', text: '' });
-    expect(conversationState(makeConversation({ state: 'working' })).text).toBe('Working');
+    expect(conversationState(makeConversation({ state: 'working' })).text).toBe('Running');
     expect(conversationState(makeConversation({ state: 'queued' })).text).toBe('Queued');
     expect(conversationState(makeConversation({ state: 'failed' })).text).toBe('Failed');
-    expect(conversationState(makeConversation({ state: 'waiting', waiting: 1 })).text).toBe('Waiting for you');
-    expect(conversationState(makeConversation({ state: 'waiting', waiting: 3 })).text).toBe('Waiting for you · 3');
+    expect(conversationState(makeConversation({ state: 'waiting', waiting: 1 })).text).toBe('Needs input');
+    expect(conversationState(makeConversation({ state: 'waiting', waiting: 3 })).text).toBe('Needs input · 3');
   });
 
   it('does not say "Working" of work no worker could be started for (2026-12-06)', () => {
-    expect(conversationState(makeConversation({ state: 'blocked' }))).toEqual({ tone: 'blocked', text: 'Not started' });
+    expect(conversationState(makeConversation({ state: 'blocked' }))).toEqual({ tone: 'blocked', text: 'Blocked' });
   });
 
   it('shows the last line on one line, the person’s own with "You:"', () => {
@@ -72,7 +73,7 @@ describe('where a running message stands', () => {
     const words = runningWords(
       makeMessage({ status: 'running', work: makeWork({ decisions: [{ kind: 'approval', id: 'apr_1' }] }) }),
     );
-    expect(words.headline).toBe('Waiting for you');
+    expect(words.headline).toBe('Needs input');
     expect(words.tone).toBe('waiting');
   });
 
@@ -84,12 +85,12 @@ describe('where a running message stands', () => {
         work: makeWork({ task_status: 'READY_FOR_VERIFICATION', decisions }),
       });
     expect(runningWords(turn([{ kind: 'check', id: 'task_1' }]))).toEqual({
-      headline: 'Waiting for you',
-      detail: 'Codex handed in the work. Check it below.',
+      headline: 'Needs input',
+      detail: 'Codex finished. Review the changes.',
       tone: 'waiting',
     });
     // Friday checks it by itself: nothing is asked of the person.
-    expect(runningWords(turn([]))).toEqual({ headline: 'Done, waiting to be checked', detail: null, tone: 'working' });
+    expect(runningWords(turn([]))).toEqual({ headline: 'Finished, waiting for checks', detail: null, tone: 'working' });
     // With another decision beside it, the words are the ones of any decision.
     expect(
       runningWords(
@@ -98,7 +99,7 @@ describe('where a running message stands', () => {
           { kind: 'approval', id: 'apr_1' },
         ]),
       ).detail,
-    ).toBe('Decide below, and the work goes on.');
+    ).toBe('Respond below to continue.');
   });
 
   it('keeps a plan of several tasks "being worked on" while only some of its work waits for the check', () => {
@@ -111,14 +112,14 @@ describe('where a running message stands', () => {
       });
     const one = [{ kind: 'check' as const, id: 'task_a' }];
     expect(runningWords(plan(one), ['READY_FOR_VERIFICATION', 'RUNNING'])).toEqual({
-      headline: 'The plan is being worked on',
-      detail: '0 of 2 tasks done. Some of the work waits for your check below.',
+      headline: 'The plan is in progress',
+      detail: '0 of 2 tasks done. Some changes are ready for review below.',
       tone: 'working',
     });
     // Nothing else of it goes on: it waits for the person, and no one worker is named for all of it.
     expect(runningWords(plan(one), ['READY_FOR_VERIFICATION', 'COMPLETED'])).toEqual({
-      headline: 'Waiting for you',
-      detail: 'The work was handed in. Check it below.',
+      headline: 'Needs input',
+      detail: 'The agents finished. Review the changes.',
       tone: 'waiting',
     });
     expect(
@@ -126,7 +127,7 @@ describe('where a running message stands', () => {
         'READY_FOR_VERIFICATION',
         'READY_FOR_VERIFICATION',
       ]).headline,
-    ).toBe('Waiting for you');
+    ).toBe('Needs input');
   });
 
   it('names a worker by the tool its attempts ran on, never by its agent key', () => {
@@ -183,14 +184,14 @@ describe('where a running message stands', () => {
           work: makeWork({ task_status }),
         }),
       ).headline;
-    expect(at('ask', null)).toBe('Getting ready');
-    expect(at('plan', null)).toBe('Friday is writing a plan');
-    expect(at('do', 'READY')).toBe('Waiting for a worker');
+    expect(at('ask', null)).toBe('Preparing…');
+    expect(at('plan', null)).toBe('Planning…');
+    expect(at('do', 'READY')).toBe('Waiting for an agent');
     expect(at('do', 'ASSIGNED')).toBe('Codex is starting');
     expect(at('do', 'RUNNING')).toBe('Codex is working');
-    expect(at('do', 'VERIFYING')).toBe('Checking the work');
-    expect(at('do', 'REWORK')).toBe('Codex is redoing the work');
-    expect(runningWords(makeMessage({ status: 'running', work: null })).headline).toBe('Getting ready');
+    expect(at('do', 'VERIFYING')).toBe('Running checks…');
+    expect(at('do', 'REWORK')).toBe('Codex is retrying');
+    expect(runningWords(makeMessage({ status: 'running', work: null })).headline).toBe('Preparing…');
   });
 
   it('names the worker from the newest attempt when the turn names none', () => {
@@ -208,15 +209,15 @@ describe('where a running message stands', () => {
 describe('a message that ended without an answer', () => {
   it('says so in plain words, with the reason when there is one', () => {
     expect(endedWords(makeMessage({ status: 'cancelled' }))).toBe('This was stopped before it got an answer.');
-    expect(endedWords(makeMessage({ status: 'failed' }))).toBe('This did not get an answer.');
+    expect(endedWords(makeMessage({ status: 'failed' }))).toBe('This didn’t get an answer.');
     expect(
       endedWords(
         makeMessage({ status: 'failed', work: makeWork({ wait: { code: 'x', text: 'The worker stopped twice.' } }) }),
       ),
-    ).toBe('This did not get an answer. The worker stopped twice.');
+    ).toBe('This didn’t get an answer. The worker stopped twice.');
     expect(
       endedWords(makeMessage({ status: 'failed', work: makeWork({ wait: { code: 'x', text: 'no agent is free' } }) })),
-    ).toBe('This did not get an answer. No agent is free.');
+    ).toBe('This didn’t get an answer. No agent is free.');
   });
 });
 
@@ -225,7 +226,7 @@ describe('the quota line', () => {
 
   it('is one sentence naming who ran out and who goes on', () => {
     expect(quotaLine(makeAttempt({ number: 2, host: 'codex', host_label: 'Codex', failover_from: from }))).toBe(
-      'Claude Code reached its quota. Codex is continuing from the last check.',
+      'Claude Code reached its usage limit. Codex is continuing this task from the last checkpoint.',
     );
   });
 
@@ -233,7 +234,7 @@ describe('the quota line', () => {
     expect(quotaLine(makeAttempt())).toBeNull();
     expect(quotaLine(makeAttempt({ failover_from: { ...from, kind: 'sign_in' } }))).toBeNull();
     expect(quotaLine(makeAttempt({ host: null, host_label: null, failover_from: { ...from, host_label: '' } }))).toBe(
-      'Claude Code reached its quota. Another worker is continuing from the last check.',
+      'Claude Code reached its usage limit. Another agent is continuing this task from the last checkpoint.',
     );
   });
 
@@ -243,7 +244,7 @@ describe('the quota line', () => {
     // The daemon finds the same used-up quota for every later attempt.
     const again = makeAttempt({ number: 3, host: 'codex', host_label: 'Codex', failover_from: from });
     expect(quotaLines([first, took, again])).toEqual([
-      'Claude Code reached its quota. Codex is continuing from the last check.',
+      'Claude Code reached its usage limit. Codex is continuing this task from the last checkpoint.',
     ]);
     // A second tool that runs out later is a transfer of its own.
     const later = {
@@ -255,14 +256,14 @@ describe('the quota line', () => {
     };
     const third = makeAttempt({ number: 4, host: 'antigravity', host_label: 'Antigravity', failover_from: later });
     expect(quotaLines([first, took, again, third])).toEqual([
-      'Claude Code reached its quota. Codex is continuing from the last check.',
-      'Codex reached its quota. Antigravity is continuing from the last check.',
+      'Claude Code reached its usage limit. Codex is continuing this task from the last checkpoint.',
+      'Codex reached its usage limit. Antigravity is continuing this task from the last checkpoint.',
     ]);
     // The tool that ran out, back on the same task, did not hand it to itself.
     const back = makeAttempt({ number: 2, failover_from: from });
     expect(quotaLines([first, back])).toEqual([]);
     expect(quotaLines([first, back, again])).toEqual([
-      'Claude Code reached its quota. Codex is continuing from the last check.',
+      'Claude Code reached its usage limit. Codex is continuing this task from the last checkpoint.',
     ]);
     expect(quotaLines([])).toEqual([]);
   });
@@ -308,44 +309,55 @@ describe('an answered question with nothing to tell', () => {
 
 describe('the facts of a message’s work', () => {
   it('writes an attempt, a verification, a check and the changed files in words', () => {
-    expect(attemptLine(makeAttempt())).toBe('Attempt 1 · Claude Code · working now');
+    expect(attemptLine(makeAttempt())).toBe('Attempt 1 · Claude Code · Running');
+    // An attempt whose record names no app: its agent as the board names it, its key as the last resort.
+    const bare = makeAttempt({ host: null, host_label: null, agent_key: 'codex-1' });
+    const board = makeSnapshot({
+      agents: [makeAgent({ agent_key: 'codex-1', harness_id: 'h_x1' })],
+      harnesses: [makeHarness({ harness_id: 'h_x1', vendor: 'codex', name: 'Codex' })],
+    });
+    expect(attemptLine(bare, board)).toBe('Attempt 1 · Codex · Running');
+    expect(attemptLine(bare)).toBe('Attempt 1 · codex-1 · Running');
+    const keyOnly = makeReply({ agent: { key: 'codex-1', host: null, label: null, model: null, effort: null } });
+    expect(authorWords(keyOnly, board).name).toBe('Codex');
+    expect(authorWords(keyOnly).name).toBe('codex-1');
     expect(attemptLine(makeAttempt({ number: 2, ended_at: '2026-10-17T10:05:00.000Z', outcome: 'FAILED' }))).toBe(
-      'Attempt 2 · Claude Code · ended: failed',
+      'Attempt 2 · Claude Code · Failed',
     );
     // The daemon's outcomes are its own words: each is said as a person would say it.
     const ended = (outcome: string | null) =>
       attemptLine(makeAttempt({ ended_at: '2026-10-17T10:05:00.000Z', outcome }))
         .split(' · ')
         .at(-1);
-    expect(ended('completed_claim')).toBe('ended: handed in its work');
-    expect(ended('failed')).toBe('ended: failed');
-    expect(ended('cancelled')).toBe('ended: stopped');
-    expect(ended('released')).toBe('ended: handed over');
-    expect(ended('declined')).toBe('ended: did not start');
-    expect(ended(null)).toBe('ended');
+    expect(ended('completed_claim')).toBe('Finished');
+    expect(ended('failed')).toBe('Failed');
+    expect(ended('cancelled')).toBe('Canceled');
+    expect(ended('released')).toBe('Unassigned');
+    expect(ended('declined')).toBe('Didn’t start');
+    expect(ended(null)).toBe('Ended');
     // One this page does not know is still words, never an identifier.
-    expect(ended('timed_out')).toBe('ended: timed out');
+    expect(ended('timed_out')).toBe('Timed out');
     for (const outcome of ['completed_claim', 'failed', 'cancelled', 'released', 'declined']) {
-      expect(ended(outcome)).not.toMatch(/_|claim|released|declined/);
+      expect(ended(outcome)).not.toMatch(/_|claim|released|declined/i);
     }
     // An attempt whose tool could not go on did not fail: it says what stopped it (2026-12-06).
     const endedBy = (ended_by: string, outcome = 'failed') =>
       attemptLine(makeAttempt({ ended_at: '2026-10-17T10:05:00.000Z', outcome, ended_by }))
         .split(' · ')
         .at(-1);
-    expect(endedBy('quota')).toBe('ended: reached its quota');
-    expect(endedBy('rate_limit')).toBe('ended: reached a rate limit');
-    expect(endedBy('auth')).toBe('ended: was not signed in');
-    expect(endedBy('transport', 'released')).toBe('ended: lost its connection');
-    expect(endedBy('something_new')).toBe('ended: something new');
+    expect(endedBy('quota')).toBe('Reached its usage limit');
+    expect(endedBy('rate_limit')).toBe('Reached a rate limit');
+    expect(endedBy('auth')).toBe('Wasn’t signed in');
+    expect(endedBy('transport', 'released')).toBe('Lost its connection');
+    expect(endedBy('something_new')).toBe('Something new');
     // An attempt that still runs says so, whatever it carries.
-    expect(attemptLine(makeAttempt({ ended_by: 'quota' }))).toBe('Attempt 1 · Claude Code · working now');
+    expect(attemptLine(makeAttempt({ ended_by: 'quota' }))).toBe('Attempt 1 · Claude Code · Running');
     expect(verificationWords('passed')).toEqual({ text: 'Checks passed', tone: 'good' });
     expect(verificationWords('failed')).toEqual({ text: 'Checks failed', tone: 'bad' });
     expect(verificationWords('pending')?.tone).toBe('warn');
     expect(verificationWords(null)).toBeNull();
     expect(checkOutcome('passed')).toBe('Passed');
-    expect(checkOutcome('BLOCKED')).toBe('Could not run');
+    expect(checkOutcome('BLOCKED')).toBe('Error');
     expect(changedWords(['a.ts'])).toBe('1 file changed');
     expect(changedWords(['a.ts', 'b.ts', 'c.ts'])).toBe('3 files changed');
   });
@@ -354,9 +366,11 @@ describe('the facts of a message’s work', () => {
     expect(stepWords({ kind: 'read', target: 'C:/demo/shop/src/menu/menu.service.ts', decision: 'allow' })).toBe(
       'Reading menu.service.ts',
     );
-    expect(stepWords({ kind: 'write', target: 'src/a.ts', decision: 'ask' })).toBe('Editing a.ts (waits for you)');
+    expect(stepWords({ kind: 'write', target: 'src/a.ts', decision: 'ask' })).toBe(
+      'Editing a.ts (needs your approval)',
+    );
     expect(stepWords({ kind: 'command', target: 'pnpm test', decision: 'deny' })).toBe(
-      'Running a command (stopped by Friday)',
+      'Running a command (denied by Friday)',
     );
     expect(stepWords({ kind: 'search', target: null, decision: 'failed' })).toBe('Searching (failed)');
   });

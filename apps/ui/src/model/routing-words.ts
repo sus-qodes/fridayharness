@@ -6,18 +6,18 @@
  */
 
 const TASK_KIND_WORDS: Record<string, string> = {
-  implementation: 'coding',
-  verification: 'testing',
+  implementation: 'implementation',
+  verification: 'verification',
   review: 'review',
   research: 'research',
-  docs: 'documentation',
-  chore: 'housekeeping',
+  docs: 'docs',
+  chore: 'chore',
 };
 
-/** A task's kind as a person says it ("coding", "review"); the kind itself when it is not one of Friday's. */
+/** A task's type inside a sentence ("implementation", "review"); the kind itself when it is not one of Friday's. */
 export function kindWord(kind: string | null | undefined): string {
   const k = (kind ?? '').trim();
-  return TASK_KIND_WORDS[k] ?? (k ? k.replace(/[_-]+/g, ' ') : 'this kind of');
+  return TASK_KIND_WORDS[k] ?? (k ? k.replace(/[_-]+/g, ' ') : 'this type of');
 }
 
 /** What a routing block means, most specific first. */
@@ -25,23 +25,23 @@ export function routingBlockWords(codes: readonly string[] | null | undefined): 
   const list = (codes ?? []).filter((c): c is string => typeof c === 'string');
   const has = (code: string) => list.some((c) => c === code || c.startsWith(`${code}.`));
   if (has('constraint') || has('advisory.unverified')) {
-    return 'This work must stay on a model on this computer, or is marked sensitive, and no connected agent can be shown to meet that.';
+    return 'This task must run on a model on this computer, or is marked sensitive, and no connected agent is confirmed to meet that.';
   }
   if (has('role.proposed_dag')) {
-    return 'Friday thinks this task is more than one kind of work, and waits for you to decide before it starts.';
+    return 'This task looks like more than one type of work. Friday needs your decision before it starts.';
   }
   if (has('pin.unavailable')) {
-    return 'A model was chosen for this work that the agent it reached cannot run.';
+    return 'The model selected for this task can’t run on the agent the task reached.';
   }
   if (has('readiness')) {
-    return 'The agents that could take this task are signed out, at a usage limit, or not connected.';
+    return 'The agents that could run this task are signed out, at their usage limit, or not connected.';
   }
   if (has('role.missing') || has('role.unsupported') || has('role.classification_required')) {
-    return 'Friday could not tell what kind of work this task is, so it chose no agent for it.';
+    return 'Friday couldn’t determine this task’s type, so it didn’t choose an agent for it.';
   }
   if (has('registry.none_eligible') || has('delegation.all_blocked')) {
-    return 'None of your connected agents can take this task as things are.';
+    return 'None of your connected agents can run this task right now.';
   }
-  if (has('router.error')) return 'Friday could not decide where this task runs.';
-  return 'Friday found no agent this task may start on.';
+  if (has('router.error')) return 'Friday couldn’t decide where to run this task.';
+  return 'Friday found no agent that’s allowed to start this task.';
 }

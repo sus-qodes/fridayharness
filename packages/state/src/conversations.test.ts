@@ -830,8 +830,8 @@ describe("the agent's result is the reply", () => {
     expect(state.q.task(PROJECT, asked.task.task_id).status).not.toBe('RUNNING');
     expect(state.conversations.turn(PROJECT, asked.turn.id).status).toBe('answered');
     expect(state.conversations.replyOf(PROJECT, asked.turn.id)).toMatchObject({
-      text: 'The agent reported without a summary.',
-      summary: 'The agent reported without a summary.',
+      text: 'The agent finished without a summary.',
+      summary: 'The agent finished without a summary.',
       run_id,
     });
     // An answer of spaces alone is no answer: the summary is the reply.
@@ -1275,7 +1275,7 @@ describe('the conversation of a goal that has none', () => {
     expect(state.conversations.get(PROJECT, made.conversation_id).turns.map((t) => [t.kind, t.status, t.text])).toEqual(
       [
         ['message', 'answered', 'Add a rounding test'],
-        ['reply', 'answered', 'The agent reported without a summary.'],
+        ['reply', 'answered', 'The agent finished without a summary.'],
       ],
     );
     expect(state.conversations.replyOf(PROJECT, made.turn_id as string)).toMatchObject({ run_id });

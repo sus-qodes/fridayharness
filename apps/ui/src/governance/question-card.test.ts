@@ -2,7 +2,7 @@ import type { EscalationView, UiSnapshot } from '@friday/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LET_AGENT_DECIDE } from '../model/escalations.js';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeAgent, makeEscalation, makeGoal, makeRun, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeEscalation, makeGoal, makeHarness, makeRun, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { questionCard, repairRequest } from './question-card.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -173,7 +173,7 @@ describe('question cards by kind (plan FD-21)', () => {
       buttonNamed(card.el, 'Send').click();
       await flush();
       expect(answers(ctx)).toEqual([]);
-      expect(card.el.textContent).toContain('Pick an option or write an answer first.');
+      expect(card.el.textContent).toContain('Select an option or write an answer first.');
       card.destroy();
     });
 
@@ -229,7 +229,7 @@ describe('question cards by kind (plan FD-21)', () => {
       }),
     );
     expect(card.el.querySelectorAll('.gv-chip')).toHaveLength(0);
-    expect(card.el.querySelector('.gv-cli')?.textContent).toContain('The same from a terminal');
+    expect(card.el.querySelector('.gv-cli')?.textContent).toContain('Terminal commands');
     expect(card.el.querySelector('.gv-cli')?.textContent).toContain(HOSTILE);
     expect(card.el.querySelector('img')).toBeNull();
     card.destroy();
@@ -259,8 +259,8 @@ describe('question cards by kind (plan FD-21)', () => {
     expect(card.el.textContent).not.toContain('friday recover');
     expect(
       Array.from(card.el.querySelectorAll('.gv-actions:not(.gv-actions-end) button')).map((b) => b.textContent),
-    ).toEqual(['Raise the limit and continue…', 'Other options…']);
-    buttonNamed(card.el, 'Raise the limit and continue').click();
+    ).toEqual(['Raise limit and continue…', 'Other options…']);
+    buttonNamed(card.el, 'Raise limit and continue').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'raise-limit', id: TASK });
     buttonNamed(card.el, 'Other options').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'recover', id: TASK });
@@ -269,7 +269,7 @@ describe('question cards by kind (plan FD-21)', () => {
     const taskCap = mount(
       makeEscalation({ kind: 'recovery_needed', options: [], details: { reason: 'budget_exceeded', cap_usd: 1 } }),
     );
-    expect(taskCap.el.textContent).not.toContain('Raise the limit');
+    expect(taskCap.el.textContent).not.toContain('Raise limit');
     buttonNamed(taskCap.el, 'Recover').click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'recover', id: TASK });
     taskCap.destroy();
@@ -292,7 +292,7 @@ describe('question cards by kind (plan FD-21)', () => {
           },
         },
       );
-      buttonNamed(card.el, 'Why').click();
+      buttonNamed(card.el, 'Show why').click();
       await flush();
       const why = card.el.querySelector('.gv-routing-why') as HTMLElement;
       expect(why.hidden).toBe(false);
@@ -342,7 +342,7 @@ describe('question cards by kind (plan FD-21)', () => {
         );
         expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('A task has no agent to run it');
         expect(card.el.querySelector('.gv-question-text')?.textContent).toBe(
-          'None of your connected agents can take this task as things are.',
+          'None of your connected agents can run this task right now.',
         );
         // The decision's own sentence is one step away, and no terminal command is offered.
         const details = card.el.querySelector('details.gv-details') as HTMLDetailsElement;
@@ -350,7 +350,7 @@ describe('question cards by kind (plan FD-21)', () => {
         expect(details.textContent).toContain('no dispatchable candidate for role');
         expect(card.el.querySelector('.gv-cli')).toBeNull();
         expect(card.el.textContent).not.toContain('friday routing pin');
-        expect(card.el.textContent).toContain('Looking for an agent that can take it');
+        expect(card.el.textContent).toContain('Looking for an agent that can run it');
         await flush();
         expect(runOn(card.el)).toEqual([
           'claude-1 (Claude Code)',
@@ -364,7 +364,52 @@ describe('question cards by kind (plan FD-21)', () => {
         buttonNamed(card.el, 'claude-1 (Claude Code)').click();
         await flush();
         expect(ctx.transport.to('POST', `/tasks/${TASK}/assign`)[0]?.body).toEqual({ agent_key: 'claude-1' });
-        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Given to claude-1: it starts now.');
+        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Assigned to claude-1. It starts now.');
+        card.destroy();
+      });
+
+      it('offers an agent the board knows by its product name, and tells two of one product apart', async () => {
+        const card = mount(
+          blocked(['registry.none_eligible']),
+          {},
+          {
+            [`GET /routing/explain/${TASK}`]: {
+              offers: [
+                offer(),
+                offer({ agent_key: 'claude-2', free: false }),
+                offer({ agent_key: 'antigravity-1', host: 'antigravity', attach_mode: 'attach' }),
+                // One the board has no session of yet keeps its key and its app.
+                offer({ agent_key: 'codex-9', host: 'codex' }),
+              ],
+            },
+            [`POST /tasks/${TASK}/assign`]: { mode: 'assigned', task: {} },
+          },
+          true,
+          {
+            agents: [
+              makeAgent({ agent_id: 'agent_c1', agent_key: 'claude-1', harness_id: 'h_c1' }),
+              makeAgent({ agent_id: 'agent_c2', agent_key: 'claude-2', harness_id: 'h_c2' }),
+              makeAgent({ agent_id: 'agent_ag', agent_key: 'antigravity-1', harness_id: 'h_ag' }),
+            ],
+            harnesses: [
+              makeHarness({ harness_id: 'h_c1', requested_agent_key: 'claude-1' }),
+              makeHarness({ harness_id: 'h_c2', requested_agent_key: 'claude-2' }),
+              makeHarness({ harness_id: 'h_ag', vendor: 'antigravity', attach_mode: 'attach' }),
+            ],
+          },
+        );
+        await flush();
+        expect(runOn(card.el)).toEqual([
+          'Claude Code',
+          'Claude Code 2 (busy now)',
+          'Antigravity (your editor)',
+          'codex-9 (Codex)',
+        ]);
+        arm(card.el);
+        buttonNamed(card.el, 'Claude Code 2 (busy now)').click();
+        await flush();
+        expect(ctx.transport.to('POST', `/tasks/${TASK}/assign`)[0]?.body).toEqual({ agent_key: 'claude-2' });
+        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Assigned to Claude Code 2. It starts now.');
         card.destroy();
       });
 
@@ -380,28 +425,28 @@ describe('question cards by kind (plan FD-21)', () => {
         };
         const busy = mount(blocked(['pin.unavailable']), {}, answersFor);
         expect(busy.el.querySelector('.gv-question-text')?.textContent).toBe(
-          'A model was chosen for this work that the agent it reached cannot run.',
+          'The model selected for this task can’t run on the agent the task reached.',
         );
         await flush();
         arm(busy.el);
         buttonNamed(busy.el, 'codex-1').click();
         await flush();
         expect(busy.el.querySelector('.gv-status')?.textContent).toBe(
-          'Kept for codex-1: it starts when that agent is free.',
+          'Reserved for codex-1. It starts when that agent is idle.',
         );
         // The question is still open (it closes when the task starts), so nothing is switched off.
         expect(buttonNamed(busy.el, 'Cancel task').disabled).toBe(false);
         busy.destroy();
         const own = mount(blocked(['role.unsupported']), {}, answersFor);
         expect(own.el.querySelector('.gv-question-text')?.textContent).toBe(
-          'Friday could not tell what kind of work this task is, so it chose no agent for it.',
+          'Friday couldn’t determine this task’s type, so it didn’t choose an agent for it.',
         );
         await flush();
         arm(own.el);
         buttonNamed(own.el, 'antigravity-1').click();
         await flush();
         expect(own.el.querySelector('.gv-status')?.textContent).toBe(
-          'Kept for antigravity-1: take it there, in Antigravity, with /friday.',
+          'Reserved for antigravity-1. Start it in Antigravity with /friday.',
         );
         own.destroy();
       });
@@ -414,13 +459,13 @@ describe('question cards by kind (plan FD-21)', () => {
         );
         await flush();
         // Nobody is sent to start a worker (2026-12-05): Friday starts the one a task needs.
-        expect(none.el.textContent).toContain('No worker is connected for it yet.');
+        expect(none.el.textContent).toContain('No agent is connected for it yet.');
         expect(none.el.querySelector('.gv-worker')?.textContent).toBe(
-          'Friday starts a worker by itself when a task needs one.',
+          'Friday starts an agent automatically when a task needs one.',
         );
         expect([...none.el.querySelectorAll('button')].some((b) => b.textContent === 'Start an agent')).toBe(false);
         // Agents stays one click away, as a detail and not as the way out.
-        const agents = buttonNamed(none.el, 'See connected agents');
+        const agents = buttonNamed(none.el, 'View agents');
         expect(agents.classList.contains('btn-primary')).toBe(false);
         agents.click();
         expect(ctx.store.select('ui').drawer).toEqual({ kind: 'agents' });
@@ -428,7 +473,7 @@ describe('question cards by kind (plan FD-21)', () => {
         none.destroy();
         // The board's own words when it knows more: Friday is starting one, or why it cannot.
         const why =
-          "Codex is turned off in Friday's setup on this computer. Turn it on again there, or choose another tool for this kind of task under Settings, Worker routing";
+          "Codex is turned off in Friday's setup on this computer. Turn it on again there, or choose another tool for this type of task under Settings, Worker routing";
         for (const [waits_for, note, state, said] of [
           ['worker_starting', 'Friday is starting Codex for it', 'starting', 'Friday is starting Codex for it.'],
           ['worker_blocked', why, 'blocked', `${why}.`],
@@ -452,7 +497,9 @@ describe('question cards by kind (plan FD-21)', () => {
           { [`GET /routing/explain/${TASK}`]: { offers: [offer({ blocked: true })] } },
         );
         await flush();
-        expect(refused.el.textContent).toContain('None of the connected agents can take it, whoever it is given to.');
+        expect(refused.el.textContent).toContain(
+          'None of the connected agents can run it, whichever one it’s assigned to.',
+        );
         expect(refused.el.querySelector('.gv-question-text')?.textContent).toContain('marked sensitive');
         refused.destroy();
         // An older Friday, or an answer that failed: no agents are listed, the other ways remain.
@@ -490,7 +537,7 @@ describe('question cards by kind (plan FD-21)', () => {
           'GPT-6.1 Sol (Codex)',
         ]);
         expect(select.value).toBe('claude-sonnet-5-5');
-        expect(card.el.textContent).toContain('Use it for every coding task, not only this one');
+        expect(card.el.textContent).toContain('Use it for every implementation task, not just this one');
         arm(card.el);
         buttonNamed(card.el, 'Use this model').click();
         await flush();
@@ -517,7 +564,7 @@ describe('question cards by kind (plan FD-21)', () => {
           target: 'implementation',
           model: 'openai/gpt-6.1-sol',
         });
-        expect(ctx.toasts.at(-1)?.text).toBe('GPT-6.1 Sol for every coding task');
+        expect(ctx.toasts.at(-1)?.text).toBe('GPT-6.1 Sol is set for every implementation task');
         every.destroy();
       });
     });
@@ -554,14 +601,14 @@ describe('question cards by kind (plan FD-21)', () => {
       const withBlock = questionCard(ctx, makeEscalation({ kind: 'routing_blocked' }));
       document.body.append(withBlock.el);
       const row = withBlock.el.querySelector('.gv-host-block') as HTMLElement;
-      expect(row.textContent).toContain('Claude Code is not signed in, so Friday gives it no work');
-      buttonNamed(withBlock.el, 'I signed in: try again').click();
+      expect(row.textContent).toContain('Claude Code isn’t signed in, so Friday doesn’t assign it tasks');
+      buttonNamed(withBlock.el, 'Retry').click();
       await flush();
       expect(ctx.transport.to('POST', '/readiness/clear').map((c) => c.body)).toEqual([
         { host: 'claude-code', model: null },
       ]);
       expect(ctx.refreshes).toBe(1);
-      expect(withBlock.el.textContent).toContain('Friday offers the task again now');
+      expect(withBlock.el.textContent).toContain('Friday is offering the task again.');
       withBlock.destroy();
     });
 
@@ -574,13 +621,13 @@ describe('question cards by kind (plan FD-21)', () => {
           'POST /routing/pins': { pin: {} },
         },
       );
-      buttonNamed(card.el, 'Pin a model for this task').click();
+      buttonNamed(card.el, 'Choose a model…').click();
       await flush();
       const select = card.el.querySelector('.gv-pin-select') as HTMLSelectElement;
       expect([...select.options].map((o) => o.value)).toEqual(['claude-sonnet-5', 'gpt-5.6']);
       select.value = 'gpt-5.6';
       arm(card.el);
-      buttonNamed(card.el, 'Pin').click();
+      buttonNamed(card.el, 'Use this model').click();
       await flush();
       expect(ctx.transport.to('POST', '/routing/pins')[0]?.body).toMatchObject({
         scope: 'task',
@@ -678,13 +725,13 @@ describe('question cards by kind (plan FD-21)', () => {
     it('Try again and I repaired it myself call integrate, the repair with repaired: true', async () => {
       const card = mountIntegration();
       arm(card.el);
-      buttonNamed(card.el, 'Try again').click();
+      buttonNamed(card.el, 'Retry merge').click();
       await flush();
-      expect(card.el.textContent).toContain('Clashes with other work');
-      buttonNamed(card.el, 'I repaired it myself').click();
+      expect(card.el.querySelector('.gv-status')?.textContent).toBe('Merge conflict (x).');
+      buttonNamed(card.el, 'Merge my repair').click();
       await flush();
       expect(ctx.transport.to('POST', `/tasks/${TASK}/integrate`).map((c) => c.body)).toEqual([{}, { repaired: true }]);
-      expect(card.el.textContent).toContain('Merged into the goal');
+      expect(card.el.textContent).toContain('Merged into goal branch');
       card.destroy();
     });
 
@@ -694,13 +741,13 @@ describe('question cards by kind (plan FD-21)', () => {
       const card = mountIntegration();
       const names = [...card.el.querySelectorAll('.gv-actions button')].map((b) => b.textContent?.trim());
       expect(names[0]).toBe('Let the agent fix it');
-      expect(card.el.textContent).toContain('both versions marked where they collide');
+      expect(card.el.textContent).toContain('both versions marked where they conflict');
       expect(card.el.textContent).not.toContain('commit, then choose');
       arm(card.el);
       buttonNamed(card.el, 'Let the agent fix it').click();
       await flush();
       expect(ctx.transport.to('POST', `/tasks/${TASK}/integrate/back`).map((c) => c.body)).toEqual([{}]);
-      expect(card.el.textContent).toContain('Sent back to its agent');
+      expect(card.el.querySelector('.gv-status')?.textContent).toBe('Changes requested');
       card.destroy();
     });
 
@@ -753,12 +800,12 @@ describe('question cards by kind (plan FD-21)', () => {
       const card = mount(asked(), {}, { [FILES]: files });
       await flush();
       expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('You and an agent changed the same file');
-      expect(card.el.textContent).toContain('Friday did not touch yours');
+      expect(card.el.textContent).toContain('Friday didn’t touch yours');
       const row = card.el.querySelector('.gv-folder-file') as HTMLElement;
       expect(row.querySelector('.gv-folder-path')?.textContent).toBe('src/a.ts');
       expect([...row.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.textContent)).toEqual([
         'Keep mine',
-        'Take the finished one',
+        'Use finished version',
         'Show both',
       ]);
       // Both versions only when asked for, and never as markup.
@@ -786,20 +833,20 @@ describe('question cards by kind (plan FD-21)', () => {
     it('Take the finished one offers to put mine back, which restores it', async () => {
       const card = mount(asked(), {}, { [FILES]: files, [CHOOSE]: { remaining: 0 }, [UNDO]: { restored: true } });
       await flush();
-      expect(buttonNamed(card.el, 'Put mine back').hidden).toBe(true);
-      buttonNamed(card.el, 'Take the finished one').click();
+      expect(buttonNamed(card.el, 'Restore mine').hidden).toBe(true);
+      buttonNamed(card.el, 'Use finished version').click();
       await flush();
       expect(ctx.transport.to('POST', `/tasks/${TASK}/folder-conflict`).map((c) => c.body)).toEqual([
         { path: 'src/a.ts', take: 'theirs' },
       ]);
-      const back = buttonNamed(card.el, 'Put mine back');
+      const back = buttonNamed(card.el, 'Restore mine');
       expect(back.hidden).toBe(false);
       back.click();
       await flush();
       expect(ctx.transport.to('POST', `/tasks/${TASK}/folder-conflict/undo`).map((c) => c.body)).toEqual([
         { path: 'src/a.ts' },
       ]);
-      expect(card.el.textContent).toContain('Yours is back in place.');
+      expect(card.el.textContent).toContain('Yours is restored.');
       card.destroy();
     });
   });
@@ -828,14 +875,14 @@ describe('question cards by kind (plan FD-21)', () => {
     it('says it once in plain words, with what npm said, and leads with the repair', () => {
       const card = mount(broken());
       expect(card.el.querySelector('.gv-card-title')?.textContent).toBe(
-        'New task folders cannot install this project’s packages',
+        'This project’s packages can’t be installed for new tasks',
       );
-      expect(card.el.textContent).toContain('that install now fails: package-lock.json does not match package.json');
-      expect(card.el.textContent).toContain('npm said: Missing: @emnapi/core@1.11.2 from lock file');
-      expect(card.el.textContent).toContain('costs minutes on every task');
+      expect(card.el.textContent).toContain('that install now fails. package-lock.json doesn’t match package.json.');
+      expect(card.el.textContent).toContain('npm output: Missing: @emnapi/core@1.11.2 from lock file');
+      expect(card.el.textContent).toContain('adds minutes to every task');
       const names = [...card.el.querySelectorAll('.gv-actions button')].map((b) => b.textContent?.trim());
-      expect(names).toEqual(['Have an agent repair it', 'Not now']);
-      expect(buttonNamed(card.el, 'Have an agent repair it').classList.contains('btn-primary')).toBe(true);
+      expect(names).toEqual(['Repair with an agent', 'Not now']);
+      expect(buttonNamed(card.el, 'Repair with an agent').classList.contains('btn-primary')).toBe(true);
       // Nothing to type, and no instruction for a terminal.
       expect(card.el.querySelector('textarea')).toBeNull();
       expect(card.el.textContent).not.toContain('friday ');
@@ -846,7 +893,7 @@ describe('question cards by kind (plan FD-21)', () => {
     it('"Have an agent repair it" starts a goal for that file only, and closes the question', async () => {
       const card = mount(broken(), {}, { [GOALS]: { goal_id: 'goal_repair' } });
       arm(card.el);
-      buttonNamed(card.el, 'Have an agent repair it').click();
+      buttonNamed(card.el, 'Repair with an agent').click();
       await flush();
       const made = ctx.transport.to('POST', '/goals').map((c) => c.body as { request: string; plan: boolean });
       expect(made).toHaveLength(1);
@@ -854,7 +901,7 @@ describe('question cards by kind (plan FD-21)', () => {
       expect(made[0]?.request).toContain('change nothing else');
       expect(made[0]?.plan).toBe(true);
       expect(answers(ctx)).toEqual(['An agent was asked to repair it (goal goal_repair).']);
-      expect(card.el.textContent).toContain('A goal to repair it was started');
+      expect(card.el.textContent).toContain('Started a goal to repair it.');
       card.destroy();
     });
 
@@ -869,10 +916,10 @@ describe('question cards by kind (plan FD-21)', () => {
         },
       );
       arm(card.el);
-      buttonNamed(card.el, 'Have an agent repair it').click();
+      buttonNamed(card.el, 'Repair with an agent').click();
       await flush();
       expect(answers(ctx)).toEqual([]);
-      expect(buttonNamed(card.el, 'Have an agent repair it').disabled).toBe(false);
+      expect(buttonNamed(card.el, 'Repair with an agent').disabled).toBe(false);
       card.destroy();
     });
 
@@ -908,17 +955,12 @@ describe('question cards by kind (plan FD-21)', () => {
 
     it('says it is the setup, not the work, and leads with installing again', () => {
       const card = mount(failedSetup());
-      expect(card.el.querySelector('.gv-card-title')?.textContent).toBe("A task's dependencies were not installed");
-      expect(card.el.textContent).toContain('most likely a setup problem, not the work of the agent');
-      expect(card.el.textContent).toContain('The install: npm exited with 1');
+      expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('A task’s dependencies weren’t installed');
+      expect(card.el.textContent).toContain('most likely a setup problem, not a problem with the agent’s changes');
+      expect(card.el.textContent).toContain('Install: npm exited with 1');
       // The buttons that do something here, and none that would revise the plan or check a failed task again.
       const names = [...card.el.querySelectorAll('.gv-actions button')].map((b) => b.textContent?.trim());
-      expect(names).toEqual([
-        'Install again',
-        'Send it back to the agent',
-        'Open the folder in VS Code',
-        'Cancel task',
-      ]);
+      expect(names).toEqual(['Install again', 'Retry task', 'Open in VS Code', 'Cancel task']);
       expect(buttonNamed(card.el, 'Install again').classList.contains('btn-primary')).toBe(true);
       expect(card.el.querySelector('textarea')).toBeNull();
       // What the install ran and printed is one step away, as text.
@@ -950,7 +992,7 @@ describe('question cards by kind (plan FD-21)', () => {
       await flush();
       expect(ctx.transport.to('POST', `/tasks/${TASK}/setup`)).toHaveLength(1);
       const result = card.el.querySelector('.gv-setup-result') as HTMLElement;
-      expect(result.querySelector('.field-error')?.textContent).toBe('The install did not finish: npm exited with 1.');
+      expect(result.querySelector('.field-error')?.textContent).toBe('The install didn’t finish (npm exited with 1).');
       expect(result.textContent).toContain('npm ERR! still offline');
       // Still the first thing to do, and nothing was sent back or answered.
       expect(buttonNamed(card.el, 'Install again').classList.contains('btn-primary')).toBe(true);
@@ -971,11 +1013,9 @@ describe('question cards by kind (plan FD-21)', () => {
       arm(card.el);
       buttonNamed(card.el, 'Install again').click();
       await flush();
-      expect(card.el.querySelector('.gv-setup-ok')?.textContent).toContain(
-        'Installed. Send the task back to its agent',
-      );
+      expect(card.el.querySelector('.gv-setup-ok')?.textContent).toContain('Installed. Retry the task.');
       expect(buttonNamed(card.el, 'Install again').classList.contains('btn-primary')).toBe(false);
-      const back = buttonNamed(card.el, 'Send it back to the agent');
+      const back = buttonNamed(card.el, 'Retry task');
       expect(back.classList.contains('btn-primary')).toBe(true);
       back.click();
       await flush();
@@ -990,7 +1030,7 @@ describe('question cards by kind (plan FD-21)', () => {
     it('sends it back as it is when a person chooses to, and says the install was not fixed', async () => {
       const card = mount(failedSetup(), {}, { [`POST /tasks/${TASK}/rework`]: { task: { task_id: TASK } } });
       arm(card.el);
-      buttonNamed(card.el, 'Send it back to the agent').click();
+      buttonNamed(card.el, 'Retry task').click();
       await flush();
       const sent = ctx.transport.to('POST', `/tasks/${TASK}/rework`);
       expect((sent[0]?.body as { reason?: string } | undefined)?.reason).toContain('were not installed');
@@ -1004,7 +1044,7 @@ describe('question cards by kind (plan FD-21)', () => {
       buttonNamed(card.el, 'Install again').click();
       await flush();
       expect(card.el.querySelector('.gv-setup-result')?.textContent).toContain(
-        'Nothing was installed: this project declares no install for a task folder.',
+        'Nothing was installed. This project doesn’t define an install step for worktrees.',
       );
       card.destroy();
     });
@@ -1026,7 +1066,7 @@ describe('question cards by kind (plan FD-21)', () => {
       const note = card.el.querySelector('textarea') as HTMLTextAreaElement;
       note.value = 'split the API task';
       arm(card.el);
-      buttonNamed(card.el, 'Revise with a note').click();
+      buttonNamed(card.el, 'Revise plan').click();
       await flush();
       expect(answers(ctx)).toEqual(['split the API task']);
       expect(ctx.transport.to('POST', '/replan')).toHaveLength(0);
@@ -1035,8 +1075,8 @@ describe('question cards by kind (plan FD-21)', () => {
 
     it('without a planner: Write a revision opens the plan editor in revision mode', () => {
       const card = mount(makeEscalation({ kind: 'replan_limit', goal_id: GOAL, task_id: null }), {}, {}, false);
-      expect(card.el.textContent).toContain('no key is stored');
-      buttonNamed(card.el, 'Write a revision').click();
+      expect(card.el.textContent).toContain('Planning isn’t available (no key is stored). Edit the plan yourself.');
+      buttonNamed(card.el, 'Edit plan…').click();
       expect(ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: GOAL, mode: 'revision' });
       card.destroy();
     });
@@ -1057,9 +1097,9 @@ describe('question cards by kind (plan FD-21)', () => {
 
       it('says what happened in words, and asks the planner again from the card', async () => {
         const card = mount(failed('planner_unavailable', 'Claude Code said: Not logged in · Please run /login'));
-        expect(card.el.querySelector('.gv-question-text')?.textContent).toBe('Friday could not plan this goal.');
+        expect(card.el.querySelector('.gv-question-text')?.textContent).toBe('Friday couldn’t plan this goal.');
         expect(card.el.querySelector('.gv-why')?.textContent).toBe(
-          'The planner is not signed in, or its key was refused. Sign in to it (for Claude Code, Codex or Antigravity: open it once and sign in; for a key: store it again in Settings → Planner), then try again.',
+          'The planning model isn’t signed in, or its API key was rejected. For Claude Code, Codex or Antigravity, open the app once and sign in. For an API key, save it again in Settings > Planning. Then retry.',
         );
         // The daemon's own sentence, with its ids and terminal commands, is one step away.
         const details = card.el.querySelector('details.gv-details') as HTMLDetailsElement;
@@ -1067,42 +1107,42 @@ describe('question cards by kind (plan FD-21)', () => {
         expect(details.textContent).toContain(`Friday cannot plan goal ${GOAL}`);
         expect(card.el.querySelector('.gv-cli')).toBeNull();
         expect(card.el.textContent).not.toContain('friday goal replan');
-        expect(buttons(card.el)).toEqual(['Try again', 'Write the plan myself', 'Planner settings']);
+        expect(buttons(card.el)).toEqual(['Retry', 'Write plan…', 'Open Settings > Planning']);
         arm(card.el);
-        buttonNamed(card.el, 'Try again').click();
+        buttonNamed(card.el, 'Retry').click();
         await flush();
         // Answering is what makes the daemon plan again; a separate request would leave the question open.
         expect(answers(ctx)).toEqual(['Try again.']);
         expect(ctx.transport.calls.filter((c) => c.path.endsWith('/replan'))).toHaveLength(0);
-        expect(card.el.querySelector('.gv-status')?.textContent).toContain('The planner was asked again');
+        expect(card.el.querySelector('.gv-status')?.textContent).toContain('Planning again.');
         card.destroy();
       });
 
       it('sends what the person adds for the planner, and names each kind of trouble', async () => {
         const noted = mount(failed('invalid_plan', 'the output did not match the schema'));
         expect(noted.el.querySelector('.gv-why')?.textContent).toContain(
-          'The planner answered, but not with a plan Friday could use.',
+          'The planning model answered, but not with a plan Friday could use.',
         );
-        expect(buttons(noted.el)).toEqual(['Try again', 'Write the plan myself']);
+        expect(buttons(noted.el)).toEqual(['Retry', 'Write plan…']);
         (noted.el.querySelector('textarea') as HTMLTextAreaElement).value = '  two tasks at most  ';
         arm(noted.el);
-        buttonNamed(noted.el, 'Try again').click();
+        buttonNamed(noted.el, 'Retry').click();
         await flush();
         expect(answers(ctx)).toEqual(['two tasks at most']);
         noted.destroy();
         for (const [kind, why, said, settings] of [
-          ['planner_unavailable', 'Claude AI usage limit reached|1731855600', 'reached a usage limit', false],
-          ['budget_exceeded', '$5.00 of $5.00 spent', 'spending limit for planning is used up', true],
+          ['planner_unavailable', 'Claude AI usage limit reached|1731855600', 'reached its usage limit', false],
+          ['budget_exceeded', '$5.00 of $5.00 spent', 'spending limit for planning is reached', true],
           [
             'action_failed',
             `plan kept failing (4 attempts): boom ${HOSTILE}`,
-            `The planner could not finish: plan kept failing (4 attempts): boom ${HOSTILE}`,
+            `The planning model couldn’t finish. plan kept failing (4 attempts): boom ${HOSTILE}`,
             false,
           ],
         ] as const) {
           const card = mount(failed(kind, why));
           expect(card.el.querySelector('.gv-why')?.textContent, kind).toContain(said);
-          expect(buttons(card.el).includes('Planner settings'), kind).toBe(settings);
+          expect(buttons(card.el).includes('Open Settings > Planning'), kind).toBe(settings);
           expect(card.el.querySelector('img')).toBeNull();
           card.destroy();
         }
@@ -1110,13 +1150,15 @@ describe('question cards by kind (plan FD-21)', () => {
 
       it('without a planner leads with writing the plan, and with Planner settings', () => {
         const card = mount(failed('planner_unavailable', 'no planner is configured'), {}, {}, false);
-        expect(card.el.querySelector('.gv-why')?.textContent).toContain('No planner is ready on this computer.');
-        expect(buttons(card.el)).toEqual(['Write the plan myself', 'Planner settings']);
-        expect(buttonNamed(card.el, 'Write the plan myself').classList.contains('btn-primary')).toBe(true);
-        buttonNamed(card.el, 'Write the plan myself').click();
+        expect(card.el.querySelector('.gv-why')?.textContent).toContain(
+          'No planning model is set up on this computer.',
+        );
+        expect(buttons(card.el)).toEqual(['Write plan…', 'Open Settings > Planning']);
+        expect(buttonNamed(card.el, 'Write plan…').classList.contains('btn-primary')).toBe(true);
+        buttonNamed(card.el, 'Write plan…').click();
         // A goal without a plan gets its first plan, not a "revision" of nothing.
         expect(ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: GOAL, mode: 'first' });
-        buttonNamed(card.el, 'Planner settings').click();
+        buttonNamed(card.el, 'Open Settings > Planning').click();
         expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'planner', drawer: null });
         card.destroy();
       });
@@ -1125,8 +1167,8 @@ describe('question cards by kind (plan FD-21)', () => {
         const card = mount(
           makeEscalation({ kind: 'planner_unavailable', goal_id: GOAL, details: { why: 'no planner is configured' } }),
         );
-        expect(buttonNamed(card.el, 'Rework the task')).toBeTruthy();
-        expect(card.el.textContent).not.toContain('Friday could not plan this goal.');
+        expect(buttonNamed(card.el, 'Request changes')).toBeTruthy();
+        expect(card.el.textContent).not.toContain('Friday couldn’t plan this goal.');
         card.destroy();
       });
     });
@@ -1148,34 +1190,34 @@ describe('question cards by kind (plan FD-21)', () => {
           const card = mount(failing(), {}, { [`POST /tasks/${TASK}/rework`]: { task: {} } }, planner, {
             goals: [makeGoal({ goal_id: GOAL, mode })],
           });
-          expect(rowButtons(card.el), `planner ${planner}`).toEqual(['Rework the task', 'Cancel task']);
+          expect(rowButtons(card.el), `planner ${planner}`).toEqual(['Request changes', 'Cancel task']);
           expect(card.el.querySelector('textarea')).toBeNull();
-          expect(card.el.textContent).not.toContain('Revise with a note');
-          expect(card.el.textContent).not.toContain('Write a revision');
-          expect(card.el.textContent).not.toContain('No planner is ready');
+          expect(card.el.textContent).not.toContain('Revise plan');
+          expect(card.el.textContent).not.toContain('Edit plan');
+          expect(card.el.textContent).not.toContain('Planning isn’t available');
           card.destroy();
         }
         const card = mount(failing(), {}, { [`POST /tasks/${TASK}/rework`]: { task: {} } }, true, {
           goals: [makeGoal({ goal_id: GOAL, mode })],
         });
         arm(card.el);
-        buttonNamed(card.el, 'Rework the task').click();
+        buttonNamed(card.el, 'Request changes').click();
         await flush();
         expect(ctx.transport.to('POST', `/tasks/${TASK}/rework`)).toHaveLength(1);
         // Nothing was answered, so nothing asked for a plan; and no word of a new plan version.
         expect(answers(ctx)).toEqual([]);
-        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Sent back for rework');
+        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Changes requested');
         expect(card.el.textContent).not.toMatch(/new version of the plan/i);
         card.destroy();
       });
 
       it('keeps Revise with a note for the same question of a planned goal', () => {
         const card = mount(failing(), {}, {}, true, { goals: [makeGoal({ goal_id: GOAL, mode: 'plan' })] });
-        expect(rowButtons(card.el)).toEqual(['Revise with a note', 'Rework the task', 'Cancel task']);
+        expect(rowButtons(card.el)).toEqual(['Revise plan', 'Request changes', 'Cancel task']);
         card.destroy();
         // A board that does not list the goal (an older Friday): planned, as before.
         const unknown = mount(failing());
-        expect(rowButtons(unknown.el)[0]).toBe('Revise with a note');
+        expect(rowButtons(unknown.el)[0]).toBe('Revise plan');
         unknown.destroy();
       });
 
@@ -1193,9 +1235,9 @@ describe('question cards by kind (plan FD-21)', () => {
           true,
           { goals: [makeGoal({ goal_id: GOAL, mode: 'do' })] },
         );
-        expect(card.el.textContent).not.toContain('Try again');
-        expect(card.el.textContent).not.toContain('Write the plan myself');
-        expect(rowButtons(card.el)).toEqual(['Planner settings', 'Send answer']);
+        expect(card.el.textContent).not.toContain('Retry');
+        expect(card.el.textContent).not.toContain('Write plan');
+        expect(rowButtons(card.el)).toEqual(['Open Settings > Planning', 'Send answer']);
         card.destroy();
       });
     });
@@ -1207,12 +1249,12 @@ describe('question cards by kind (plan FD-21)', () => {
         { [`POST /tasks/${TASK}/rework`]: { task: {} } },
       );
       arm(card.el);
-      buttonNamed(card.el, 'Rework the task').click();
+      buttonNamed(card.el, 'Request changes').click();
       await flush();
       expect(ctx.transport.to('POST', `/tasks/${TASK}/rework`)).toHaveLength(1);
       card.destroy();
       const p = mount(makeEscalation({ kind: 'planner_unavailable', goal_id: null, task_id: null }));
-      buttonNamed(p.el, 'Planner settings').click();
+      buttonNamed(p.el, 'Open Settings > Planning').click();
       expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'planner', drawer: null });
       p.destroy();
     });
@@ -1258,8 +1300,8 @@ describe('question cards by kind (plan FD-21)', () => {
           host_label: 'Claude Code',
           reset_at: reset(),
           simulated: false,
-          why: 'No fallback is available for this kind of task.',
-          fallback: { kind: 'none', reason: 'No fallback is available for this kind of task.' },
+          why: 'No fallback is available for this type of task.',
+          fallback: { kind: 'none', reason: 'No fallback is available for this type of task.' },
           options: [
             { id: 'choose_worker', label: 'Choose another worker' },
             { id: 'wait', label: 'Wait' },
@@ -1276,17 +1318,17 @@ describe('question cards by kind (plan FD-21)', () => {
       const card = mount(quota());
       const el = card.el;
       expect(el.classList.contains('gv-question-quota')).toBe(true);
-      expect(el.querySelector('.gv-card-title')?.textContent).toBe('A worker reached its quota');
-      expect(row(el)).toEqual(['Choose another worker', 'Wait']);
+      expect(el.querySelector('.gv-card-title')?.textContent).toBe('An agent reached its usage limit');
+      expect(row(el)).toEqual(['Choose another agent', 'Wait']);
       expect(el.querySelector('.gv-question-text')?.textContent).toContain('is back at 3:00 pm');
       // A reason the sentence does not carry is said under it; one it carries is not said twice.
-      expect(el.querySelector('.gv-why')?.textContent).toBe('Why: No fallback is available for this kind of task.');
+      expect(el.querySelector('.gv-why')?.textContent).toBe('Why: No fallback is available for this type of task.');
       const once = mount(quota({ why: 'The work so far is kept.' }));
       expect(once.el.querySelector('.gv-why')).toBeNull();
       once.destroy();
       const hint = el.querySelector<HTMLElement>('.gv-quota-reset');
       expect(hint?.textContent).toBe(
-        'Wait: the task continues by itself when Claude Code is back at 3:00 pm. The work so far is kept either way.',
+        'If you wait, the task continues automatically when Claude Code is available again at 3:00 pm. The changes so far are kept either way.',
       );
       expect(hint?.dataset.known).toBe('true');
       // The options are buttons: not chips to pick and send, not terminal hints, not "Recover…".
@@ -1304,7 +1346,7 @@ describe('question cards by kind (plan FD-21)', () => {
       await flush();
       expect(answers(ctx)).toEqual(['wait']);
       expect(card.el.querySelector('.gv-status')?.textContent).toBe(
-        'Friday waits: the task continues by itself when Claude Code is back at 3:00 pm.',
+        'Friday is waiting. The task continues automatically when Claude Code is available again at 3:00 pm.',
       );
       card.destroy();
     });
@@ -1321,7 +1363,7 @@ describe('question cards by kind (plan FD-21)', () => {
       const card = mount(quota());
       const el = card.el;
       expect(el.querySelector<HTMLElement>('.gv-run-on')?.hidden).toBe(true);
-      buttonNamed(el, 'Choose another worker').click();
+      buttonNamed(el, 'Choose another agent').click();
       // Opening the list answers nothing yet.
       expect(answers(ctx)).toEqual([]);
       const pick = el.querySelector('.gv-run-on') as HTMLElement;
@@ -1334,14 +1376,14 @@ describe('question cards by kind (plan FD-21)', () => {
       expect(pick.querySelector<HTMLElement>('[data-connection="api-anthropic"]')?.dataset.metered).toBe('true');
       expect(pick.textContent).toContain('costs money');
       // Pressed twice, the list stays one list.
-      buttonNamed(el, 'Choose another worker').click();
+      buttonNamed(el, 'Choose another agent').click();
       expect(pick.querySelectorAll('button')).toHaveLength(2);
       arm(el);
       buttonNamed(pick, 'Codex').click();
       await flush();
       expect(answers(ctx)).toEqual(['choose_worker:codex']);
       expect(el.querySelector('.gv-status')?.textContent).toBe(
-        'Friday moves the task to Codex, with the work done so far. It asks again if Codex cannot take it.',
+        'Friday is moving the task to Codex, with the changes made so far. It asks again if Codex can’t run it.',
       );
       // One answer: every decision of the card is off after it.
       buttonNamed(el, 'Wait').click();
@@ -1353,7 +1395,7 @@ describe('question cards by kind (plan FD-21)', () => {
 
     it('a charged worker is chosen only by pressing its own button', async () => {
       const card = mount(quota({ workers: [paid] }));
-      buttonNamed(card.el, 'Choose another worker').click();
+      buttonNamed(card.el, 'Choose another agent').click();
       expect(answers(ctx)).toEqual([]);
       arm(card.el);
       buttonNamed(card.el, 'Anthropic API · Claude Opus 5.5 · Charged per use').click();
@@ -1364,12 +1406,12 @@ describe('question cards by kind (plan FD-21)', () => {
 
     it('says so when no other worker could take it, and can look again', async () => {
       const card = mount(quota({ workers: [] }));
-      buttonNamed(card.el, 'Choose another worker').click();
+      buttonNamed(card.el, 'Choose another agent').click();
       const pick = card.el.querySelector('.gv-run-on') as HTMLElement;
-      expect(pick.textContent).toContain('No other worker could take this task when Friday asked.');
+      expect(pick.textContent).toContain('No other agent could run this task when Friday checked.');
       expect(pick.textContent).not.toContain('Agents');
       arm(card.el);
-      buttonNamed(pick, 'Look again').click();
+      buttonNamed(pick, 'Refresh').click();
       await flush();
       // No connection is named: Friday takes the first that is not charged per use, or asks again.
       expect(answers(ctx)).toEqual(['choose_worker']);
@@ -1386,14 +1428,14 @@ describe('question cards by kind (plan FD-21)', () => {
           details: null,
         }),
       );
-      expect(row(card.el)).toEqual(['Choose another worker', 'Wait']);
+      expect(row(card.el)).toEqual(['Choose another agent', 'Wait']);
       const hint = card.el.querySelector<HTMLElement>('.gv-quota-reset');
       expect(hint?.textContent).toBe(
-        'Wait: the task continues by itself when the worker that ran it is back. The work so far is kept either way.',
+        'If you wait, the task continues automatically when the agent that ran it is available again. The changes so far are kept either way.',
       );
       expect(hint?.dataset.known).toBe('false');
       arm(card.el);
-      buttonNamed(card.el, 'Choose another worker').click();
+      buttonNamed(card.el, 'Choose another agent').click();
       await flush();
       expect(answers(ctx)).toEqual(['Choose another worker']);
       card.destroy();
@@ -1425,9 +1467,9 @@ describe('question cards by kind (plan FD-21)', () => {
       );
       const day = later.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
       expect(card.el.querySelector('.gv-quota-reset')?.textContent).toContain(
-        `when Claude ${HOSTILE} is back at ${day}, 9:30 am.`,
+        `when Claude ${HOSTILE} is available again at ${day}, 9:30 am.`,
       );
-      buttonNamed(card.el, 'Choose another worker').click();
+      buttonNamed(card.el, 'Choose another agent').click();
       expect(card.el.querySelector('img')).toBeNull();
       expect(card.el.querySelector('.gv-run-on button')?.textContent).toBe(
         `Codex ${HOSTILE} · GPT-6.1 Sol · medium effort`,

@@ -70,7 +70,7 @@ describe('first write isolation', () => {
     expect(board.tasks.find((task) => task.task_id === write.task_id)).toMatchObject({
       status: 'READY',
       waits_for: 'worktree',
-      delegation_note: expect.stringContaining('first Git version'),
+      delegation_note: expect.stringContaining('“Initialize Git repository”'),
     });
     expect(td.daemon.state.q.runs(write.task_id)).toEqual([]);
     await op.post(op.projectPath(`/tasks/${read.task_id}/assign`), { agent_key: 'mixed-worker' });

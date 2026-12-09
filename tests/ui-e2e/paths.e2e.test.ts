@@ -40,8 +40,8 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       // A goal created to be planned by hand, whose editor is closed before any plan is written.
       await page.locator('.dk-dock').getByRole('button', { name: 'New goal' }).click();
       await page.getByLabel('Request').fill('Write the onboarding guide');
-      await page.getByRole('button', { name: 'Write the plan myself' }).click();
-      const editor = page.locator('.sh-modal', { hasText: 'Write the plan' });
+      await page.getByRole('button', { name: 'Write plan' }).click();
+      const editor = page.locator('.sh-modal', { hasText: 'Write plan' });
       await editor.waitFor({ timeout: 5000 });
       await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
       await editor.waitFor({ state: 'hidden', timeout: 5000 });
@@ -58,8 +58,8 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       await page.locator('details.pn-json-tools > summary').click();
       await page.getByRole('button', { name: 'Import JSON' }).click();
       await page.locator('.pn-json-box textarea').fill(PLAN);
-      await page.getByRole('button', { name: 'Load this JSON' }).click();
-      await page.getByRole('button', { name: 'Propose the plan' }).click();
+      await page.getByRole('button', { name: 'Load JSON' }).click();
+      await page.getByRole('button', { name: 'Propose plan' }).click();
       await page.locator('.nd-planbar').waitFor({ timeout: 15_000 });
       await expect.poll(() => card.locator('[data-action="write-plan"]').count()).toBe(0);
 
@@ -67,11 +67,11 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       await op.post(op.projectPath('/goals'), { request: 'Tidy the release checklist', plan: false });
       await page.locator('.nd-goal', { hasText: 'Tidy the release checklist' }).first().waitFor({ timeout: 15_000 });
       await page.keyboard.press('Control+k');
-      await page.keyboard.type('Write the plan');
-      const entry = page.getByText('Write the plan: Tidy the release checklist', { exact: false }).first();
+      await page.keyboard.type('Write plan');
+      const entry = page.getByText('Write plan: Tidy the release checklist', { exact: false }).first();
       await entry.waitFor({ timeout: 5000 });
       await entry.click();
-      await page.locator('.sh-modal', { hasText: 'Write the plan' }).waitFor({ timeout: 5000 });
+      await page.locator('.sh-modal', { hasText: 'Write plan' }).waitFor({ timeout: 5000 });
       await rig.shot('paths-plan-from-palette');
       expect(rig.problems).toEqual([]);
     } finally {
@@ -129,11 +129,11 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       const card = page.locator('.nd-task', { hasText: 'Tidy the guide' }).first();
       await card.waitFor({ timeout: 15_000 });
       await card.hover();
-      // The card's button is "Check" and the dialog "Check the task" (a person's words).
-      await card.getByRole('button', { name: 'Check', exact: true }).click();
-      const dialog = page.locator('.sh-modal', { hasText: 'Check the task' });
+      // The card's button and the dialog are both "Review changes".
+      await card.getByRole('button', { name: 'Review changes', exact: true }).click();
+      const dialog = page.locator('.sh-modal', { hasText: 'Review changes' });
       await dialog.waitFor({ timeout: 5000 });
-      await dialog.getByRole('button', { name: 'Open the diff' }).click();
+      await dialog.getByRole('button', { name: 'View diff' }).click();
 
       // The dialog gave way: the drawer takes the pointer, and its Back button returns.
       await dialog.waitFor({ state: 'hidden', timeout: 5000 });
@@ -142,7 +142,7 @@ describe.skipIf(!E2E)('paths off the happy path', () => {
       expect(await drawer.locator('.dr-eof').count()).toBeGreaterThan(0);
       await rig.shot('paths-diff-from-verify');
       // A click only lands on an element nothing covers (Playwright checks the hit target).
-      await drawer.getByRole('button', { name: 'Back to the checks' }).click();
+      await drawer.getByRole('button', { name: 'Back to review' }).click();
       await dialog.waitFor({ timeout: 5000 });
       expect(rig.problems).toEqual([]);
     } finally {

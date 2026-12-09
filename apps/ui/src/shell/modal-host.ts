@@ -112,7 +112,7 @@ export function mountModalHost(ctx: AppContext, layers: LayerStack): ModalHost {
     } catch (e) {
       removeLayer();
       backdrop.remove();
-      ctx.toast({ kind: 'error', text: 'This panel could not open', detail: cleanText((e as Error)?.message ?? '') });
+      ctx.toast({ kind: 'error', text: 'Couldn’t open this dialog.', detail: cleanText((e as Error)?.message ?? '') });
       closeModal(ctx);
       return;
     }

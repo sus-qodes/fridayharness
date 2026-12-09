@@ -17,10 +17,10 @@
  *   that only waits to be checked has no Stop: nothing of it runs (2026-12-06).
  * - An answered **question** whose checks found nothing shows no checks at all: it changed nothing.
  * - A **queued** message says so, with Cancel. A message that **failed** or was **stopped** says so
- *   in plain words, with "Try again", which sends the same text the same way as a new message.
+ *   in plain words, with "Retry", which sends the same text the same way as a new message.
  * - A switch of worker after a used-up quota is one line, derived from the attempt that took over.
  * - The **decisions** of a turn are the existing cards, found by id (`decisions.ts`).
- * - A message whose goal is on the board offers **Show on canvas**: the Canvas, with its task selected.
+ * - A message whose goal is on the board offers **Show on Canvas**: the Canvas, with its task selected.
  *
  * Rows are kept by turn id. A row is built again only when its turn changed, and then its open
  * folds and its focused button are kept; the decision cards are never rebuilt with it.
@@ -41,6 +41,7 @@ import { onCanvas, showOnCanvas } from './links.js';
 import type { ChatState } from './model.js';
 import {
   agentName,
+  asSentence,
   attemptLine,
   authorWords,
   changedWords,
@@ -140,7 +141,7 @@ export function liveOf(
 
 export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeline {
   const noteText = h('span', { class: 'ch-note-text' });
-  const noteRetry = button('Try again', () => opts.onRetryRead(), { class: 'btn btn-ghost ch-retry' });
+  const noteRetry = button('Retry', () => opts.onRetryRead(), { class: 'btn btn-ghost ch-retry' });
   const note = h('div', { class: 'ch-note', hidden: true }, noteText, noteRetry);
   const list = h('ol', { class: 'ch-turns', aria: { label: 'Messages' } });
   const el = h('div', { class: ['ch-timeline', 'scroll'], tabIndex: -1 }, note, list);
@@ -206,9 +207,9 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
           : null,
         // The same work as the board shows it: its card, with who has it and what it depends on.
         goalId && onBoard
-          ? button('Show on canvas', () => showOnCanvas(ctx, { goalId, taskId: turn.task_id }), {
+          ? button('Show on Canvas', () => showOnCanvas(ctx, { goalId, taskId: turn.task_id }), {
               class: 'ch-link ch-show-canvas',
-              title: 'Show this work on the Canvas, with its task selected',
+              title: 'Show this on the Canvas with its task selected',
               dataset: { act: 'canvas' },
             })
           : null,
@@ -218,7 +219,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
   }
 
   function replyView(reply: ConversationTurn, message: ConversationTurn | null): HTMLElement {
-    const who = authorWords(reply);
+    const who = authorWords(reply, ctx.store.select('board'));
     const body = prose(reply.text);
     linkFiles(body, { root: root(), workspace: message?.work?.workspace?.path ?? null }, openFile);
     // Only an answer describes something that could then be done: under the reply of a Do the
@@ -264,7 +265,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
         h(
           'dl',
           { class: 'ch-space' },
-          h('dt', null, space.isolated ? 'Works in its own copy of the project' : 'Works in the project folder'),
+          h('dt', null, space.isolated ? 'Runs in a worktree' : 'Runs in the project folder'),
           space.branch
             ? h('dd', null, icon('branch', 12), h('span', { class: 'mono' }, truncate(visible(space.branch), 120)))
             : null,
@@ -284,7 +285,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
         h(
           'ul',
           { class: 'ch-attempts' },
-          work.attempts.map((a) => h('li', null, attemptLine(a))),
+          work.attempts.map((a) => h('li', null, attemptLine(a, ctx.store.select('board')))),
         ),
       );
     }
@@ -327,7 +328,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
                 taskId
                   ? button(visible(path), () => openDrawer(ctx, { kind: 'diff', id: taskId, path }), {
                       class: 'ch-file',
-                      title: 'See what changed in this file',
+                      title: 'View changes in this file',
                     })
                   : h('span', { class: 'mono' }, visible(path)),
               ),
@@ -364,7 +365,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
     setText(
       live.touched,
       files.length
-        ? `Changed lately: ${files
+        ? `Recently changed: ${files
             .slice(0, TOUCHED_SHOWN)
             .map((f) => truncate(visible(cleanText(f.path)), 80))
             .join(', ')}${files.length > TOUCHED_SHOWN ? `, and ${files.length - TOUCHED_SHOWN} more` : ''}`
@@ -388,7 +389,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
       : null;
     return h(
       'section',
-      { class: 'ch-work ch-work-running', dataset: { tone: words.tone }, aria: { label: 'The work on this message' } },
+      { class: 'ch-work ch-work-running', dataset: { tone: words.tone }, aria: { label: 'Task details' } },
       h(
         'div',
         { class: 'ch-work-head' },
@@ -436,7 +437,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
     else if (message && message.status !== 'running' && message.status !== 'queued' && message.work) {
       const facts = workFacts(row, message, message.work, quietAnswer(message));
       if (facts.length) {
-        parts.push(h('section', { class: 'ch-work', aria: { label: 'The work on this message' } }, facts));
+        parts.push(h('section', { class: 'ch-work', aria: { label: 'Task details' } }, facts));
       }
     }
     if (message && (message.status === 'failed' || message.status === 'cancelled')) {
@@ -445,7 +446,7 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
           'div',
           { class: 'ch-ended', dataset: { status: message.status } },
           h('span', { class: 'ch-ended-text' }, endedWords(message)),
-          act('Try again', 'retry', () => opts.onRetry(message), 'btn ch-try-again'),
+          act('Retry', 'retry', () => opts.onRetry(message), 'btn ch-try-again'),
         ),
       );
     }
@@ -521,9 +522,9 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
       setText(
         noteText,
         state.detailError
-          ? `This conversation could not be read: ${state.detailError}.${detail ? ' What you see may be out of date.' : ''}`
+          ? `Couldn’t load this chat. ${asSentence(state.detailError)}${detail ? ' What you see may be out of date.' : ''}`
           : reading
-            ? 'Opening the conversation…'
+            ? 'Loading chat…'
             : '',
       );
       renderTurns(detail?.turns ?? []);

@@ -195,7 +195,7 @@ export class AgentProfiles {
   save(profile: AgentProfile): void {
     const rest = this.list().filter((p) => p.agent_key !== profile.agent_key);
     if (rest.length >= MAX_PROFILES)
-      throw new FridayError('invalid_request', `at most ${MAX_PROFILES} agents are remembered`);
+      throw new FridayError('invalid_request', `At most ${MAX_PROFILES} agents are remembered.`);
     this.#write([...rest, profile]);
   }
 

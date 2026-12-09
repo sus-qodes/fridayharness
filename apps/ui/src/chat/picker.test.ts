@@ -88,9 +88,9 @@ describe('the Chat: who answers the next message', () => {
     await t.openPick();
     expect(t.ctx.transport.to('GET', '/agent-hosts')).toHaveLength(1);
     expect(t.agentOptions()).toEqual([
-      ['', 'Friday picks'],
-      // Connected now; the agent that is not at a session is not offered.
-      ['codex-1', 'codex-1 · Codex'],
+      ['', 'Auto'],
+      // Connected now, by its product name; the agent that is not at a session is not offered.
+      ['codex-1', 'Codex'],
       // What Friday starts by itself: the pick names the tool, never an agent that does not exist yet.
       ['claude-code', 'Claude Code (Friday starts it)'],
       ['codex', 'Codex (Friday starts it)'],
@@ -115,7 +115,7 @@ describe('the Chat: who answers the next message', () => {
       pick: { agent: 'codex', model: null, effort: null },
     });
     // After the send it is Friday's pick again.
-    expect(t.q('.ch-pick-label')?.textContent).toBe('Friday picks');
+    expect(t.q('.ch-pick-label')?.textContent).toBe('Auto');
   });
 
   it('offers only what is ready on this computer: found, supported, signed in without a charged key', async () => {
@@ -139,7 +139,7 @@ describe('the Chat: who answers the next message', () => {
     });
     await t.openPick();
     expect(t.agentOptions()).toEqual([
-      ['', 'Friday picks'],
+      ['', 'Auto'],
       ['antigravity', 'Antigravity (Friday starts it)'],
     ]);
   });
@@ -160,8 +160,8 @@ describe('the Chat: who answers the next message', () => {
     });
     await t.openPick();
     expect(t.agentOptions()).toEqual([
-      ['', 'Friday picks'],
-      ['codex-1', 'codex-1 · Codex'],
+      ['', 'Auto'],
+      ['codex-1', 'Codex'],
     ]);
     fail = false;
     // Closed and opened again: the tools are read now.

@@ -4,7 +4,7 @@
  * "Allow for this task" lets an agent do the same thing again without asking, until the task ends.
  * Once given, such an allowance was nowhere in the app: seeing it, or taking it back, was a
  * terminal command. The task inspector lists the ones still in force (for this task, or for the
- * current attempt), each as the act it allows and exactly what, with **Take back**, which revokes it
+ * current attempt), each as the act it allows and exactly what, with **Revoke**, which revokes it
  * (`POST approvals/:aid/revoke`): the agent asks again the next time.
  */
 import type { ApprovalRow } from '@friday/protocol';
@@ -27,7 +27,7 @@ export function standingGrants(rows: readonly ApprovalRow[], now: number): Appro
 /** How long an allowance holds, in words. */
 export function grantReach(a: Pick<ApprovalRow, 'reuse' | 'expires_at'>, now: number): string {
   const reach = a.reuse === 'task' ? 'until the task ends' : 'for the current attempt';
-  return a.expires_at ? `${reach} (lapses ${timeUntil(a.expires_at, now)})` : reach;
+  return a.expires_at ? `${reach} (expires ${timeUntil(a.expires_at, now)})` : reach;
 }
 
 /**
@@ -59,14 +59,14 @@ export function taskGrants(
             { class: 'dr-grant-list' },
             rows.map((a) => {
               const back = button(
-                'Take back',
+                'Revoke',
                 () => {
                   back.disabled = true;
                   void ctx
                     .act(
-                      'Take the allowance back',
-                      () => ctx.api.revoke(a.approval_id, 'taken back in the task inspector'),
-                      'Taken back: the agent asks again next time',
+                      'Couldn’t revoke the approval',
+                      () => ctx.api.revoke(a.approval_id, 'revoked in the task inspector'),
+                      'Approval revoked. The agent asks again next time.',
                     )
                     .then((r) => {
                       if (gone) return;
@@ -74,7 +74,7 @@ export function taskGrants(
                       if (r) void load();
                     });
                 },
-                { class: 'btn btn-ghost', ariaLabel: `Take back: ${capabilityWords(a.capability)}` },
+                { class: 'btn btn-ghost', ariaLabel: `Revoke approval for “${capabilityWords(a.capability)}”` },
               );
               return h(
                 'li',

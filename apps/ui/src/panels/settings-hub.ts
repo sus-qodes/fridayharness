@@ -42,6 +42,7 @@ import {
   restartBlocked,
   segmented,
   select,
+  sentence,
   Teardown,
 } from './common.js';
 import { copyFilesCard } from './copy-files.js';
@@ -80,14 +81,14 @@ export const HUB_PAGES: HubPageDef[] = [
     group: 'General',
     icon: 'palette',
     title: 'Appearance',
-    subtitle: 'What Friday wears, how much moves on screen, and when the Notch folds away.',
+    subtitle: 'Friday’s outfit, how much moves on screen, and when the Notch collapses and hides.',
   },
   {
     id: 'notifications',
     group: 'General',
     icon: 'bell',
     title: 'Notifications',
-    subtitle: 'When Friday tells you that something waits for you.',
+    subtitle: 'When Friday notifies you that something needs your input.',
   },
   {
     id: 'sound',
@@ -102,29 +103,29 @@ export const HUB_PAGES: HubPageDef[] = [
     id: 'planner',
     group: 'Planning and agents',
     icon: 'brain',
-    title: 'Planner',
-    subtitle: 'Who writes the plans, on which model, what it may spend, and whether plans wait for you.',
+    title: 'Planning',
+    subtitle: 'The planning provider and model, the spending limit, and whether plans need your approval.',
   },
   {
     id: 'routing',
     group: 'Planning and agents',
     icon: 'compass',
     title: 'Models',
-    subtitle: 'Which model does the work: let Friday choose, or pick one.',
+    subtitle: 'Which model runs each task. Let Friday choose, or pick one.',
   },
   {
     id: 'checks',
     group: 'Planning and agents',
     icon: 'check',
     title: 'Checks',
-    subtitle: 'What Friday runs to check an agent’s work, and whether it runs on its own.',
+    subtitle: 'The checks Friday runs on an agent’s changes, and whether they run automatically.',
   },
   {
     id: 'policy',
     group: 'Planning and agents',
     icon: 'shield',
     title: 'Permissions',
-    subtitle: 'What agents may do without asking, and the project settings this computer trusts.',
+    subtitle: 'What agents may do without asking, and the project settings allowed on this computer.',
   },
 
   // System & Desktop
@@ -132,8 +133,8 @@ export const HUB_PAGES: HubPageDef[] = [
     id: 'friday',
     group: 'This computer',
     icon: 'terminal',
-    title: 'Friday',
-    subtitle: 'The folders Friday keeps for tasks, and restarting or stopping Friday.',
+    title: 'System',
+    subtitle: 'The worktrees Friday keeps for tasks, and restarting or stopping Friday.',
   },
   {
     id: 'desktop',
@@ -147,7 +148,7 @@ export const HUB_PAGES: HubPageDef[] = [
     group: 'This computer',
     icon: 'info',
     title: 'About',
-    subtitle: 'Versions, the project’s folder, and the address Friday answers on.',
+    subtitle: 'Versions, the project folder, and the address Friday listens on.',
   },
 ];
 
@@ -172,7 +173,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
     { class: 'hub-brand' },
     brandCanvasWrap,
     h('span', { class: 'hub-brand-text' }, 'Friday'),
-    h('span', { class: 'hub-brand-badge' }, 'Studio'),
+    h('span', { class: 'hub-brand-badge' }, 'Settings'),
   );
   side.append(brand);
 
@@ -210,7 +211,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
       statusDot.style.background = 'var(--hub-green)';
       statusDot.style.color = 'var(--hub-green)';
       statusText.textContent = 'Friday is running';
-      statusLine.title = port ? `Friday answers on ${port}` : '';
+      statusLine.title = port ? `Friday listens on ${port}` : '';
     } else if (sys.connection === 'reconnecting') {
       statusDot.style.background = 'var(--hub-amber)';
       statusDot.style.color = 'var(--hub-amber)';
@@ -364,7 +365,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
     const motionSegmented = segmented<Prefs['motion']>(
       'Reduced motion',
       [
-        { value: 'system', label: 'As the system' },
+        { value: 'system', label: 'System' },
         { value: 'reduce', label: 'On' },
         { value: 'full', label: 'Off' },
       ],
@@ -380,11 +381,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
           'div',
           { class: 'text' },
           h('span', { class: 'title' }, 'Reduce motion'),
-          h(
-            'span',
-            { class: 'detail' },
-            'Fewer things move on screen. “As the system” follows the setting of Windows.',
-          ),
+          h('span', { class: 'detail' }, 'Fewer things move on screen. “System” follows the Windows setting.'),
         ),
         motionSegmented,
       ),
@@ -426,16 +423,16 @@ export function mountSettingsHub(ctx: AppContext): Component {
     });
 
     cardNotch.append(
-      h('div', { class: 'hub-card-title' }, 'The Notch'),
-      note('The Notch is the small Friday at the top of your screen that shows what is happening.'),
+      h('div', { class: 'hub-card-title' }, 'Notch'),
+      note('The Notch is the small Friday at the top of your screen that shows what’s happening.'),
       h(
         'div',
         { class: 'hub-row' },
         h(
           'div',
           { class: 'text' },
-          h('span', { class: 'title' }, 'Fold an open card after'),
-          h('span', { class: 'detail' }, 'Seconds before a card you opened folds back (1 to 120).'),
+          h('span', { class: 'title' }, 'Collapse an open card after'),
+          h('span', { class: 'detail' }, 'Seconds before a card you opened collapses (1 to 120).'),
         ),
         collapseInput,
       ),
@@ -447,7 +444,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
           'div',
           { class: 'text' },
           h('span', { class: 'title' }, 'Hide the Notch after'),
-          h('span', { class: 'detail' }, 'Seconds with nothing happening before it hides at the top edge (5 to 600).'),
+          h('span', { class: 'detail' }, 'Seconds of inactivity before it hides at the top edge (5 to 600).'),
         ),
         hideInput,
       ),
@@ -489,12 +486,12 @@ export function mountSettingsHub(ctx: AppContext): Component {
         setPrefs({ notifications: false });
         notifyState.textContent =
           result === 'unsupported'
-            ? 'This environment does not support notifications.'
+            ? 'Notifications aren’t supported here.'
             : result === 'denied'
               ? nativeNotify
-                ? 'Windows refused notifications for Friday; allow them in Windows Settings → System → Notifications, then turn this on again.'
-                : 'The browser refused notifications for this page; allow them in its site settings, then turn this on again.'
-              : 'Notifications were not allowed; turn this on again to be asked once more.';
+                ? 'Windows blocked notifications for Friday. Allow them in Windows Settings > System > Notifications, then turn this on again.'
+                : 'The browser blocked notifications for this page. Allow them in its site settings, then turn this on again.'
+              : 'Notifications weren’t allowed. Turn this on again to be asked once more.';
       }
     }
 
@@ -506,12 +503,8 @@ export function mountSettingsHub(ctx: AppContext): Component {
         h(
           'div',
           { class: 'text' },
-          h('span', { class: 'title' }, 'Tell me when something waits'),
-          h(
-            'span',
-            { class: 'detail' },
-            'An approval, a question, a plan to review, an agent that is blocked, or a failure.',
-          ),
+          h('span', { class: 'title' }, 'Notify me when something needs input'),
+          h('span', { class: 'detail' }, 'An approval, a question, a plan to review, a blocked agent, or a failure.'),
         ),
         notifyBox,
       ),
@@ -519,7 +512,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
 
     if (desktop) {
       const shell = desktop;
-      const testBtn = button([icon('bell', 14), 'Send a test notification'], () => void testNotification(), {
+      const testBtn = button([icon('bell', 14), 'Send test notification'], () => void testNotification(), {
         class: 'hub-btn',
       });
       const testState = h('div', { class: 'detail', style: { marginTop: '4px' } });
@@ -527,15 +520,15 @@ export function mountSettingsHub(ctx: AppContext): Component {
       async function testNotification() {
         testBtn.disabled = true;
         testState.textContent = '';
-        const taken = await ctx.act('Send a test notification', () => shell.testNotification());
+        const taken = await ctx.act('Couldn’t send the test notification', () => shell.testNotification());
         if (td.done) return;
         testBtn.disabled = false;
         if (taken === true) {
           testState.textContent =
-            'Friday handed a test notification to Windows. If none appeared, Windows is holding Friday’s notifications back: Do Not Disturb, Focus, or the app’s own setting (Windows Settings → System → Notifications).';
+            'Friday sent a test notification to Windows. If none appeared, Windows is blocking Friday’s notifications. Check Do Not Disturb, Focus, and the app’s own setting (Windows Settings > System > Notifications).';
         } else if (taken === false) {
           testState.textContent =
-            'Friday could not prepare the notification, so Windows was not asked. Restart the desktop app and send another test.';
+            'Friday couldn’t prepare the notification, so Windows wasn’t asked. Restart the desktop app and send another test.';
         }
       }
 
@@ -547,8 +540,8 @@ export function mountSettingsHub(ctx: AppContext): Component {
           h(
             'div',
             { class: 'text' },
-            h('span', { class: 'title' }, 'Try it'),
-            h('span', { class: 'detail' }, 'Sends one now, to see that Windows shows Friday’s notifications.'),
+            h('span', { class: 'title' }, 'Test notification'),
+            h('span', { class: 'detail' }, 'Sends one now to check that Windows shows Friday’s notifications.'),
             testState,
           ),
           testBtn,
@@ -576,7 +569,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
     });
 
     const testChimeBtn = button(
-      [icon('sound', 14), 'Play a sound'],
+      [icon('sound', 14), 'Play sound'],
       () => {
         playSound('approval', { force: true });
       },
@@ -595,7 +588,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
           h(
             'span',
             { class: 'detail' },
-            'A short sound when work finishes, when an approval or a question waits, and from Friday itself.',
+            'A short sound when work finishes, when an approval or a question needs your input, and from Friday itself.',
           ),
         ),
         checkbox('Play sounds', !prefs().muted, (on) => setPrefs({ muted: !on })),
@@ -619,8 +612,8 @@ export function mountSettingsHub(ctx: AppContext): Component {
         h(
           'div',
           { class: 'text' },
-          h('span', { class: 'title' }, 'Try it'),
-          h('span', { class: 'detail' }, 'Plays the sound of an approval waiting for you.'),
+          h('span', { class: 'title' }, 'Test sound'),
+          h('span', { class: 'detail' }, 'Plays the sound of an approval that needs your input.'),
         ),
         testChimeBtn,
       ),
@@ -636,17 +629,12 @@ export function mountSettingsHub(ctx: AppContext): Component {
     const st = plannerState(brain);
 
     cardStatus.append(
-      h('div', { class: 'hub-card-title' }, 'The planner'),
+      h('div', { class: 'hub-card-title' }, 'Planning'),
       h(
         'div',
         { class: 'hub-row' },
-        h(
-          'div',
-          { class: 'text' },
-          h('span', { class: 'title' }, 'Can Friday write plans?'),
-          h('span', { class: 'detail' }, st.text),
-        ),
-        badge(st.ready ? 'ready' : 'not ready', st.ready ? 'good' : 'warn'),
+        h('div', { class: 'text' }, h('span', { class: 'title' }, 'Status'), h('span', { class: 'detail' }, st.text)),
+        badge(st.ready ? 'Ready' : 'Not ready', st.ready ? 'good' : 'warn'),
       ),
     );
 
@@ -705,10 +693,10 @@ export function mountSettingsHub(ctx: AppContext): Component {
     // The desktop app does the first two steps with its own dialogs: the key goes into Windows'
     // password prompt and only the provider's name passes through the page (FD-26).
     const native = ctx.platform.desktop ?? null;
-    const keyBtn = button([icon('shield', 14), 'Store the key…'], () => void storeKey(), { class: 'hub-btn' });
+    const keyBtn = button([icon('shield', 14), 'Store key…'], () => void storeKey(), { class: 'hub-btn' });
     const spendBtn = button('', () => void allowSpending(), { class: 'hub-btn' });
     // The project's part (2026-11-17): it was a line to write into config.yaml by hand.
-    const projectBtn = button('Allow it for this project…', () => void allowForProject(), { class: 'hub-btn' });
+    const projectBtn = button('Allow for this project…', () => void allowForProject(), { class: 'hub-btn' });
     /** Whether the project allows planning with a key: config.yaml as it is now, or as Friday started with it. */
     const projectAllows = () =>
       !!brain?.allow_remote ||
@@ -718,22 +706,22 @@ export function mountSettingsHub(ctx: AppContext): Component {
         title: 'Allow planning with an Anthropic key in this project?',
         body: [
           'To plan, Friday sends the goal and a summary of the project to Anthropic, with the key stored on this computer.',
-          'Whether a project allows that is the project’s own setting, in .friday/config.yaml, which your team shares. Turning it on changes that file: commit it to share it. Each person still stores their own key and allows the spending on their own computer.',
+          'Whether a project allows that is a project setting in .friday/config.yaml, which your team shares. Turning it on changes that file. Commit the file to share the change. Each person still stores their own key and allows the spending on their own computer.',
         ],
-        confirmLabel: 'Allow it for this project',
+        confirmLabel: 'Allow for this project',
       });
       if (!ok) return;
       projectBtn.disabled = true;
       const set = await ctx.act(
-        'Allow planning with a key',
+        'Couldn’t allow planning with a key',
         () => ctx.api.editSettings({ 'providers.anthropic.allow_remote': true }),
-        'The project allows it: Friday reads that when it restarts',
+        'The project now allows it. Friday applies this when it restarts.',
       );
       if (set && native && !restartBlocked(ctx)) {
         await ctx.act(
-          'Restart Friday',
+          'Couldn’t restart Friday',
           () => native.restart(),
-          (done) => (done ? 'Friday restarts with the new setting' : ''),
+          (done) => (done ? 'Restarting Friday with the new setting…' : ''),
         );
       }
       if (!td.done) {
@@ -747,9 +735,9 @@ export function mountSettingsHub(ctx: AppContext): Component {
     async function storeKey() {
       if (!native) return;
       keyBtn.disabled = true;
-      const done = await ctx.act('Store the provider key', () => native.storeKey('anthropic'));
+      const done = await ctx.act('Couldn’t store the key', () => native.storeKey('anthropic'));
       if (done) {
-        ctx.toast({ kind: 'success', text: 'The key is stored' });
+        ctx.toast({ kind: 'success', text: 'Key stored' });
         ctx.refresh();
       }
       if (!td.done) keyBtn.disabled = false;
@@ -760,9 +748,9 @@ export function mountSettingsHub(ctx: AppContext): Component {
       const amount = budget;
       // The provider the planner runs: the shell approves Anthropic when none is named.
       const provider = brain?.provider === 'claude-code' ? 'claude-code' : undefined;
-      const done = await ctx.act('Allow planning to spend', () => native.allowSpending(amount, provider));
+      const done = await ctx.act('Couldn’t set the spending limit', () => native.allowSpending(amount, provider));
       if (done) {
-        ctx.toast({ kind: 'success', text: `Planning may spend up to ${usd(amount)} a day on this computer` });
+        ctx.toast({ kind: 'success', text: `Planning can spend up to ${usd(amount)} a day on this computer.` });
         ctx.refresh();
       }
       if (!td.done) spendBtn.disabled = false;
@@ -787,9 +775,9 @@ export function mountSettingsHub(ctx: AppContext): Component {
       h('div', { class: 'hub-card-title' }, 'Plan with an Anthropic API key'),
       note(
         local
-          ? 'The planner runs on this computer, with no key and no spending limit. To make it ready, run this in a terminal in the project folder:'
+          ? 'The planning model runs on this computer, with no key and no spending limit. To get it ready, run this in a terminal in the project folder:'
           : native
-            ? 'You can always write plans yourself. To let Friday plan with your own Anthropic key, take the steps below; each button does one of them.'
+            ? 'You can always write plans yourself. To let Friday plan with your own Anthropic key, follow the steps below. Each button does one of them.'
             : 'You can always write plans yourself. To let Friday plan with your own Anthropic key, run these in a terminal in the project folder:',
       ),
       local ? null : field('Daily spending limit (USD)', budgetInput).el,
@@ -835,10 +823,10 @@ export function mountSettingsHub(ctx: AppContext): Component {
         const picker = h('div', null, note('Loading compatible models…'));
         const native = ctx.platform.desktop;
         brainCard.append(
-          h('h3', null, 'Friday’s brain'),
+          h('h3', null, 'Planning model'),
           note(
             choice.source === 'pc'
-              ? 'Using this PC’s preference'
+              ? 'Using this computer’s preference'
               : choice.source === 'personal'
                 ? 'Using your personal preference'
                 : 'Using the project default',
@@ -846,7 +834,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
           picker,
         );
         const restart = button('Restart Friday', () => {
-          if (native && !restartBlocked(ctx)) void ctx.act('Restart Friday', () => native.restart());
+          if (native && !restartBlocked(ctx)) void ctx.act('Couldn’t restart Friday', () => native.restart());
         });
         if (native && choice.restart_required) brainCard.append(restart);
         void ctx.api
@@ -859,10 +847,12 @@ export function mountSettingsHub(ctx: AppContext): Component {
                 models,
                 choice.saved,
                 async (selected) => {
-                  const saved = await ctx.act('Save brain choice', () => ctx.api.saveBrainChoice(selected));
+                  const saved = await ctx.act('Couldn’t save the planning model', () =>
+                    ctx.api.saveBrainChoice(selected),
+                  );
                   if (!saved || life.done) return;
                   if (saved.brain_choice?.restart_required) {
-                    picker.after(note('Brain choice saved. Restart Friday to use it.'));
+                    picker.after(note('Planning model saved. Restart Friday to use it.'));
                     if (native && !restart.isConnected) picker.after(restart);
                   }
                   ctx.refresh();
@@ -872,13 +862,13 @@ export function mountSettingsHub(ctx: AppContext): Component {
             );
           })
           .catch(() => {
-            if (!life.done) replace(picker, note('The model registry could not be loaded.'));
+            if (!life.done) replace(picker, note('Friday couldn’t load the model list.'));
           });
         if (choice.source === 'personal' && choice.saved)
           brainCard.append(
-            button('Use default brain', () => {
+            button('Use default model', () => {
               void ctx
-                .act('Use default brain', () => ctx.api.saveBrainChoice(null))
+                .act('Couldn’t use the default planning model', () => ctx.api.saveBrainChoice(null))
                 .then((saved) => {
                   if (saved && !life.done) ctx.refresh();
                 });
@@ -890,7 +880,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
         cardStatus,
         cardSpending,
         requests ? h('div', { class: 'hub-card' }, requests) : null,
-        h('div', { class: 'hub-card' }, brainCard ? fold('Manage planning connections', {}, choices) : choices),
+        h('div', { class: 'hub-card' }, brainCard ? fold('Manage planning providers', {}, choices) : choices),
         cardApprove,
       ];
       return listed.filter((x): x is HTMLElement => x !== null);
@@ -923,13 +913,13 @@ export function mountSettingsHub(ctx: AppContext): Component {
     const pins = routingPins(ctx, tabTd);
     pins.load();
 
-    card.append(h('div', { class: 'hub-card-title' }, 'Which model does the work'), pins.el);
+    card.append(h('div', { class: 'hub-card-title' }, 'Model for tasks'), pins.el);
     const personal = h(
       'div',
       { class: 'hub-card' },
-      h('div', { class: 'hub-card-title' }, 'Worker routing'),
+      h('div', { class: 'hub-card-title' }, 'Models and agents'),
       note(
-        'For each kind of task: what runs it, and what continues the same task when that reaches its quota. Nothing that is charged per use is chosen for you.',
+        'What runs each type of task, and what continues the same task when the primary reaches its usage limit. Nothing that’s charged per use is chosen for you.',
       ),
     );
     const body = h('div');
@@ -945,14 +935,14 @@ export function mountSettingsHub(ctx: AppContext): Component {
             // reason belongs where the choice was made).
             workerPreferences(workers, catalog.models, async (role, preference) => {
               const saved = await ctx.api.saveWorkerPreference(role, preference);
-              ctx.toast({ kind: 'success', text: 'Worker preference saved' });
+              ctx.toast({ kind: 'success', text: 'Preference saved' });
               if (saved?.workers && !life.done) show(saved.workers);
             }),
           );
         show(result.workers);
       })
       .catch(() => {
-        if (!life.done) replace(body, note('Worker recommendations could not be loaded.'));
+        if (!life.done) replace(body, note('Friday couldn’t load the recommendations.'));
       });
     return [personal, card];
   }
@@ -960,7 +950,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
   // ── 6. Policy & Trust Tab ─────────────────────────────────────────────────
   function renderPolicyTab(): HTMLElement[] {
     const card = h('div', { class: 'hub-card' });
-    const policyBox = h('div', { class: 'text' }, h('span', { class: 'detail' }, 'Reading the project’s settings…'));
+    const policyBox = h('div', { class: 'text' }, h('span', { class: 'detail' }, 'Loading project settings…'));
 
     async function loadPolicy() {
       try {
@@ -972,7 +962,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
         const err = errorOf(e);
         replace(
           policyBox,
-          h('div', { class: 'field-error' }, `The settings could not be read: ${plain(err.message, 300)}`),
+          h('div', { class: 'field-error' }, `Couldn’t load the settings. ${sentence(plain(err.message, 300))}`),
         );
       }
     }
@@ -1005,8 +995,8 @@ export function mountSettingsHub(ctx: AppContext): Component {
             l.trusted === undefined
               ? null
               : l.trusted
-                ? badge('in force', 'good')
-                : button('Trust this one', () => void trustPolicy(p.hash as string, [l]), { class: 'btn' }),
+                ? badge('Allowed', 'good')
+                : button('Allow setting', () => void trustPolicy(p.hash as string, [l]), { class: 'btn' }),
           ),
         ),
       );
@@ -1018,7 +1008,9 @@ export function mountSettingsHub(ctx: AppContext): Component {
           : button(
               [
                 icon('shield', 14),
-                waiting.length === p.items.length ? 'Trust this list' : `Trust the ${waiting.length} that wait`,
+                waiting.length === p.items.length
+                  ? 'Allow all settings'
+                  : `Allow the ${waiting.length} waiting settings`,
               ],
               () => void trustPolicy(p.hash as string, waiting),
               { class: 'hub-btn primary' },
@@ -1036,27 +1028,27 @@ export function mountSettingsHub(ctx: AppContext): Component {
               'span',
               { class: 'title' },
               p.trusted
-                ? 'Trusted on this computer'
+                ? 'Allowed on this computer'
                 : waiting.length < p.items.length
-                  ? `${waiting.length} of ${p.items.length} wait for your trust`
-                  : 'Waiting for your trust',
+                  ? `${waiting.length} of ${p.items.length} waiting to be allowed`
+                  : 'Waiting to be allowed',
             ),
             h(
               'span',
               { class: 'detail', ...(p.hash ? { title: `This list’s fingerprint: ${visible(p.hash)}` } : {}) },
               p.trusted
-                ? 'These apply here. A setting that is changed in the project’s files is asked about again.'
+                ? 'These apply here. If the project’s files change a setting, Friday asks about it again.'
                 : waiting.length < p.items.length
-                  ? 'The ones marked “in force” apply here; the others do not yet.'
-                  : 'None of these applies here yet.',
+                  ? 'The settings marked “Allowed” apply here. The others don’t yet.'
+                  : 'None of these apply here yet.',
             ),
           ),
           p.trusted
-            ? badge('trusted', 'good')
-            : badge(waiting.length < p.items.length ? 'some wait' : 'not in force', 'warn'),
+            ? badge('Allowed', 'good')
+            : badge(waiting.length < p.items.length ? 'Some waiting' : 'Not applied', 'warn'),
         ),
         note(
-          'The project’s files ask for these: each lets Friday or an agent do more than it would by default. A setting applies on this computer once you trust it, and each is trusted on its own; when a file changes one, Friday asks about that one again.',
+          'The project’s files ask for these settings. Each one lets Friday or an agent do more than it would by default. A setting applies on this computer once you allow it, and each is allowed separately. When a file changes one, Friday asks about that one again.',
         ),
         list,
         trustBtn ? h('div', { style: { marginTop: '12px' } }, trustBtn) : null,
@@ -1068,24 +1060,24 @@ export function mountSettingsHub(ctx: AppContext): Component {
       // the desktop asks in its own window (`confirm_and_send`), a browser asks here.
       if (!ctx.platform.desktop) {
         const ok = await ctx.confirm({
-          title: items.length === 1 ? 'Trust this setting on this computer?' : 'Trust these settings on this computer?',
+          title: items.length === 1 ? 'Allow this setting on this computer?' : 'Allow these settings on this computer?',
           body: [
             ...items.map(looseningLine),
-            'Friday records trust in exactly this; if the project’s files change it, it asks again.',
+            'Friday allows exactly this. If the project’s files change it, Friday asks again.',
           ],
-          confirmLabel: items.length === 1 ? 'Trust it' : 'Trust them',
+          confirmLabel: items.length === 1 ? 'Allow setting' : 'Allow settings',
           danger: true,
         });
         if (!ok) return;
       }
       const ids = items.map((l) => l.id).filter((i): i is string => typeof i === 'string');
       const r = await ctx.act(
-        'Trust the settings',
+        'Couldn’t allow the settings',
         // By their own ids where the daemon gives them; the whole list as one otherwise.
         () => (ids.length === items.length && ids.length > 0 ? ctx.api.trustSettings(ids) : ctx.api.trustPolicy(hash)),
         items.length === 1
-          ? 'Trusted: it now applies on this computer'
-          : 'Trusted: these settings now apply on this computer',
+          ? 'Allowed. The setting now applies on this computer.'
+          : 'Allowed. These settings now apply on this computer.',
       );
       if (r && !td.done) {
         renderPolicyContent(readLoosening(r));
@@ -1095,7 +1087,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
 
     void loadPolicy();
 
-    card.append(h('div', { class: 'hub-card-title' }, 'What this computer trusts'), policyBox);
+    card.append(h('div', { class: 'hub-card-title' }, 'Allowed project settings'), policyBox);
     // What the card lists follows what is trusted and asked for: read again when either changes
     // (the switch above just did one of them), not only when the tab is opened.
     const trustFacts = (b: UiSnapshot | null | undefined) =>
@@ -1120,9 +1112,9 @@ export function mountSettingsHub(ctx: AppContext): Component {
   function renderFridayTab(): HTMLElement[] {
     const cardWorktrees = h('div', { class: 'hub-card' });
     const count = worktreesInUse(ctx.store.select('board'));
-    const cleanBtn = button([icon('branch', 14), 'Clean up finished task folders'], () => void cleanUp(), {
+    const cleanBtn = button([icon('branch', 14), 'Delete merged worktrees'], () => void cleanUp(), {
       class: 'hub-btn',
-      title: 'Removes the folders of finished tasks that hold no uncommitted work',
+      title: 'Deletes the worktrees of finished tasks that have no uncommitted changes',
     });
 
     async function cleanUp() {
@@ -1132,18 +1124,18 @@ export function mountSettingsHub(ctx: AppContext): Component {
     }
 
     cardWorktrees.append(
-      h('div', { class: 'hub-card-title' }, 'Task folders'),
+      h('div', { class: 'hub-card-title' }, 'Worktrees'),
       h(
         'div',
         { class: 'hub-row' },
         h(
           'div',
           { class: 'text' },
-          h('span', { class: 'title' }, `Task folders in use: ${count}`),
+          h('span', { class: 'title' }, `Worktrees in use: ${count}`),
           h(
             'span',
             { class: 'detail' },
-            'Each task an agent works on gets its own copy of the project (a git worktree), so agents do not disturb each other or your own files. The folder of a finished task is kept until it is cleaned up.',
+            'Each task an agent works on runs in its own worktree, an isolated copy of the project, so agents don’t disturb each other or your own files. A finished task’s worktree is kept until it’s deleted.',
           ),
         ),
         cleanBtn,
@@ -1159,16 +1151,16 @@ export function mountSettingsHub(ctx: AppContext): Component {
     async function restart() {
       if (!desktop || !restartBtn || restartBlocked(ctx)) return;
       restartBtn.disabled = true;
-      const done = await ctx.act('Restart Friday', () => desktop.restart());
-      if (done) ctx.toast({ kind: 'success', text: 'Friday is restarting' });
+      const done = await ctx.act('Couldn’t restart Friday', () => desktop.restart());
+      if (done) ctx.toast({ kind: 'success', text: 'Restarting Friday…' });
       if (!td.done) restartBtn.disabled = false;
     }
 
     const logoutBtn = inBrowser
-      ? button([icon('logout', 14), 'Log out'], () => void logout(), { class: 'hub-btn' })
+      ? button([icon('logout', 14), 'Sign out'], () => void logout(), { class: 'hub-btn' })
       : null;
     async function logout() {
-      const r = await ctx.act('Log out', () => ctx.api.logout());
+      const r = await ctx.act('Couldn’t sign out', () => ctx.api.logout());
       if (r) {
         clearSession();
         pageActions.reload();
@@ -1180,22 +1172,22 @@ export function mountSettingsHub(ctx: AppContext): Component {
       const ok = await ctx.confirm({
         title: 'Stop Friday?',
         body: [
-          'Friday stops for this project: agents it started disconnect, and nothing is given to agents or checked until it runs again.',
+          'Friday stops for this project. The agents it started disconnect, and no task is assigned or checked until Friday runs again.',
           desktop
-            ? 'The work in the task folders is kept. Start Friday again here, or from the tray’s menu.'
-            : 'The work in the task folders is kept. Start Friday again from its shortcut or the desktop app.',
+            ? 'The changes in the worktrees are kept. Start Friday again here or from the tray menu.'
+            : 'The changes in the worktrees are kept. Start Friday again from its shortcut or the desktop app.',
         ],
         confirmLabel: 'Stop Friday',
         danger: true,
       });
       if (!ok) return;
       stopBtn.disabled = true;
-      const r = await ctx.act('Stop Friday', () => ctx.api.stopDaemon(), 'Friday is stopping');
+      const r = await ctx.act('Couldn’t stop Friday', () => ctx.api.stopDaemon(), 'Stopping Friday…');
       if (!td.done && !r) stopBtn.disabled = false;
     }
 
     cardLifecycle.append(
-      h('div', { class: 'hub-card-title' }, 'Friday itself'),
+      h('div', { class: 'hub-card-title' }, 'Friday'),
       h(
         'div',
         { class: 'hub-row' },
@@ -1206,7 +1198,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
           h(
             'span',
             { class: 'detail' },
-            'Friday runs in the background for this project. Stopping it disconnects the agents it started; their work is kept.',
+            'Friday runs in the background for this project. Stopping it disconnects the agents it started. Their changes are kept.',
           ),
         ),
         h('div', { style: { display: 'flex', gap: '8px' } }, restartBtn, logoutBtn, stopBtn),
@@ -1215,7 +1207,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
     if (inBrowser)
       cardLifecycle.append(
         note(
-          'This page signed in with a one-time link; the session ends after 12 hours, when Friday restarts, or when you log out.',
+          'This page signed in with a one-time link. The session ends after 12 hours, when Friday restarts, or when you sign out.',
         ),
       );
 
@@ -1230,13 +1222,13 @@ export function mountSettingsHub(ctx: AppContext): Component {
       card.append(
         h('div', { class: 'hub-card-title' }, 'Desktop app'),
         note(
-          'Keyboard shortcuts and starting at sign-in belong to the Friday desktop app. This page is open in a browser.',
+          'Keyboard shortcuts and starting at sign-in are part of the Friday desktop app. This page is open in a browser.',
         ),
       );
       return [card];
     }
 
-    const shortcutList = h('div', { class: 'pn-shortcuts' }, note('Reading the shortcuts…'));
+    const shortcutList = h('div', { class: 'pn-shortcuts' }, note('Loading shortcuts…'));
     // Each shortcut by what it does, and why one is not active, as the shell reports it (FD-16).
     const renderShortcuts = (items: DesktopShortcut[]) => {
       if (td.done) return;
@@ -1260,7 +1252,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
                 : h(
                     'span',
                     { class: 'detail' },
-                    `Not active: ${plain(s.state.replace(/_/g, ' '), 40)}${s.note ? `. ${plain(s.note, 200)}` : ''}`,
+                    `Not active. ${sentence(plain(s.state.replace(/_/g, ' '), 40))}${s.note ? ` ${sentence(plain(s.note, 200))}` : ''}`,
                   ),
             ),
             h('div', { style: { display: 'flex', gap: '6px' } }, accel, saveBtn),
@@ -1272,13 +1264,13 @@ export function mountSettingsHub(ctx: AppContext): Component {
       .shortcuts()
       .then(renderShortcuts)
       .catch(() => {
-        if (!td.done) replace(shortcutList, note('The desktop app did not say which shortcuts it has.'));
+        if (!td.done) replace(shortcutList, note('The desktop app didn’t report its shortcuts.'));
       });
 
     // The list is drawn again from what the shell answers, so a shortcut it could not register says so.
     async function setKey(id: string, accel: string) {
       if (!accel || !desktop) return;
-      const r = await ctx.act('Change the shortcut', () => desktop.setShortcut(id, accel), 'Shortcut changed');
+      const r = await ctx.act('Couldn’t change the shortcut', () => desktop.setShortcut(id, accel), 'Shortcut changed');
       if (r) renderShortcuts(r);
     }
 
@@ -1297,7 +1289,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
       () => {
         if (td.done) return;
         startInput.disabled = false;
-        startState.textContent = 'The desktop app did not say whether it starts when you sign in.';
+        startState.textContent = 'The desktop app didn’t report whether it starts when you sign in.';
       },
     );
 
@@ -1306,9 +1298,9 @@ export function mountSettingsHub(ctx: AppContext): Component {
       startInput.disabled = true;
       startState.textContent = '';
       const r = await ctx.act(
-        'Change starting at sign-in',
+        'Couldn’t change starting at sign-in',
         () => desktop.setAutostart(on),
-        (now) => (now ? 'Friday starts when you sign in to Windows' : 'Friday no longer starts when you sign in'),
+        (now) => (now ? 'Friday starts when you sign in to Windows.' : 'Friday no longer starts when you sign in.'),
       );
       if (td.done) return;
       startInput.disabled = false;
@@ -1317,7 +1309,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
 
     card.append(
       h('div', { class: 'hub-card-title' }, 'Keyboard shortcuts'),
-      note('These work anywhere in Windows while the app runs, for example Ctrl+Alt+Shift+F.'),
+      note('These work anywhere in Windows while the app is running, for example Ctrl+Alt+Shift+F.'),
       shortcutList,
       h('div', { class: 'hub-divider' }),
       h('div', { class: 'hub-row' }, startBox),
@@ -1342,7 +1334,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
       h(
         'dd',
         null,
-        `${UI_VERSION}${builtWords() ? ` · built ${builtWords()}` : ''} · API ${UI_API}${b && b.ui_api !== UI_API ? ` (Friday speaks ${String(b.ui_api)})` : ''}`,
+        `${UI_VERSION}${builtWords() ? ` · built ${builtWords()}` : ''} · API ${UI_API}${b && b.ui_api !== UI_API ? ` (Friday uses ${String(b.ui_api)})` : ''}`,
       ),
       h('dt', null, 'Project'),
       h('dd', null, p ? visible(plain(p.name, 120)) : '—'),
@@ -1350,7 +1342,7 @@ export function mountSettingsHub(ctx: AppContext): Component {
       h('dd', { class: 'mono' }, p ? visible(p.root) : '—'),
       h('dt', null, 'Address'),
       h('dd', { class: 'mono' }, p ? `127.0.0.1:${p.port}` : '—'),
-      h('dt', null, 'Task folders in use'),
+      h('dt', null, 'Worktrees in use'),
       h('dd', null, String(worktreesInUse(b))),
     );
 

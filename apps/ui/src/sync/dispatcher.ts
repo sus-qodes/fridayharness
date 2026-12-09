@@ -152,7 +152,7 @@ export class Dispatcher {
           at: now,
           sequence: event.sequence,
           stream: 'error',
-          text: `${event.type === 'integration.failed' ? 'integration failed' : 'integration conflicted'}${i.summary ? `: ${truncate(cleanText(String(i.summary)), 240)}` : ''}${conflicts.length ? ` (${conflicts.slice(0, 5).map(clean).join(', ')})` : ''}`,
+          text: `${event.type === 'integration.failed' ? 'merge failed' : 'merge conflict'}${i.summary ? `: ${truncate(cleanText(String(i.summary)), 240)}` : ''}${conflicts.length ? ` (${conflicts.slice(0, 5).map(clean).join(', ')})` : ''}`,
         });
         break;
       }
@@ -211,7 +211,7 @@ export class Dispatcher {
           at: now,
           sequence: event.sequence,
           stream: 'error',
-          text: `the agent stopped on its own (exit code ${p.exit_code})`,
+          text: `the agent stopped unexpectedly (exit code ${p.exit_code})`,
         });
         this.#react('lost', now);
         // It held work and Friday starts it again by itself (2026-12-05): nobody is sent to Agents
@@ -219,8 +219,8 @@ export class Dispatcher {
         if (p.restarting === true) {
           this.notice?.({
             kind: 'info',
-            text: `${truncate(clean(key), 64)} stopped on its own`,
-            detail: 'Friday is starting it again.',
+            text: `${truncate(clean(key), 64)} stopped unexpectedly`,
+            detail: 'Friday is restarting it.',
             key: `agent-exit:${key}`,
           });
           break;
@@ -231,12 +231,12 @@ export class Dispatcher {
         const gaveUp = str(p.gave_up);
         this.notice?.({
           kind: 'warn',
-          text: `${truncate(clean(key), 64)} stopped on its own`,
+          text: `${truncate(clean(key), 64)} stopped unexpectedly`,
           detail: gaveUp
             ? truncate(cleanText(gaveUp), 500)
             : p.by_friday === true
-              ? 'Nobody asked it to stop. Friday starts a worker again by itself when a task needs one.'
-              : 'Nobody asked it to stop. Open Agents to see what it printed and to start it again.',
+              ? 'It wasn’t asked to stop. Friday starts an agent again automatically when a task needs one.'
+              : 'It wasn’t asked to stop. Open Agents to view its output and start it again.',
           timeoutMs: 0,
           key: `agent-exit:${key}`,
         });
@@ -251,7 +251,7 @@ export class Dispatcher {
         const next = p.code === 'setup_disabled' ? '' : 'Open Agents to start it.';
         this.notice?.({
           kind: 'warn',
-          text: `${truncate(clean(key), 64)} did not start with Friday`,
+          text: `${truncate(clean(key), 64)} didn’t start with Friday`,
           detail: `${why ? `${truncate(cleanText(why), 300)} ` : ''}${next}`.trim(),
           timeoutMs: 0,
           key: `agent-start:${key}`,
@@ -587,7 +587,7 @@ export class Dispatcher {
           at: now,
           sequence: event.sequence,
           stream: 'error',
-          text: `wrote without asking first (not judged before it happened)${unmediated.length ? `: ${unmediated.slice(0, 5).map(clean).join(', ')}` : ''}${unmediated.length > 5 ? ` and ${unmediated.length - 5} more` : ''}`,
+          text: `wrote without asking first (not checked before it happened)${unmediated.length ? `: ${unmediated.slice(0, 5).map(clean).join(', ')}` : ''}${unmediated.length > 5 ? ` and ${unmediated.length - 5} more` : ''}`,
         };
         if (taskId && unmediated.length) files = touchFiles(files, taskId, unmediated, now);
         break;

@@ -291,9 +291,9 @@ export class WorktreeSetup {
         reason: out.passed
           ? 'ok'
           : out.timed_out
-            ? `${decision.command} did not finish within ${settings.timeout_s} s`
+            ? `${decision.command} didn’t finish within ${settings.timeout_s} s`
             : out.spawn_error
-              ? `${decision.command} could not start: ${out.spawn_error}`
+              ? `${decision.command} couldn’t start: ${out.spawn_error}`
               : `${decision.command} exited with ${out.exit_code ?? out.signal ?? 'an unknown status'}`,
         output_tail: tail,
         cache: null,

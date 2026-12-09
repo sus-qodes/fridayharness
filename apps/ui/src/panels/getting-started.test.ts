@@ -39,16 +39,18 @@ describe('getting started', () => {
       ['notify', false],
     ]);
     expect(items[1]?.detail).toBe(
-      'To let Friday plan: allow planning to spend on this computer. You can always write plans yourself.',
+      'To turn on planning, allow planning to spend on this computer. You can always write plans yourself.',
     );
-    expect(items[2]?.detail).toMatch(/Verification runs only Friday's own checks/);
+    expect(items[2]?.detail).toMatch(/Friday runs only its built-in checks/);
     // The way to fix it is the page that suggests them, not a file to write by hand (2026-11-17).
-    expect(items[2]?.fix).toEqual({ label: 'Settings → Checks', action: 'checks' });
-    expect(items[3]?.detail).toMatch(/every agent works in your own project folder instead of a folder of its task/i);
+    expect(items[2]?.fix).toEqual({ label: 'Settings > Checks', action: 'checks' });
+    expect(items[3]?.detail).toMatch(
+      /every agent works in your own project folder instead of an isolated copy for its task/i,
+    );
   });
 
   it('counts only harnesses that are not terminated', () => {
-    const none = 'Friday starts a worker when a task needs one';
+    const none = 'Friday starts an agent when a task needs one';
     expect(checklist(makeSnapshot({ harnesses: [makeHarness({ status: 'TERMINATED' })] }))[0]?.title).toBe(none);
     // A session that left, or is trying to come back, is not a connected agent.
     for (const status of ['DISCONNECTED', 'RECONNECTING'] as const) {
@@ -64,21 +66,21 @@ describe('getting started', () => {
       '2 agents are connected',
     );
     expect(checklist(makeSnapshot({ brain: brain() }))[1]?.done).toBe(true);
-    expect(checklist(makeSnapshot({ brain: null }))[1]?.detail).toMatch(/not running/);
+    expect(checklist(makeSnapshot({ brain: null }))[1]?.detail).toMatch(/isn’t running/);
   });
 
   it('sends nobody to Agents for a worker: it says what Friday does, or why it could not (2026-12-05)', () => {
     const agent = (tasks: Parameters<typeof makeTask>[0][]) =>
       checklist(makeSnapshot({ harnesses: [], tasks: tasks.map((t) => makeTask(t)) }))[0];
     // Nothing connected and nothing waiting: not a thing to do.
-    expect(agent([])).toMatchObject({ done: true, title: 'Friday starts a worker when a task needs one', detail: '' });
+    expect(agent([])).toMatchObject({ done: true, title: 'Friday starts an agent when a task needs one', detail: '' });
     // Friday is starting one for a ready task: still nothing to do.
     expect(
       agent([{ status: 'READY', waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' }]),
-    ).toMatchObject({ done: true, title: 'Friday is starting a worker' });
+    ).toMatchObject({ done: true, title: 'Friday is starting an agent' });
     // Friday could not: the reason is Friday's own, and Agents is a detail under it.
     const why =
-      "Codex is turned off in Friday's setup on this computer. Turn it on again there, or choose another tool for this kind of task under Settings, Worker routing";
+      "Codex is turned off in Friday's setup on this computer. Turn it on again there, or choose another tool for this type of task under Settings, Worker routing";
     const blocked = agent([
       { status: 'READY', waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' },
       {
@@ -90,9 +92,9 @@ describe('getting started', () => {
     ]);
     expect(blocked).toMatchObject({
       done: false,
-      title: 'Friday could not start a worker for a task',
-      detail: `${why}. Agents shows what is connected.`,
-      fix: { label: 'See connected agents', action: 'agents' },
+      title: 'Friday couldn’t start an agent for a task',
+      detail: `${why}. Open Agents to see what’s connected.`,
+      fix: { label: 'View agents', action: 'agents' },
     });
     // A wait that is about something else (its turn, a dependency) says nothing about workers.
     expect(
@@ -116,11 +118,11 @@ describe('getting started', () => {
     expect(off).toMatchObject({
       done: false,
       title: 'Get notified while this tab is hidden',
-      fix: { label: 'Settings → Notifications', action: 'notifications' },
+      fix: { label: 'Settings > Notifications', action: 'notifications' },
     });
     expect(off?.detail).toMatch(/approvals, questions, plans, blocked agents and failures while this tab is hidden/);
     const on = checklist(makeSnapshot(), { notifications: true }).find((i) => i.id === 'notify');
-    expect(on).toMatchObject({ done: true, title: 'You are notified while this tab is hidden' });
+    expect(on).toMatchObject({ done: true, title: 'You’re notified while this tab is hidden' });
     const desktop = checklist(makeSnapshot(), { native: true }).find((i) => i.id === 'notify');
     expect(desktop?.title).toBe('Get notified while the Notch is hidden or the screen is locked');
   });
@@ -131,10 +133,10 @@ describe('getting started', () => {
     expect(items.map((i) => i.id)).toEqual(['policy', 'agent', 'planner', 'checks', 'commit', 'notify']);
     expect(items[0]).toMatchObject({
       done: false,
-      title: 'Trust this project’s settings',
-      fix: { label: 'Settings → Permissions', action: 'policy' },
+      title: 'Allow this project’s settings',
+      fix: { label: 'Settings > Permissions', action: 'policy' },
     });
-    expect(items[0]?.detail).toMatch(/None of it applies on this computer until you trust it/);
+    expect(items[0]?.detail).toMatch(/None of it applies on this computer until you allow it/);
   });
 
   it('links each open item to where to fix it, and dismisses', () => {
@@ -158,21 +160,21 @@ describe('getting started', () => {
     expect(c.el.textContent).toContain('5 of 6 to do');
     // Where Friday starts none by itself, Agents is where one is started: said in Friday's words.
     expect(c.el.querySelector('[data-item="agent"]')?.textContent).toContain(
-      'No agent is connected, and this Friday starts none by itself. Agents shows what is connected.',
+      'No agent is connected, and this Friday starts none by itself. Open Agents to see what’s connected.',
     );
-    buttonBy(c.el, 'See connected agents').click();
+    buttonBy(c.el, 'View agents').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'agents' });
-    buttonBy(c.el, 'Settings → Planner').click();
+    buttonBy(c.el, 'Settings > Planning').click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'planner', drawer: null });
-    buttonBy(c.el, 'Settings → Notifications').click();
+    buttonBy(c.el, 'Settings > Notifications').click();
     expect(ctx.store.select('ui')).toMatchObject({
       activeView: 'settings',
       settingsTab: 'notifications',
       drawer: null,
     });
-    buttonBy(c.el, 'Settings → Permissions').click();
+    buttonBy(c.el, 'Settings > Permissions').click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'policy', drawer: null });
-    buttonBy(c.el, 'Settings → Checks').click();
+    buttonBy(c.el, 'Settings > Checks').click();
     expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'checks', drawer: null });
     expect(opened).toEqual([]);
     // Trusted, connected, planning, notifying: all set, and the policy item is gone.

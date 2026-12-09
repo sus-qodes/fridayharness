@@ -274,18 +274,18 @@ export function editChecksText(
     throw new FridayError('invalid_request', `${source} is not valid YAML: ${(e as Error).message}`);
   }
   if (typeof before !== 'object' || before === null || Array.isArray(before)) {
-    throw new FridayError('invalid_request', `${source} is not a list of settings; correct the file by hand`);
+    throw new FridayError('invalid_request', `${source} isn’t a list of settings. Correct the file by hand.`);
   }
   for (const c of change.add ?? []) {
-    if (!NAME.test(c.name)) throw new FridayError('invalid_request', `"${c.name}" is not a name a check can have`);
+    if (!NAME.test(c.name)) throw new FridayError('invalid_request', `"${c.name}" isn’t a valid check name.`);
     if (!MANAGERS.includes(c.command)) {
       throw new FridayError(
         'invalid_request',
-        `a check added here runs through npm, pnpm, yarn or bun, not "${c.command}"`,
+        `A check added here must run through npm, pnpm, yarn or bun, not "${c.command}".`,
       );
     }
     if (c.args.length > 8 || c.args.some((a) => typeof a !== 'string' || !a || a.length > 120 || /[\r\n\0]/.test(a))) {
-      throw new FridayError('invalid_request', `the arguments of "${c.name}" are not ones a check added here can have`);
+      throw new FridayError('invalid_request', `The arguments of "${c.name}" aren’t allowed for a check added here.`);
     }
   }
   const have = rawChecks(before);
@@ -334,7 +334,7 @@ export function editChecksText(
       if (section !== undefined && !isMap(section) && !(isScalar(section) && section.value === null)) {
         throw new FridayError(
           'invalid_request',
-          `${source}: verification is not a section of settings, so its checks cannot be changed; correct the file by hand`,
+          `In ${source}, verification isn’t a section of settings, so its checks can’t be changed. Correct the file by hand.`,
         );
       }
       const node = doc.createNode(wantChecks);
@@ -344,13 +344,13 @@ export function editChecksText(
       if (e instanceof FridayError) throw e;
       throw new FridayError(
         'invalid_request',
-        `${source} could not be changed (${(e as Error).message}); correct the file by hand`,
+        `Couldn’t change ${source} (${(e as Error).message}). Correct the file by hand.`,
       );
     }
     if (!reads(out)) {
       throw new FridayError(
         'invalid_request',
-        `${source} could not be changed without altering other settings; correct the file by hand`,
+        `Couldn’t change ${source} without altering other settings. Correct the file by hand.`,
       );
     }
   }
@@ -386,7 +386,7 @@ export function setCheckLimitText(
   source = 'config.yaml',
 ): { text: string; changed: boolean } {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 60_000 || timeoutMs > 3_600_000 || timeoutMs % 60_000) {
-    throw new FridayError('invalid_request', 'a time limit set here is a whole number of minutes, from 1 to 60');
+    throw new FridayError('invalid_request', 'A time limit set here must be a whole number of minutes, from 1 to 60.');
   }
   return setCheckValueText(
     text,
@@ -419,13 +419,13 @@ function setCheckValueText(
   const before = (parseYaml(lf) ?? {}) as Raw;
   const have = rawChecks(before);
   const at = have.findIndex((c) => nameOf(c) === name);
-  if (at < 0) throw new FridayError('invalid_request', `${source} has no check named "${name}"`);
+  if (at < 0) throw new FridayError('invalid_request', `${source} has no check named "${name}".`);
   if (current(have[at] as Raw) === value) return { text, changed: false };
   const item = doc.getIn(['verification', 'checks', at], true);
   if (!isMap(item)) {
     throw new FridayError(
       'invalid_request',
-      `${source}: the check "${name}" is not written as settings; correct the file by hand`,
+      `In ${source}, the check "${name}" isn’t written as settings. Correct the file by hand.`,
     );
   }
   // The old values with exactly this one changed, or nothing is written.
@@ -449,7 +449,7 @@ function setCheckValueText(
     if (!reads(out)) {
       throw new FridayError(
         'invalid_request',
-        `${source} could not be changed without altering other settings; correct the file by hand`,
+        `Couldn’t change ${source} without altering other settings. Correct the file by hand.`,
       );
     }
   }

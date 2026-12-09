@@ -14,7 +14,7 @@ import type { AppContext, Component, ModalRequest } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
 import { applyWarning, changeView } from './claude-setup.js';
-import { actWithError, copyLine, field, input, note, panel, plain, section, Teardown } from './common.js';
+import { actWithError, copyLine, field, input, note, panel, plain, refusalText, section, Teardown } from './common.js';
 import { setupChecksView } from './setup-checks.js';
 import { AGENT_KEY_RE } from './start-agent.js';
 
@@ -50,7 +50,7 @@ export const ANTIGRAVITY_FALLBACK_PROMPT = 'Call friday_whoami and take your Fri
 
 /** The two ways Antigravity works with Friday, in the dialog and on the agents drawer's card. */
 export const ANTIGRAVITY_ATTACH_NOTE =
-  'Friday can start Antigravity itself for its tasks (Let Friday start it), or you open Antigravity yourself and type /friday for each task (Connect). Either way Friday gives it tasks, checks what it does and verifies the work.';
+  'Friday can start Antigravity itself for its tasks (Start Antigravity), or you can open Antigravity yourself and type /friday for each task (Connect). Either way, Friday assigns it tasks, checks its actions and runs checks on its changes.';
 
 /** "Antigravity CLI 1.4.4 and the Antigravity App 2.0.1", or null when neither was found. */
 export function foundText(found: AntigravitySetupPlan['antigravity']): string | null {
@@ -72,7 +72,7 @@ export function antigravitySetupModal(
 
   const key = input({ class: 'input mono', value: ANTIGRAVITY_SETUP_KEY, maxLength: 64 });
   const keyField = field('Agent key', key, {
-    hint: 'the name Antigravity works under in Friday; each connected app needs its own',
+    hint: 'The name Antigravity uses in Friday. Each connected app needs its own.',
   });
   const previewBtn = button([icon('eye', 14), 'Preview'], () => void preview(), { class: 'btn' });
   const applyBtn = button([icon('check', 14), 'Apply'], () => void apply(), {
@@ -100,10 +100,10 @@ export function antigravitySetupModal(
     const ok = shaped && !taken;
     keyField.setError(
       taken
-        ? `${visible(agentKey())} is the name another agent works under; choose another, or the two cannot both take tasks`
+        ? `${visible(agentKey())} is already used by another agent. Choose another name, or the two can’t both take tasks.`
         : shaped || !agentKey()
           ? null
-          : 'use lowercase letters, digits and dashes, starting with a letter or digit',
+          : 'Use lowercase letters, digits and dashes, starting with a letter or digit.',
     );
     previewBtn.disabled = busy || !ok;
     applyBtn.disabled = busy || !ok || !plan;
@@ -124,9 +124,9 @@ export function antigravitySetupModal(
         : h(
             'div',
             { class: 'hidden-warning' },
-            'Friday did not find Antigravity on this machine; install it before the steps in Antigravity.',
+            'Friday didn’t find Antigravity on this computer. Install it before the steps in Antigravity.',
           ),
-      p.applied ? note('This setup is already applied; applying again rewrites the same files.') : null,
+      p.applied ? note('This setup is already applied. Applying again rewrites the same files.') : null,
       changes.length === 0
         ? h('div', { class: 'muted' }, 'Nothing to change.')
         : h('ul', { class: 'pn-list pn-changes-files' }, changes.map(changeView)),
@@ -141,9 +141,9 @@ export function antigravitySetupModal(
     const k = agentKey();
     const r = await actWithError(
       ctx,
-      'Preview the setup',
+      'Couldn’t preview the setup',
       () => ctx.api.antigravitySetupPlan(k),
-      (e) => showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`),
+      (e) => showServer(refusalText(e)),
     );
     busy = false;
     if (td.done) return;
@@ -166,9 +166,9 @@ export function antigravitySetupModal(
     const k = agentKey();
     const r = await actWithError(
       ctx,
-      'Apply the setup',
+      'Couldn’t apply the setup',
       () => ctx.api.antigravitySetupApply(k),
-      (e) => showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`),
+      (e) => showServer(refusalText(e)),
       'Antigravity is set up',
     );
     busy = false;
@@ -183,7 +183,7 @@ export function antigravitySetupModal(
       resultBox,
       section('Setup checks', setupChecksView(r.doctor, 'Antigravity', 'configuration')),
       section(
-        'Then, in Antigravity',
+        'Next, in Antigravity',
         h(
           'ol',
           { class: 'pn-steps' },
@@ -193,27 +193,27 @@ export function antigravitySetupModal(
             `Open this project folder in Antigravity yourself (the App, the IDE, or agy in a terminal)${root ? ':' : '.'}`,
             root ? copyLine(ctx, root, 'folder path') : null,
           ),
-          h('li', null, 'Trust the folder when Antigravity asks: Friday’s hooks run only in a trusted folder.'),
+          h('li', null, 'Trust the folder when Antigravity asks. Friday’s hooks run only in a trusted folder.'),
           h('li', null, 'Allow the friday tools when Antigravity asks to use them.'),
           h(
             'li',
             null,
-            'For a task that edits files, open its task worktree. Commit the connection files first so Antigravity can load them in that folder.',
+            'For a task that edits files, open its worktree. Commit the connection files first so Antigravity can load them in that folder.',
           ),
           h(
             'li',
             null,
-            'Type this to take your Friday task (each time is one task; type it again for the next):',
+            'Type this to take your Friday task (each time is one task, so type it again for the next):',
             copyLine(ctx, ANTIGRAVITY_FIRST_PROMPT, 'first prompt'),
             h(
               'div',
               { class: 'muted' },
-              `If Antigravity does not know the command, say: “${ANTIGRAVITY_FALLBACK_PROMPT}”`,
+              `If Antigravity doesn’t know the command, say: “${ANTIGRAVITY_FALLBACK_PROMPT}”`,
             ),
           ),
         ),
         note(
-          `Passing setup checks confirm Friday's launcher and files work; tasks only dispatch after the live Antigravity session connects under Agents (${visible(agentKey())}) and shows “Ready to take work”. If Antigravity is already open, reopen the project to load the setup.`,
+          'Passing setup checks confirm that Friday’s launcher and files work. Friday assigns tasks only after the live Antigravity session connects under Agents and shows “Ready for tasks”. If Antigravity is already open, reopen the project to load the setup.',
         ),
       ),
     );
@@ -223,7 +223,7 @@ export function antigravitySetupModal(
   const el = panel(
     'pn-antigravity-setup',
     note(
-      'Friday writes Antigravity’s project files (its MCP server, its hooks and Friday’s guidance in AGENTS.md) so a session you open on this folder works through Friday. Preview first: nothing changes until you apply.',
+      'Friday writes Antigravity’s project files (its MCP server, its hooks and Friday’s guidance in AGENTS.md) so a session you open on this folder works through Friday. Preview first. Nothing changes until you apply.',
     ),
     note(ANTIGRAVITY_ATTACH_NOTE),
     keyField.el,

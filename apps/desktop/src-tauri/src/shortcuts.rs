@@ -110,17 +110,17 @@ pub fn plan(
             let mut info = Info { id: id.to_string(), accel: accel.clone(), state: State::Registered, note: None };
             let Some(s) = parse(&accel) else {
                 info.state = State::Invalid;
-                info.note = Some("not a shortcut: it needs Ctrl, Alt or the Windows key and one other key".into());
+                info.note = Some("This isn’t a valid shortcut. Use Ctrl, Alt or the Windows key with one other key.".into());
                 return (info, None);
             };
             if let Some(c) = typed_character(&s, layouts) {
                 info.state = State::Skipped;
-                info.note = Some(format!("it types {c:?} on one of your keyboard layouts"));
+                info.note = Some(format!("This shortcut types {c:?} on one of your keyboard layouts."));
                 return (info, None);
             }
             if seen.contains(&s.id()) {
                 info.state = State::InUse;
-                info.note = Some("another Friday shortcut uses it".into());
+                info.note = Some("Another Friday shortcut already uses it.".into());
                 return (info, None);
             }
             seen.push(s.id());
@@ -147,7 +147,7 @@ impl Shortcuts {
                     }
                     Err(e) => {
                         info.state = State::InUse;
-                        info.note = Some(format!("another program holds it ({e})"));
+                        info.note = Some(format!("Another program is using it ({e})."));
                     }
                 }
             }

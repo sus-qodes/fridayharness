@@ -1,7 +1,7 @@
 import type { AnswerView } from '@friday/protocol';
 import { describe, expect, it } from 'vitest';
 import { makeContext } from '../test/context.js';
-import { makeGoal, makeSnapshot } from '../test/fixtures.js';
+import { makeAgent, makeGoal, makeHarness, makeSnapshot } from '../test/fixtures.js';
 import { answerModal, waitingWords } from './answer-panel.js';
 import { buttonBy, flush, HOSTILE } from './test-support.js';
 
@@ -23,10 +23,13 @@ const view = (over: Partial<AnswerView> = {}): AnswerView => ({
   ...over,
 });
 
+// The board knows claude-1 as a Claude Code session: the dialog names the agent by its product.
 const board = (a: AnswerView) =>
   makeSnapshot({
     goals: [makeGoal({ mode: 'ask', status: a.state === 'ready' ? 'COMPLETED' : 'ACTIVE', request: QUESTION })],
     answers: { [GID]: { ...a, answer: undefined } },
+    agents: [makeAgent()],
+    harnesses: [makeHarness()],
   });
 
 describe('the answer to a question (2026-11-18)', () => {
@@ -40,7 +43,8 @@ describe('the answer to a question (2026-11-18)', () => {
     await flush();
     expect(m.title).toBe('Your question');
     expect(m.el.querySelector('.pn-answer-question')?.textContent).toBe(QUESTION);
-    expect(m.el.textContent).toContain('claude-1 answered');
+    expect(m.el.textContent).toContain('Claude Code answered');
+    expect(m.el.textContent).not.toContain('claude-1');
     expect(m.el.textContent).toContain('Nothing in your project was changed.');
     // Laid out for reading, not shown as raw marks.
     expect(m.el.querySelector('.pr h3')?.textContent).toBe('Prices');
@@ -48,9 +52,9 @@ describe('the answer to a question (2026-11-18)', () => {
     expect(m.el.querySelector('.pr')?.textContent).not.toContain('**');
     expect(ctx.transport.to('POST', `/goals/${GID}/answer/read`)).toHaveLength(1);
     expect(ctx.refreshes).toBe(1);
-    buttonBy(m.el, 'Copy the answer').click();
+    buttonBy(m.el, 'Copy answer').click();
     await flush();
-    expect(ctx.toasts.at(-1)?.text).toMatch(/Copied the answer|select the text/);
+    expect(ctx.toasts.at(-1)?.text).toMatch(/Copied answer|Select the text/);
     m.destroy();
   });
 
@@ -73,9 +77,9 @@ describe('the answer to a question (2026-11-18)', () => {
     });
     const m = answerModal(ctx, { kind: 'answer', id: GID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain('claude-1 is reading the project and writing the answer.');
+    expect(m.el.textContent).toContain('Claude Code is reading the project and writing the answer.');
     expect(ctx.transport.to('POST', `/goals/${GID}/answer/read`)).toHaveLength(0);
-    expect(() => buttonBy(m.el, 'Copy the answer')).toThrow();
+    expect(() => buttonBy(m.el, 'Copy answer')).toThrow();
     now = view();
     ctx.store.setState({ board: board(now) });
     await flush();
@@ -99,7 +103,7 @@ describe('the answer to a question (2026-11-18)', () => {
       closed += 1;
     });
     await flush();
-    expect(m.el.textContent).toContain('claude-1 ended without an answer.');
+    expect(m.el.textContent).toContain('Claude Code ended without an answer.');
     expect(m.el.textContent).toContain('Nothing in your project was changed.');
     // Seen, so it no longer waits for the person.
     expect(ctx.transport.to('POST', `/goals/${GID}/answer/read`)).toHaveLength(1);
@@ -113,11 +117,11 @@ describe('the answer to a question (2026-11-18)', () => {
   });
 
   it('has words for every state before the answer is there', () => {
-    expect(waitingWords({ state: 'waiting', agent_key: null })).toContain('No agent has taken the question yet');
-    expect(waitingWords({ state: 'answering', agent_key: null })).toBe(
-      'An agent is reading the project and writing the answer.',
-    );
-    expect(waitingWords({ state: 'cancelled', agent_key: 'claude-1' })).toBe('This question was cancelled.');
-    expect(waitingWords({ state: 'ready', agent_key: 'claude-1' })).toBe('');
+    expect(waitingWords({ state: 'waiting' })).toContain('No agent has taken the question yet');
+    expect(waitingWords({ state: 'answering' })).toBe('An agent is reading the project and writing the answer.');
+    expect(waitingWords({ state: 'answering' }, 'Codex')).toBe('Codex is reading the project and writing the answer.');
+    expect(waitingWords({ state: 'failed' }, null)).toBe('An agent ended without an answer.');
+    expect(waitingWords({ state: 'cancelled' }, 'Claude Code')).toBe('This question was canceled.');
+    expect(waitingWords({ state: 'ready' }, 'Claude Code')).toBe('');
   });
 });

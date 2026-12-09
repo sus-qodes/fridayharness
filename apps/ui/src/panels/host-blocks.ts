@@ -9,7 +9,7 @@
  * still signed out fails its next attempt and is kept out again.
  */
 import type { HostBlockView } from '@friday/protocol';
-import { blockKey, blockSentence, hostBlocks, liftedWords, liftLabel } from '../model/host-blocks.js';
+import { blockKey, blockSentence, hostBlocks, hostName, liftedWords, liftLabel } from '../model/host-blocks.js';
 import type { AppContext } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { note, plain, type Teardown } from './common.js';
@@ -17,7 +17,7 @@ import { note, plain, type Teardown } from './common.js';
 /** Lifts a block through the daemon; resolves true when it was lifted. */
 export async function liftBlock(ctx: AppContext, b: HostBlockView): Promise<boolean> {
   const done = await ctx.act(
-    b.kind === 'sign_in' ? 'Try the sign-in again' : 'Try the host again',
+    b.kind === 'sign_in' ? 'Couldn’t check the sign-in again' : `Couldn’t retry ${hostName(b.host)}`,
     () => ctx.api.clearReadiness(b.host, b.model),
     (answer) => liftedWords(b, answer),
   );
@@ -57,7 +57,9 @@ export function hostBlocksNotice(ctx: AppContext, td: Teardown, host?: string): 
             dataset: { host: b.host, kind: b.kind },
           },
           note(blockSentence(b)),
-          b.detail ? h('p', { class: 'muted pn-host-block-detail' }, `It said: ${plain(b.detail, 200)}`) : null,
+          b.detail
+            ? h('p', { class: 'muted pn-host-block-detail' }, `Reason from the agent: ${plain(b.detail, 200)}`)
+            : null,
           h(
             'div',
             { class: 'pn-actions pn-actions-start' },

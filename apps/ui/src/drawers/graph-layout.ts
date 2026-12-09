@@ -159,7 +159,7 @@ export function layoutNeighbourhood(q: GraphQuery, opts: LayoutOptions): GraphLa
     if (shown.has(t) && !edges.some((e) => e.from === t)) edges.push({ from: t, to: center, kind: 'test' });
   }
   const columns = [
-    { layer: -1 as const, x: colX(-1), label: 'Used by' },
+    { layer: -1 as const, x: colX(-1), label: 'Imported by' },
     { layer: 0 as const, x: colX(0), label: 'This file' },
     { layer: 1 as const, x: colX(1), label: 'Imports' },
     ...(far.length ? [{ layer: 2 as const, x: colX(2), label: 'Two steps away' }] : []),

@@ -36,10 +36,10 @@ function check(over: Partial<VerificationCheckView> = {}): VerificationCheckView
 
 describe('a check, for a person (2026-11-17)', () => {
   it("names Friday's own checks by what they check, and a project's as it is named", () => {
-    expect(checkName('friday.diff')).toBe('Changes stay where the task may work');
-    expect(checkName('friday.secrets')).toBe('No credentials in the changes');
-    expect(checkName('friday.evidence')).toBe('The work was run');
-    expect(checkName('manual')).toBe('Recorded by a person');
+    expect(checkName('friday.diff')).toBe('Only allowed files changed');
+    expect(checkName('friday.secrets')).toBe('No secrets added');
+    expect(checkName('friday.evidence')).toBe('Changes were run');
+    expect(checkName('manual')).toBe('Recorded manually');
     expect(checkName('unit tests')).toBe('unit tests');
   });
 
@@ -70,7 +70,7 @@ describe('a check, for a person (2026-11-17)', () => {
     expect(summaryIsCodes(c)).toBe(true);
     const list = findingsList(c) as HTMLElement;
     const rows = [...list.querySelectorAll<HTMLElement>('.pn-finding')];
-    expect(rows.map((r) => r.querySelector('.pn-finding-mark')?.textContent)).toEqual(['Failed: ', 'Worth a look: ']);
+    expect(rows.map((r) => r.querySelector('.pn-finding-mark')?.textContent)).toEqual(['Failed: ', 'Warning: ']);
     expect(rows[0]?.textContent).toContain('Files were changed outside what this task may change');
     expect([...(rows[0]?.querySelectorAll('.pn-finding-paths li') ?? [])].map((x) => x.textContent)).toEqual([
       'docs/x.md',
@@ -125,13 +125,13 @@ describe('Show output (2026-11-17)', () => {
     expect(box.hidden).toBe(true);
     expect(ctx.transport.calls).toHaveLength(0);
     buttonBy(el, 'Show output').click();
-    expect(box.textContent).toContain('Reading what the check printed');
+    expect(box.textContent).toContain('Loading output…');
     await flush();
     expect(ctx.transport.to('GET', '/artifacts/A1b2_c3-d4')).toHaveLength(1);
     expect(box.hidden).toBe(false);
     expect(box.querySelector('pre')?.textContent).toBe(`$ npm test\n${HOSTILE}\n1 failing`);
     expect(box.querySelector('img')).toBeNull();
-    expect(box.textContent).not.toContain('The end of the output');
+    expect(box.textContent).not.toContain('the end of the output');
     buttonBy(el, 'Hide output').click();
     expect(box.hidden).toBe(true);
     buttonBy(el, 'Show output').click();
@@ -155,7 +155,7 @@ describe('Show output (2026-11-17)', () => {
     const el = checkOutput(ctx, REF) as HTMLElement;
     buttonBy(el, 'Show output').click();
     await flush();
-    expect(el.textContent).toContain('The end of the output: lines 2001 to 2400 of 2400.');
+    expect(el.textContent).toContain('Showing the end of the output, lines 2001 to 2400 of 2400.');
   });
 
   it('says so when the check printed nothing', async () => {
@@ -167,7 +167,7 @@ describe('Show output (2026-11-17)', () => {
     const el = checkOutput(ctx, REF) as HTMLElement;
     buttonBy(el, 'Show output').click();
     await flush();
-    expect(el.textContent).toContain('The check printed nothing.');
+    expect(el.textContent).toContain('The check produced no output.');
   });
 
   it('says why when the output cannot be read, and reads again on the next click', async () => {
@@ -184,7 +184,7 @@ describe('Show output (2026-11-17)', () => {
     buttonBy(el, 'Show output').click();
     await flush();
     expect(el.querySelector('.field-error')?.textContent).toBe(
-      'The output could not be read: the output of this check is not kept',
+      'Couldn’t load the output. The output of this check is not kept.',
     );
     fail = false;
     buttonBy(el, 'Show output').click();

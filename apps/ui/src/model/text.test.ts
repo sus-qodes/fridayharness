@@ -40,9 +40,9 @@ describe('visible escapes (plan §6.2)', () => {
 describe('status looks', () => {
   it("says why a READY task has not started, without the rule's own prefix", () => {
     expect(notStartedText('waits: its write scope overlaps a task that is running')).toBe(
-      'Not started yet: its write scope overlaps a task that is running',
+      'Not started yet. Its write scope overlaps a task that is running.',
     );
-    expect(notStartedText('no agent of role qa is free')).toBe('Not started yet: no agent of role qa is free');
+    expect(notStartedText('no agent of role qa is free')).toBe('Not started yet. No agent of role qa is free.');
   });
 
   it('covers every task status Friday uses', () => {

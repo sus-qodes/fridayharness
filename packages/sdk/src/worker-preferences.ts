@@ -58,7 +58,7 @@ export function formatWorkerFallback(choice: WorkerFallbackChoice | null | undef
 }
 
 function filename(role: string): string {
-  if (!/^[a-z][a-z0-9_]{0,63}$/.test(role)) throw new FridayError('invalid_request', 'Invalid worker role');
+  if (!/^[a-z][a-z0-9_]{0,63}$/.test(role)) throw new FridayError('invalid_request', 'Invalid agent role.');
   return `worker-${role}.json`;
 }
 

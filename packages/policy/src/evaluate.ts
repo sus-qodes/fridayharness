@@ -291,7 +291,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
         targets: [target],
       });
     }
-    return r('ask', 'mcp.review', `${target} is a tool of another MCP server; a human decides.`, {
+    return r('ask', 'mcp.review', `${target} is a tool from another MCP server, so it needs approval.`, {
       targets: [target],
       grant: { capability: 'mcp.call', target },
     });
@@ -304,7 +304,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
         targets: [target],
         relied_on: [{ capability: 'network.read', target }],
       });
-    return r('ask', 'network.review', `network access (${target}) needs a human decision in M1.`, {
+    return r('ask', 'network.review', `Network access to ${target} needs approval.`, {
       command_class: 'network.fetch',
       targets: [target],
       grant: { capability: 'network.read', target },
@@ -356,7 +356,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
       }
       // What is protected stays so, whoever asks.
       if (w.sensitive_class) return { ...w, command_class: 'file.write' };
-      unnamed = ` It would change ${w.targets.slice(0, 3).join(', ') || 'a file'}: ${w.reason.replace(HOW_TO_ASK, '').trim()}`;
+      unnamed = ` It would change ${w.targets.slice(0, 3).join(', ') || 'a file'}. ${w.reason.replace(HOW_TO_ASK, '').trim()}`;
       if (input.approved?.('file.write', target)) {
         return r('allow', 'command.approved', 'a human approved this command.', {
           command_class: 'file.write',
@@ -364,7 +364,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
           relied_on: [{ capability: 'file.write', target }],
         });
       }
-      return r('ask', 'command.file.write', `this command changes files, and a human decides.${unnamed}`, {
+      return r('ask', 'command.file.write', `This command changes files, so it needs approval.${unnamed}`, {
         command_class: 'file.write',
         targets: [target],
         grant: { capability: 'file.write', target },
@@ -392,8 +392,10 @@ export function evaluate(input: PolicyInput): PolicyResult {
       'ask',
       `command.${c.class}`,
       c.class === 'file.write'
-        ? 'this command changes files, and a human decides. Friday cannot tell from the command which files.'
-        : `${c.class} commands need a human decision.`,
+        ? 'This command changes files, so it needs approval. Friday can’t tell from the command which files.'
+        : c.class === 'unknown'
+          ? 'This command isn’t on the allowed list.'
+          : `${c.class} commands need approval.`,
       {
         command_class: c.class,
         targets: [target],
@@ -429,7 +431,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
     return r(
       'ask',
       'write.no_task',
-      'you hold no Friday task. Claim one with friday_task_claim before editing, or confirm this edit with the human.',
+      'You hold no Friday task. Claim one with friday_task_claim before editing, or confirm this edit with the human.',
       { targets },
     );
   }
@@ -437,7 +439,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
     return r(
       'deny',
       'write.task_not_running',
-      `your task ${task.task_id} is ${task.status}; edits are only allowed while it is RUNNING.`,
+      `Your task ${task.task_id} is ${task.status}. Edits are only allowed while it is RUNNING.`,
       { targets },
     );
   }
@@ -505,7 +507,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
           ? r(
               'deny',
               'write.denied_by_policy',
-              `the project's policy keeps agents from changing ${rel}. ${HOW_TO_ASK}`,
+              `The project’s policy keeps agents from changing ${rel}. ${HOW_TO_ASK}`,
               {
                 targets,
               },

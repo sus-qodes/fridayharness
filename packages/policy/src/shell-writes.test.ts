@@ -213,7 +213,7 @@ describe('a command that changes files is judged by its files', () => {
   it('asks when it cannot tell which files, and says so', () => {
     const r = run('sed -i s/a/b/ apps/owner-web/src/*.ts');
     expect(r.decision).toBe('ask');
-    expect(r.reason).toContain('cannot tell from the command which files');
+    expect(r.reason).toContain('can’t tell from the command which files');
     // Unless a person let such commands run.
     expect(run('sed -i s/a/b/ apps/owner-web/src/*.ts', { autonomy: { 'file.write': 'auto' } }).decision).toBe('allow');
   });

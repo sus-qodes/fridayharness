@@ -74,12 +74,12 @@ afterEach(() => {
 describe('halt dialog', () => {
   it('is registered as the halt modal and explains what halt does and does not do', () => {
     open();
-    expect(dialog?.title).toBe('Halt Friday');
+    expect(dialog?.title).toBe('Stop all agents');
     const text = dialog?.el.textContent ?? '';
     for (const line of [...HALT_DOES, ...HALT_DOES_NOT]) expect(text).toContain(line);
-    expect(text).toMatch(/never|not/);
-    expect(text).toContain('Cancel any task, remove any task folder');
-    expect(text).toContain('keep running, but cannot change anything while Friday is paused');
+    expect(text).toContain('What this doesn’t do');
+    expect(text).toContain('Cancel any task, delete any worktree');
+    expect(text).toContain('keep running, but can’t change anything while Friday is paused');
   });
 
   it('arms Confirm only after the 3-second countdown', async () => {
@@ -103,7 +103,7 @@ describe('halt dialog', () => {
     expect(ctx.transport.to('POST', '/control/halt')).toHaveLength(0);
     vi.advanceTimersByTime(1);
     expect(confirm()?.disabled).toBe(false);
-    expect(confirm()?.textContent).toContain('Halt now');
+    expect(confirm()?.textContent).toContain('Stop now');
   });
 
   it('Enter confirms once armed and sends the reason', async () => {
@@ -162,11 +162,11 @@ describe('halt dialog', () => {
     reason.dispatchEvent(key('Enter'));
     await flush();
     const text = dialog?.el.textContent ?? '';
-    expect(text).toContain('Friday is halted and paused. 3 tasks released.');
+    expect(text).toContain('Friday is paused. 3 tasks unassigned.');
     expect(text).toContain('Agents Friday started: 2 tasks');
     expect(text).toContain('stop sent');
     expect(text).toContain('Agents connected from an editor: 1 task');
-    expect(text).toContain('cannot be stopped (held by the pause)');
+    expect(text).toContain('can’t be stopped (held by the pause)');
     expect(text).toContain('2 operations stopped');
     expect(text).toContain('refs/friday/preserved/task_api/attempt-1');
     expect(text).toContain('Add the subscription API');
@@ -193,7 +193,7 @@ describe('halt dialog', () => {
     vi.advanceTimersByTime(3000);
     reason.dispatchEvent(key('Enter'));
     await flush();
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Halt Friday' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t stop all agents' });
     expect(confirm()?.disabled).toBe(false);
     fail = false;
     reason.dispatchEvent(key('Enter'));
@@ -216,9 +216,9 @@ describe('halt dialog', () => {
 describe('haltSummary', () => {
   it('labels each stop without claiming more than was done', () => {
     expect(stopLabel({ host: 'spawned', stop: 'sent' })).toBe('stop sent');
-    expect(stopLabel({ host: 'attached', stop: 'not_possible' })).toBe('cannot be stopped (held by the pause)');
-    expect(stopLabel({ host: 'none', stop: 'none' })).toBe('released (no agent was running it)');
-    expect(stopLabel({ host: 'spawned', stop: 'none' })).toBe('released');
+    expect(stopLabel({ host: 'attached', stop: 'not_possible' })).toBe('can’t be stopped (held by the pause)');
+    expect(stopLabel({ host: 'none', stop: 'none' })).toBe('unassigned (no agent was running it)');
+    expect(stopLabel({ host: 'spawned', stop: 'none' })).toBe('unassigned');
   });
 
   it('groups tasks by host kind, spawned first', () => {
@@ -228,7 +228,7 @@ describe('haltSummary', () => {
       {
         host: 'attached',
         label: 'Agents connected from an editor',
-        stop: 'cannot be stopped (held by the pause)',
+        stop: 'can’t be stopped (held by the pause)',
         count: 1,
       },
     ]);
@@ -238,7 +238,7 @@ describe('haltSummary', () => {
 
   it('says when no task was running', () => {
     const s = haltSummary({ ...RESULT, tasks: [], operations_stopped: 0 }, makeSnapshot());
-    expect(s.heading).toBe('Friday is halted and paused. No task was running.');
+    expect(s.heading).toBe('Friday is paused. No task was running.');
     expect(s.groups).toEqual([]);
     expect(s.notes).toEqual([]);
     const attached = haltSummary(

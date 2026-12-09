@@ -208,7 +208,7 @@ describe('the spending cap per task (plan M11.5)', () => {
     expect(state.q.run(runId)).toMatchObject({ status: 'ENDED', outcome: 'failed', ended_at: clock.now() });
     // The fatal error the recovery assessment names, with the figures of the report that reached the cap.
     expect(state.agentErrors(PROJECT, task.task_id)).toEqual([
-      "budget_exceeded: attempt 1 reported $0.0123, at or above the task's spending cap of $0.01 (routing.task_budget_usd)",
+      'budget_exceeded: attempt 1 reported $0.0123, at or above the task’s spending limit of $0.01 (routing.task_budget_usd)',
     ]);
     // The agent is free again; a human is asked, with the figures and the recovery options.
     expect(state.q.agent(fake.agent_id)).toMatchObject({ status: 'AVAILABLE', current_task_id: null });
@@ -222,7 +222,9 @@ describe('the spending cap per task (plan M11.5)', () => {
       cost_usd: 0.0123,
       cap_usd: 0.01,
     });
-    expect(String(questions[0]?.question)).toContain('reported $0.0123 against routing.task_budget_usd $0.01');
+    expect(String(questions[0]?.question)).toContain(
+      'reported $0.0123 against a limit of $0.01 (routing.task_budget_usd)',
+    );
     expect(JSON.parse(String(questions[0]?.options_json))).toEqual([
       `friday recover ${task.task_id} --action reassign`,
       `friday recover ${task.task_id} --action restart`,
@@ -293,7 +295,7 @@ describe('the spending cap per task (plan M11.5)', () => {
     expect(state.q.run(runId)).toMatchObject({ status: 'ENDED', outcome: 'failed' });
     expect(state.agentErrors(PROJECT, task.task_id)).toEqual([
       'the Claude Code turn ended: error_max_budget_usd',
-      "budget_exceeded: attempt 1 reported $0.011, at or above the task's spending cap of $0.01 (routing.task_budget_usd)",
+      'budget_exceeded: attempt 1 reported $0.011, at or above the task’s spending limit of $0.01 (routing.task_budget_usd)',
     ]);
     const questions = state.q.escalations(PROJECT, 'pending');
     expect(questions).toHaveLength(1);
@@ -326,7 +328,7 @@ describe('the spending cap per task (plan M11.5)', () => {
     expect(questions).toHaveLength(1);
     expect(questions[0]).toMatchObject({ kind: 'recovery_needed', task_id: task.task_id });
     expect(questions[0]?.question).toBe(
-      'dev-9 stopped at its spending limit: this attempt cost $5.0312, and reached the limit of $5 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
+      'dev-9 stopped at its spending limit. This attempt cost $5.0312, and reached the limit of $5 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
     );
     expect(JSON.parse(String(questions[0]?.details_json))).toEqual({
       reason: 'budget_exceeded',
@@ -361,7 +363,7 @@ describe('the spending cap per task (plan M11.5)', () => {
       spending_cap: { cap_usd: 2, cost_usd: null },
     });
     expect(state.q.escalations(PROJECT, 'pending')[0]?.question).toBe(
-      'dev-10 stopped at its spending limit: this attempt reached the limit of $2 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
+      'dev-10 stopped at its spending limit. This attempt reached the limit of $2 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
     );
     // The task's cap was reached and recorded first: the attempt ends at that one, as before.
     const b = startSpawn(state, 'fake-11', 'dev-11');

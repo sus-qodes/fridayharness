@@ -289,8 +289,7 @@ export class ChatModel {
     } else {
       this.#stale = true;
       this.#set({
-        detailError:
-          detail.status === 'rejected' ? errorDetail(detail.reason) : 'Friday did not return the conversation',
+        detailError: detail.status === 'rejected' ? errorDetail(detail.reason) : 'Friday didn’t return the chat',
       });
     }
   }

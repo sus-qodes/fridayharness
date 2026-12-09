@@ -9,7 +9,7 @@ import { boardWorkerWords } from '../model/status.js';
 import { type AppContext, type Component, openDrawer, openModal } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
-import { linkButton, plannerState, projectPath, Teardown } from './common.js';
+import { linkButton, plannerState, projectPath, Teardown, wordList } from './common.js';
 
 export type ChecklistId = 'policy' | 'agent' | 'planner' | 'checks' | 'commit' | 'notify';
 
@@ -59,10 +59,10 @@ export function checklist(board: UiSnapshot | null, context: Partial<ChecklistCo
     items.push({
       id: 'policy',
       done: false,
-      title: 'Trust this project’s settings',
+      title: 'Allow this project’s settings',
       detail:
-        'This project’s files ask to let Friday or its agents do more than the defaults. None of it applies on this computer until you trust it.',
-      fix: { label: 'Settings → Permissions', action: 'policy' },
+        'This project’s files ask to let Friday or its agents do more than the defaults. None of it applies on this computer until you allow it.',
+      fix: { label: 'Settings > Permissions', action: 'policy' },
     });
   }
   items.push(
@@ -73,21 +73,21 @@ export function checklist(board: UiSnapshot | null, context: Partial<ChecklistCo
         connected > 0
           ? `${connected === 1 ? 'An agent is' : `${connected} agents are`} connected`
           : workerBlocked
-            ? 'Friday could not start a worker for a task'
+            ? 'Friday couldn’t start an agent for a task'
             : worker
-              ? 'Friday is starting a worker'
-              : 'Friday starts a worker when a task needs one',
-      detail: workerBlocked ? `${worker?.text ?? ''} Agents shows what is connected.` : '',
-      fix: { label: 'See connected agents', action: 'agents' },
+              ? 'Friday is starting an agent'
+              : 'Friday starts an agent when a task needs one',
+      detail: workerBlocked ? `${worker?.text ?? ''} Open Agents to see what’s connected.` : '',
+      fix: { label: 'View agents', action: 'agents' },
     },
     {
       id: 'planner',
       done: planner.ready,
-      title: planner.ready ? 'Friday can write plans' : 'Friday cannot write plans yet',
+      title: planner.ready ? 'Planning is on' : 'Planning is off',
       detail: planner.ready
         ? ''
-        : `${planner.fixes.length ? `To let Friday plan: ${planner.fixes.join('; ')}.` : planner.text} You can always write plans yourself.`,
-      fix: { label: 'Settings → Planner', action: 'planner' },
+        : `${planner.fixes.length ? `To turn on planning, ${wordList(planner.fixes)}.` : planner.text} You can always write plans yourself.`,
+      fix: { label: 'Settings > Planning', action: 'planner' },
     },
     {
       id: 'checks',
@@ -97,23 +97,23 @@ export function checklist(board: UiSnapshot | null, context: Partial<ChecklistCo
           ? `${checks === 1 ? '1 project check is' : `${checks} project checks are`} configured`
           : 'No project checks are configured',
       detail:
-        "Verification runs only Friday's own checks (scope, credentials) until the project has its own. Settings suggests them from package.json.",
-      fix: { label: 'Settings → Checks', action: 'checks' },
+        'Friday runs only its built-in checks (allowed files, secrets) until the project has its own. Settings > Checks suggests them from package.json.',
+      fix: { label: 'Settings > Checks', action: 'checks' },
     },
     {
       id: 'commit',
       done: commit,
-      title: commit ? 'The repository has a commit' : 'The repository has no commit yet',
+      title: commit ? 'The repository has a commit' : 'The repository has no commits yet',
       detail:
-        'Until the project has a first commit, every agent works in your own project folder instead of a folder of its task. Commit once (VS Code: Source Control → Commit).',
-      fix: { label: 'Open the folder in VS Code', action: 'folder' },
+        'Until the project has a first commit, every agent works in your own project folder instead of an isolated copy for its task. Commit once (in VS Code, Source Control > Commit).',
+      fix: { label: 'Open in VS Code', action: 'folder' },
     },
     {
       id: 'notify',
       done: c.notifications,
-      title: c.notifications ? `You are notified ${when}` : `Get notified ${when}`,
-      detail: `Friday tells you about approvals, questions, plans, blocked agents and failures ${when}.`,
-      fix: { label: 'Settings → Notifications', action: 'notifications' },
+      title: c.notifications ? `You’re notified ${when}` : `Get notified ${when}`,
+      detail: `Friday notifies you about approvals, questions, plans, blocked agents and failures ${when}.`,
+      fix: { label: 'Settings > Notifications', action: 'notifications' },
     },
   );
   return items;
@@ -125,7 +125,7 @@ export function gettingStarted(ctx: AppContext): Component {
   const summary = h('span', { class: 'pn-gs-summary muted' });
   const dismiss = button('Dismiss', () => ctx.store.patch('prefs', { gettingStartedDismissed: true }), {
     class: 'btn btn-ghost',
-    ariaLabel: 'Dismiss the getting-started checklist',
+    ariaLabel: 'Dismiss the Getting started checklist',
   });
   const el = h(
     'section',
@@ -170,7 +170,7 @@ export function gettingStarted(ctx: AppContext): Component {
         h(
           'li',
           { class: ['pn-gs-item', item.done ? 'pn-gs-done' : 'pn-gs-open'], dataset: { item: item.id } },
-          h('span', { class: 'pn-gs-mark' }, icon(item.done ? 'check' : 'dot', 14, item.done ? 'done' : 'to do')),
+          h('span', { class: 'pn-gs-mark' }, icon(item.done ? 'check' : 'dot', 14, item.done ? 'Done' : 'To do')),
           h(
             'div',
             { class: 'pn-gs-text' },

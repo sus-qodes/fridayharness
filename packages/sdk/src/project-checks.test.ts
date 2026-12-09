@@ -238,15 +238,15 @@ describe("config.yaml with the project's checks changed (2026-11-17)", () => {
   it('refuses what the interface does not add, and a file it cannot read', () => {
     const base = `${head}verification:\n  checks: []\n`;
     expect(() => editChecksText(base, { add: [{ ...TESTS, command: 'bash' }] })).toThrow(/npm, pnpm, yarn or bun/);
-    expect(() => editChecksText(base, { add: [{ ...TESTS, name: 'a\nb' }] })).toThrow(/not a name a check can have/);
-    expect(() => editChecksText(base, { add: [{ ...TESTS, name: '' }] })).toThrow(/not a name/);
+    expect(() => editChecksText(base, { add: [{ ...TESTS, name: 'a\nb' }] })).toThrow(/isn’t a valid check name/);
+    expect(() => editChecksText(base, { add: [{ ...TESTS, name: '' }] })).toThrow(/isn’t a valid check name/);
     expect(() => editChecksText(base, { add: [{ ...TESTS, args: ['run', 'x\ny'] }] })).toThrow(/arguments/);
     expect(() => editChecksText(base, { add: [{ ...TESTS, args: Array.from({ length: 9 }, () => 'a') }] })).toThrow(
       /arguments/,
     );
-    expect(() => editChecksText('verification: [1, 2]\n', { add: [TESTS] })).toThrow(/correct the file by hand/);
+    expect(() => editChecksText('verification: [1, 2]\n', { add: [TESTS] })).toThrow(/Correct the file by hand/);
     expect(() => editChecksText('a: [1,\n', { add: [TESTS] })).toThrow(/not valid YAML/);
-    expect(() => editChecksText('- a\n- b\n', { add: [TESTS] })).toThrow(/correct the file by hand/);
+    expect(() => editChecksText('- a\n- b\n', { add: [TESTS] })).toThrow(/Correct the file by hand/);
   });
 });
 

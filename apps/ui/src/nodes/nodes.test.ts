@@ -132,10 +132,10 @@ describe('task card', () => {
     expect(Array.from(criteria[1]?.textContent ?? '').length).toBeLessThanOrEqual(140);
     expect(criteria[3]?.textContent).toBe('+1 more');
     const note = el.querySelector('.nd-note') as HTMLElement;
-    expect(note.textContent).toContain('The agent needs you');
+    expect(note.textContent).toContain('Needs input');
     expect(note.textContent).not.toContain(BIDI);
     // One set of status words (2026-11-19): a task that waits for the person says so first.
-    expect(el.querySelector('.nd-status')?.textContent).toBe('Needs you· the agent is stuck');
+    expect(el.querySelector('.nd-status')?.textContent).toBe('Needs input· the agent needs your help');
     expect(el.dataset.status).toBe('WAITING');
     expect(el.getAttribute('role')).toBe('group');
     expect(el.tabIndex).toBe(0);
@@ -165,7 +165,7 @@ describe('task card', () => {
       ctx,
       taskModel({ status: 'READY', waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' }),
     );
-    expect(ready.el.querySelector('.nd-note')?.textContent).toBe('Not started yet: Friday is starting Codex for it');
+    expect(ready.el.querySelector('.nd-note')?.textContent).toBe('Not started yet. Friday is starting Codex for it.');
     ready.destroy();
   });
 
@@ -208,7 +208,7 @@ describe('task card', () => {
     expect(noteOf({ ...moving, tool_calls: 4 })).toBe('Claude Code reached its quota. Codex is taking it over');
     // Its tool ran out before any worker took the task up: it has not started.
     expect(noteOf(moving, { run: makeRun({ status: 'DECLINED', outcome: 'declined', accepted_at: null }) })).toBe(
-      'Not started yet: Claude Code reached its quota. Codex is taking it over',
+      'Not started yet. Claude Code reached its quota. Codex is taking it over.',
     );
   });
 
@@ -272,11 +272,11 @@ describe('task card', () => {
       ),
     );
     const t = node.el.textContent ?? '';
-    expect(node.el.querySelector('.nd-kind')?.textContent).toBe('docs');
+    expect(node.el.querySelector('.nd-kind')?.textContent).toBe('Docs');
     expect(t).toContain('Urgent');
     expect(t).toContain('High risk');
-    expect(t).toContain('Checks 1 of 1 passed');
-    expect(t).toContain('Conflict (2)');
+    expect(t).toContain('1 of 1 check passed');
+    expect(t).toContain('Merge conflict (2)');
     expect(t).toContain('Dropped in plan v3');
     expect(t).toContain('3m 05s');
     expect(t).toContain('3 files');
@@ -290,8 +290,8 @@ describe('task card', () => {
     const tools = node.el.querySelector('.nd-tools') as HTMLElement;
     // In a person's words (2026-11-19): actions and tries, not tool calls and attempts.
     expect(tools.textContent).toBe('12 actions');
-    expect(tools.title).toContain('Actions the agent finished');
-    expect(tools.title).toContain('every try');
+    expect(tools.title).toContain('Actions the agent completed');
+    expect(tools.title).toContain('all attempts');
     node.update(taskModel({ tool_calls: 13 }));
     expect(node.el.querySelector('.nd-tools')?.textContent).toBe('13 actions');
     node.update(taskModel({ tool_calls: 1 }));
@@ -322,7 +322,7 @@ describe('task card', () => {
     const lost = createTaskNode(ctx, taskModel({ status: 'HARNESS_LOST' }));
     expect(lost.el.style.getPropertyValue('--nd-status')).toBe('var(--color-amber)');
     expect(statusColor('RUNNING')).toBe('var(--status-running)');
-    expect(lost.el.textContent).toContain('Agent stopped');
+    expect(lost.el.textContent).toContain('Interrupted');
   });
 
   it('offers the actions each state allows', () => {
@@ -384,7 +384,7 @@ describe('task card', () => {
     ctx.store.patch('ui', { drawer: null });
     click(actionOf(node.el, 'changes'));
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'diff', id });
-    expect(actionOf(node.el, 'changes')?.textContent).toContain('Changes');
+    expect(actionOf(node.el, 'changes')?.textContent).toContain('View changes');
     // The figure still updates in place.
     node.update(taskModel({ status: 'RUNNING' }, { run: makeRun(), stats: { added: 15, removed: 2 } }));
     expect(node.el.querySelector('.nd-lines')?.textContent).toBe('+15 −2');
@@ -417,7 +417,7 @@ describe('task card', () => {
     expect((actionOf(node.el, 'continue') as HTMLButtonElement).disabled).toBe(true);
     await flush();
     expect(ctx.transport.to('POST', `/tasks/${id}/continue`)).toHaveLength(1);
-    expect(ctx.toasts.at(-1)?.text).toBe('The agent continues in the same session');
+    expect(ctx.toasts.at(-1)?.text).toBe('The agent is continuing in the same session');
     expect(ctx.refreshes).toBe(1);
 
     node.update(taskModel({ status: 'FAILED' }));
@@ -459,6 +459,15 @@ describe('task card', () => {
     expect(menu).not.toBeNull();
     const items = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])] as HTMLElement[];
     expect(items.map((i) => i.dataset.agent ?? i.dataset.action)).toEqual(['codex-1', 'release']);
+    // The card and the menu name an agent by its product; the key Friday knows it by is in the tooltip.
+    const holder = node.el.querySelector('.nd-agent span') as HTMLElement;
+    expect(holder.textContent).toBe('Claude Code');
+    expect(holder.title).toBe('Agent key: claude-1');
+    expect(holder.classList.contains('mono')).toBe(false);
+    const offered = items[0]?.querySelector('span') as HTMLElement;
+    expect(offered.textContent).toBe('Codex');
+    expect(offered.title).toBe('Agent key: codex-1');
+    expect(items[0]?.textContent).not.toContain('codex-1');
     expect(document.activeElement).toBe(items[0]);
     menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     expect(document.activeElement).toBe(items[1]);
@@ -467,6 +476,7 @@ describe('task card', () => {
     const assign = ctx.transport.to('POST', `/tasks/${id}/assign`);
     expect(assign).toHaveLength(1);
     expect(assign[0]?.body).toEqual({ agent_key: 'codex-1' });
+    expect(ctx.toasts.at(-1)?.text).toBe('Assigned to Codex');
     expect(node.el.querySelector('[role="menu"]')).toBeNull();
 
     click(actionOf(node.el, 'reassign'));
@@ -513,7 +523,7 @@ describe('goal card', () => {
     expectNoMarkup(node.el);
     expect(node.el.textContent).toContain(HOSTILE);
     expect(node.el.textContent).not.toContain(BIDI);
-    expect(node.el.querySelector('.nd-pill-inferred')?.textContent).toContain('inferred');
+    expect(node.el.querySelector('.nd-pill-inferred')?.textContent).toContain('Inferred');
     expect(node.el.querySelectorAll('.nd-pill-constraint')).toHaveLength(1);
     expect(node.el.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25');
     expect(node.el.textContent).toContain('25% (1 of 4 tasks)');
@@ -552,7 +562,7 @@ describe('goal card', () => {
     ]);
     expect(lines().map((l) => l.className)).toEqual(['nd-story-line nd-story-work', 'nd-story-line nd-story-wait']);
     // Said in words for whoever does not see the mark.
-    expect(lines()[0]?.querySelector('.visually-hidden')?.textContent).toBe('At work: ');
+    expect(lines()[0]?.querySelector('.visually-hidden')?.textContent).toBe('Running: ');
     // The first task is finished and the agent asks for something on the second.
     ctx.store.setState({
       board: makeSnapshot({
@@ -577,7 +587,7 @@ describe('goal card', () => {
       proposed: makePlan({ version: 2, status: 'PROPOSED' }),
     });
     const node = createGoalNode(ctx, { group: g });
-    expect(node.el.textContent).toContain('2 merged · 1 clashes with other work');
+    expect(node.el.textContent).toContain('2 merged · 1 merge conflict');
     expect(node.el.textContent).toContain('v2 proposed');
     click(node.el.querySelector('[data-action="land"]'));
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'land', id: g.goal.goal_id });
@@ -592,7 +602,7 @@ describe('goal card', () => {
     ctx.store.patch('ui', { drawer: { kind: 'inspector', id: 'task_0000000000000000000000aa01' } });
     const node = createGoalNode(ctx, { group: group({ goal }) });
     const link = actionOf(node.el, 'open-conversation') as HTMLButtonElement;
-    expect(link.getAttribute('aria-label')).toBe('Open conversation');
+    expect(link.getAttribute('aria-label')).toBe('Open chat');
     click(link);
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
     expect(ctx.transport.to('POST', `/goals/${goal.goal_id}/conversation`)).toHaveLength(1);
@@ -610,8 +620,8 @@ describe('goal card', () => {
     const cancel = node.el.querySelector('[data-action="cancel-goal"]') as HTMLButtonElement;
     // A small button with its words in its tooltip and its name (2026-11-18): its words pushed the
     // other buttons out of the card.
-    expect(cancel.getAttribute('aria-label')).toBe('Cancel this goal');
-    expect(cancel.title).toContain('Cancel this goal');
+    expect(cancel.getAttribute('aria-label')).toBe('Cancel goal');
+    expect(cancel.title).toContain('Cancel goal');
     // Saying "Keep it" changes nothing.
     ctx.confirmAnswer = false;
     click(cancel);
@@ -624,9 +634,9 @@ describe('goal card', () => {
     click(cancel);
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
     expect(ctx.transport.to('POST', `/goals/${active.goal_id}/cancel`)[0]?.body).toEqual({
-      reason: 'cancelled from the board',
+      reason: 'canceled on the Canvas',
     });
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Goal cancelled' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Goal canceled' });
     expect(ctx.refreshes).toBe(1);
 
     // The desktop asks in its own dialog: the page does not ask a second time.
@@ -650,7 +660,7 @@ describe('goal card', () => {
     const node = createGoalNode(ctx, { group: group({ goal: running, active: makePlan() }) });
     const change = node.el.querySelector('[data-action="change-goal"]') as HTMLButtonElement;
     expect(change.textContent).toBe('Change…');
-    expect(change.getAttribute('aria-label')).toBe('Change this goal');
+    expect(change.getAttribute('aria-label')).toBe('Change goal');
     click(change);
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'change-goal', id: running.goal_id });
     // No plan yet (it is written or asked for from the card), a finished goal, a cancelled one.
@@ -679,12 +689,12 @@ describe('goal card', () => {
       return b.textContent;
     };
     // An older daemon, or a goal not landed yet.
-    expect(label(undefined)).toBe('Ready to land');
-    expect(label({ work: 'branch', landed: null })).toBe('Ready to land');
-    expect(label({ work: 'mixed', landed: null })).toBe('Ready to land');
+    expect(label(undefined)).toBe('Ready to merge');
+    expect(label({ work: 'branch', landed: null })).toBe('Ready to merge');
+    expect(label({ work: 'mixed', landed: null })).toBe('Ready to merge');
     expect(label({ work: 'folder', landed: null })).toBe('Review and commit');
     expect(label({ work: 'branch', landed: { into: 'main', at: '2026-11-17T10:00:00.000Z' } })).toBe(
-      'Landed into main',
+      'Merged into main',
     );
     // A hostile branch name is text, cut short.
     const hostile = label({ work: 'branch', landed: { into: `x${BIDI}${LONG}`, at: '2026-11-17T10:00:00.000Z' } });
@@ -702,7 +712,7 @@ describe('goal card', () => {
     const g = group({ goal: done });
     const node = createGoalNode(ctx, { group: g });
     const text = () => node.el.querySelector('[data-action="land"]')?.textContent;
-    expect(text()).toBe('Ready to land');
+    expect(text()).toBe('Ready to merge');
     ctx.store.setState({
       board: makeSnapshot({
         goals: [done],
@@ -713,7 +723,7 @@ describe('goal card', () => {
     });
     // The same model, as the canvas hands it on every snapshot.
     node.update({ group: g });
-    expect(text()).toBe('Landed into s03-menu');
+    expect(text()).toBe('Merged into s03-menu');
     node.destroy();
   });
 
@@ -745,15 +755,15 @@ describe('goal card', () => {
         hosts: { attempts: 2, reported: 2, tokens: 184_321, tokens_reporters: 2, cost_usd: 0.42, cost_reporters: 2 },
       });
       expect(goalSummaryLine(s)).toBe(
-        '3 of 3 tasks passed their checks · 1 sent back by the checks, redone · you were asked 2 times · 1 agent stopped midway, picked up again · agents used 184k tokens, $0.42 (from 2 of 2 tries)',
+        '3 of 3 tasks passed checks · 1 failed checks, retried · you were asked 2 times · 1 agent interrupted, resumed · agents used 184k tokens, $0.42 (from 2 of 2 attempts)',
       );
       expect(goalSummaryRows(s)).toEqual([
-        { label: 'Tasks that passed their checks', value: '3 of 3' },
-        { label: 'Work the checks sent back', value: '1, redone' },
+        { label: 'Tasks that passed checks', value: '3 of 3' },
+        { label: 'Attempts that failed checks', value: '1, retried' },
         { label: 'Times an agent asked you', value: '2' },
-        { label: 'Actions Friday stopped', value: 'none' },
-        { label: 'Agents that stopped midway', value: '1, picked up again' },
-        { label: 'What the agents used', value: '184k tokens, $0.42 (from 2 of 2 tries)' },
+        { label: 'Actions Friday denied', value: 'None' },
+        { label: 'Agents interrupted', value: '1, resumed' },
+        { label: 'Agent usage', value: '184k tokens, $0.42 (from 2 of 2 attempts)' },
       ]);
       // Fewer reworked or recovered than refused or lost, and a planning cost.
       expect(
@@ -768,7 +778,7 @@ describe('goal card', () => {
           }),
         ),
       ).toBe(
-        '1 of 4 tasks passed their checks · 2 sent back by the checks, 1 redone · Friday stopped 1 action · 2 agents stopped midway, 1 picked up again · Friday planned in 2 calls, $0.03',
+        '1 of 4 tasks passed checks · 2 failed checks, 1 retried · Friday denied 1 action · 2 agents interrupted, 1 resumed · Friday planned in 2 calls, $0.03',
       );
     });
 
@@ -777,19 +787,19 @@ describe('goal card', () => {
       const none = summary({
         hosts: { attempts: 3, reported: 0, tokens: null, tokens_reporters: 0, cost_usd: null, cost_reporters: 0 },
       });
-      expect(goalSummaryLine(none)).toBe('1 of 4 tasks passed their checks');
+      expect(goalSummaryLine(none)).toBe('1 of 4 tasks passed checks');
       expect(goalSummaryRows(none)).toContainEqual({
-        label: 'What the agents used',
-        value: 'not reported (from 0 of 3 tries)',
+        label: 'Agent usage',
+        value: 'Not reported (from 0 of 3 attempts)',
       });
       // One of three counted tokens and named no cost.
       expect(
         hostsWords({ attempts: 3, reported: 1, tokens: 1234, tokens_reporters: 1, cost_usd: null, cost_reporters: 0 }),
-      ).toBe('1.2k tokens (from 1 of 3 tries)');
+      ).toBe('1.2k tokens (from 1 of 3 attempts)');
       // Both counted tokens, one named a cost.
       expect(
         hostsWords({ attempts: 2, reported: 2, tokens: 5000, tokens_reporters: 2, cost_usd: 0.1, cost_reporters: 1 }),
-      ).toBe('5.0k tokens (from 2 of 2 tries), $0.10 (from 1 of 2 tries)');
+      ).toBe('5.0k tokens (from 2 of 2 attempts), $0.10 (from 1 of 2 attempts)');
       // A goal without work has no line and no rows.
       const idle = summary({ tasks: { total: 0, verified: 0 } });
       expect(goalSummaryLine(idle)).toBeNull();
@@ -804,8 +814,8 @@ describe('goal card', () => {
       expect(line(node.el).hidden).toBe(true);
       await flush();
       expect(line(node.el).hidden).toBe(false);
-      expect(line(node.el).textContent).toBe('1 of 4 tasks passed their checks · 1 sent back by the checks, redone');
-      expect(line(node.el).title).toContain('Actions Friday stopped: none');
+      expect(line(node.el).textContent).toBe('1 of 4 tasks passed checks · 1 failed checks, retried');
+      expect(line(node.el).title).toContain('Actions Friday denied: None');
       expect(line(node.el).title).not.toContain('tokens');
       expectNoMarkup(node.el);
       // The same board again reads nothing new.
@@ -892,10 +902,10 @@ describe('goal card', () => {
         }),
       });
       const node = createGoalNode(ctx, { group: unplanned() });
-      expect(node.el.textContent).toContain('Friday is planning');
+      expect(node.el.textContent).toContain('Planning…');
       // Said in the card's body too, with how long it takes (2026-11-23).
       expect(node.el.querySelector('.nd-planning[role="status"]')?.textContent).toContain(
-        'Friday is writing the plan. It usually takes 10 to 30 seconds',
+        'Friday is writing the plan. This usually takes 10 to 30 seconds',
       );
       expect(actionOf(node.el, 'brain-plan')).toBeNull();
       expect(actionOf(node.el, 'write-plan')).not.toBeNull();
@@ -929,7 +939,7 @@ describe('goal card', () => {
     expect(progressPercent({ completed: 2, total: 3 })).toBe(67);
     expect(integrationText({ integrated: 0, conflicted: 0, failed: 0, not_needed: 0 })).toBeNull();
     expect(integrationText({ integrated: 0, conflicted: 0, failed: 2, not_needed: 1 })).toBe(
-      '2 could not merge · 1 had nothing to merge',
+      '2 failed to merge · 1 had nothing to merge',
     );
   });
 });
@@ -968,10 +978,19 @@ describe('agent pod', () => {
     );
     expectNoMarkup(node.el);
     const t = node.el.textContent ?? '';
-    expect(t).toContain('Claude Code');
-    expect(t).toContain('claude-1');
+    // Its heading is the product; the key Friday knows it by is in the tooltip, not on the card,
+    // and the product is not said a second time beside it.
+    const heading = node.el.querySelector('.nd-key') as HTMLElement;
+    expect(heading.textContent).toBe('Claude Code');
+    expect(heading.title).toBe('Agent key: claude-1');
+    expect(node.el.querySelector('.nd-vendor')?.textContent).toBe('');
+    expect(t).not.toContain('claude-1');
+    expect(node.el.getAttribute('aria-label')).toBe('Agent Claude Code: Working on “Add the subscription API”');
+    expect(node.el.querySelector('[data-action="terminal"]')?.getAttribute('aria-label')).toBe(
+      'View live output of Claude Code',
+    );
     // How far Friday holds it, in words, said because it is not the usual; the level in the tooltip.
-    expect(t).toContain('Friday watches only');
+    expect(t).toContain('Monitoring only');
     expect(t).not.toContain('L1 reported');
     expect(node.el.querySelector('.badge-info')?.getAttribute('title')).toContain('(level L1, reported)');
     expect(node.el.querySelector('[data-role="doing"]')?.textContent).toBe('Working on “Add the subscription API”');
@@ -1013,7 +1032,7 @@ describe('agent pod', () => {
     expect(node.el.querySelector('[data-role="may-ask"]')).toBeNull();
     node.update(model({ pod: attached, activity: run, now: at + 21_000 }));
     expect(node.el.querySelector('[data-role="may-ask"]')?.textContent).toBe(
-      'still running, or Antigravity is asking you',
+      'Still running, or Antigravity needs your input',
     );
     // A session Friday started has nobody to ask: nothing is said there.
     node.update(model({ activity: run, now: at + 60_000 }));
@@ -1045,10 +1064,10 @@ describe('agent pod', () => {
     });
     const node = createAgentPod(ctx, model({ pod: p }));
     const t = node.el.textContent ?? '';
-    expect(t).toContain('shadow');
+    expect(t).toContain('Shadow');
     expect(t).toContain('big-model');
-    expect(t).toContain('(asked for)');
-    expect(t).toContain('Friday watches only');
+    expect(t).toContain('(requested)');
+    expect(t).toContain('Monitoring only');
     expect(t).not.toContain('L0');
     expect(t).toContain('Runs in your editor');
     expect(podUsage({ pod: p, activity: null })).toEqual({ cost: '—', tokens: '—' });
@@ -1060,19 +1079,19 @@ describe('agent pod', () => {
   it('says how far Friday holds an agent in words, with the level in the tooltip, and only when unusual', () => {
     const basis = `Friday hooks from this session ${HOSTILE}`;
     expect(enforcementWords('L1', 'enforcing', basis)).toEqual({
-      label: 'Checked by Friday',
+      label: 'Permissions enforced',
       tone: 'good',
-      title: `Friday checks each action of this agent before it happens, and can stop it. (level L1, enforcing: ${basis})`,
+      title: `Friday checks each of this agent’s actions before it happens and can block it. (level L1, enforcing: ${basis})`,
     });
-    expect(enforcementWords('L2', null)).toMatchObject({ label: 'Checked by Friday', tone: 'strong' });
-    expect(enforcementWords('L1', 'reported')).toMatchObject({ label: 'Friday watches only', tone: 'info' });
+    expect(enforcementWords('L2', null)).toMatchObject({ label: 'Permissions enforced', tone: 'strong' });
+    expect(enforcementWords('L1', 'reported')).toMatchObject({ label: 'Monitoring only', tone: 'info' });
     expect(enforcementWords('L1', 'degraded')).toMatchObject({
-      label: 'Checks not confirmed',
+      label: 'Enforcement not confirmed',
       tone: 'warn',
       title: expect.stringContaining('(level L1, degraded)'),
     });
     expect(enforcementWords('L1', null).title).toContain('(level L1, unverified)');
-    expect(enforcementWords('L0', 'observed')).toMatchObject({ label: 'Friday watches only', tone: 'muted' });
+    expect(enforcementWords('L0', 'observed')).toMatchObject({ label: 'Monitoring only', tone: 'muted' });
     expect(enforcementWords(null, null).title).toContain('(level L0, observed)');
     // On the card: nothing is said when Friday checks every action, which is the usual.
     const ctx = makeContext();
@@ -1081,7 +1100,7 @@ describe('agent pod', () => {
     });
     const node = createAgentPod(ctx, model({ pod: p }));
     expect(node.el.querySelector('.badge-good')).toBeNull();
-    expect(node.el.textContent).not.toContain('Checked by Friday');
+    expect(node.el.textContent).not.toContain('Permissions enforced');
     // When not, the words are there, with the level and the basis as text in the tooltip.
     const unsure = createAgentPod(
       ctx,
@@ -1092,7 +1111,7 @@ describe('agent pod', () => {
       }),
     );
     const badge = unsure.el.querySelector('.badge-warn') as HTMLElement;
-    expect(badge.textContent).toBe('Checks not confirmed');
+    expect(badge.textContent).toBe('Enforcement not confirmed');
     expect(badge.title).toContain('L1');
     expect(badge.title).toContain(HOSTILE);
     expectNoMarkup(unsure.el);
@@ -1108,12 +1127,10 @@ describe('agent pod', () => {
     );
     expect(
       doingWords({ agent: agent('BUSY'), task: { ...task, status: 'WAITING' }, taskId: task.task_id, harness: spawn }),
-    ).toBe('Waiting for you on “Settings screens”');
-    expect(doingWords({ agent: agent('AVAILABLE'), task: null, taskId: null, harness: spawn })).toBe(
-      'Free: it starts a task by itself',
-    );
+    ).toBe('Needs your input on “Settings screens”');
+    expect(doingWords({ agent: agent('AVAILABLE'), task: null, taskId: null, harness: spawn })).toBe('Idle');
     expect(doingWords({ agent: agent('AVAILABLE'), task: null, taskId: null, harness: editor })).toBe(
-      'Free: it takes a task when you prompt it',
+      'Idle. It takes a task when you prompt it.',
     );
     expect(doingWords({ agent: agent('DISCONNECTED'), task: null, taskId: null, harness: spawn })).toBe(
       'Not connected',
@@ -1163,8 +1180,8 @@ describe('proposed plan', () => {
     const bar = createPlanReviewBar(ctx, { goalId: goal.goal_id, plan });
     expectNoMarkup(bar.el);
     expect(bar.el.textContent).toContain('Plan v2 proposed');
-    expect(bar.el.textContent).toContain('by Friday’s planner');
-    expect(bar.el.textContent).toContain('1 new · 1 rework · 1 dropped');
+    expect(bar.el.textContent).toContain('by the planning model');
+    expect(bar.el.textContent).toContain('1 new · 1 with changes requested · 1 dropped');
     expect(actionOf(bar.el, 'approve')).toBeNull();
     click(actionOf(bar.el, 'review'));
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'plan-review', id: goal.goal_id });
@@ -1237,7 +1254,7 @@ describe('proposed plan', () => {
     expect(first.el.querySelector('.nd-id')?.textContent).toContain('⟨U+202E⟩');
     expect(Array.from(first.el.querySelector('.nd-summary')?.textContent ?? '').length).toBeLessThanOrEqual(200);
     const second = createPlanGhost(ctx, { ghost: ghosts[1] as never });
-    expect(second.el.textContent).toContain('Rework of task_b');
+    expect(second.el.textContent).toContain('Request changes to task_b');
     click(actionOf(second.el, 'review'));
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'plan-review', id: goal.goal_id });
   });
@@ -1270,7 +1287,7 @@ describe('proposed plan', () => {
     const [withNote, without] = [...board.ghosts.values()];
     const shown = createPlanGhost(ctx, { ghost: withNote as never });
     const foot = shown.el.querySelector('.nd-ghost-note') as HTMLElement;
-    expect(foot.textContent).toContain('Proposed in plan v2: scope.write cut to');
+    expect(foot.textContent).toContain('Proposed in plan v2 · scope.write cut to');
     expect(foot.title).toBe(cut);
     expect(shown.el.textContent).toContain('frontend/**');
     const plain = createPlanGhost(ctx, { ghost: without as never });
@@ -1280,7 +1297,7 @@ describe('proposed plan', () => {
 
   it('counts changes and names who proposed', () => {
     expect(planCounts(plan)).toEqual({ new: 1, rework: 1, drop: 1, keep: 0 });
-    expect(proposer({ proposed_by: { kind: 'human', id: 'x' } as never })).toBe('a human');
+    expect(proposer({ proposed_by: { kind: 'human', id: 'x' } as never })).toBe('you');
     expect(proposer({ proposed_by: { kind: 'agent', id: 'x' } as never })).toBe('Agent');
   });
 

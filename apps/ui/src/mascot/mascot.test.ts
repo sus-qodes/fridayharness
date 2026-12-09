@@ -294,7 +294,7 @@ describe('createMascot', () => {
     const hostile = `<img src=x onerror=alert(1)>‮​${'a'.repeat(5_000)}`;
     ctx.board(makeSnapshot({ approvals: [makeApproval({ capability: hostile })] }));
     const label = mascot.el.getAttribute('aria-label') ?? '';
-    expect(label.startsWith('An approval waits for you (')).toBe(true);
+    expect(label.startsWith('An approval needs your input (')).toBe(true);
     expect(label).toContain('<img src=x onerror=alert(1)>');
     expect(label).toContain('⟨U+202E⟩');
     expect(label).toContain('⟨U+200B⟩');

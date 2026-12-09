@@ -35,7 +35,7 @@ export async function trustLoosening(
     success: string;
   },
 ): Promise<TrustOutcome> {
-  const view = await ctx.act('Read the policy', () => ctx.api.policy());
+  const view = await ctx.act('Couldn’t load the permissions', () => ctx.api.policy());
   const p = readLoosening(view ?? null);
   if (!p.hash) return 'nothing';
   // Per setting where the daemon says which are trusted; the whole list where it does not.
@@ -44,8 +44,8 @@ export async function trustLoosening(
   if (opts.expects && asked.length === 0) {
     ctx.toast({
       kind: 'warn',
-      text: opts.missing ?? 'That setting is not among the ones that wait for trust',
-      detail: 'config.yaml may have changed; look at the list in Settings → Permissions, and try again.',
+      text: opts.missing ?? 'That setting isn’t among the settings waiting to be allowed.',
+      detail: 'config.yaml may have changed. Check the list in Settings > Permissions, then try again.',
     });
     return 'missing';
   }
@@ -56,16 +56,16 @@ export async function trustLoosening(
     const ok = await ctx.confirm({
       title:
         opts.title ??
-        (waiting.length === 1 ? 'Trust this setting on this computer?' : 'Trust these settings on this computer?'),
+        (waiting.length === 1 ? 'Allow this setting on this computer?' : 'Allow these settings on this computer?'),
       // Each setting as what it allows, with the exact form trust is recorded in.
       body: [...waiting.map(looseningLine), opts.why ?? 'Anyone who can change the project files chose it.'],
-      confirmLabel: waiting.length === 1 ? 'Trust it' : 'Trust them',
+      confirmLabel: waiting.length === 1 ? 'Allow setting' : 'Allow settings',
       danger: true,
     });
     if (!ok) return 'cancelled';
   }
   const done = await ctx.act(
-    'Trust the setting',
+    'Couldn’t allow the setting',
     () =>
       perSetting ? ctx.api.trustSettings(waiting.map((l) => l.id as string)) : ctx.api.trustPolicy(p.hash as string),
     opts.success,
@@ -79,12 +79,12 @@ export async function trustLoosening(
  * asked for the shorter list again: there the others would silently stop applying.
  */
 export async function trustWhatStays(ctx: AppContext): Promise<TrustOutcome> {
-  const view = await ctx.act('Read the policy', () => ctx.api.policy());
+  const view = await ctx.act('Couldn’t load the permissions', () => ctx.api.policy());
   const p = readLoosening(view ?? null);
   if (!p.hash || p.trusted || p.items.every((l) => l.id !== undefined)) return 'nothing';
   return trustLoosening(ctx, {
-    title: 'Keep these settings on?',
-    why: 'They were trusted together with the one you just turned off, as one list, so Friday asks again. Until you trust them, none of them applies.',
-    success: 'The other settings stay in force',
+    title: 'Allow these settings again?',
+    why: 'They were allowed together with the one you just turned off, as one list, so Friday asks again. Until you allow them, none of them applies.',
+    success: 'The other settings still apply.',
   });
 }

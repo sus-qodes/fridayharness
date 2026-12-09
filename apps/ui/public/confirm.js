@@ -27,7 +27,7 @@
 
   if (!asked || typeof invoke !== 'function') {
     title.textContent = 'Friday';
-    show('This confirmation could not be shown. Close this window and try again.');
+    show("This confirmation couldn't be shown. Close this window and try again.");
     yes.hidden = true;
     no.textContent = 'Close';
     no.addEventListener('click', () => window.close());

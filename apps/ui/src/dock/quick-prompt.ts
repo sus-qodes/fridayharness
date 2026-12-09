@@ -41,21 +41,21 @@ export const LINE_MODES: readonly {
   {
     mode: 'ask',
     label: 'Ask',
-    title: 'A question: one agent answers it. Nothing is changed, checked or landed',
+    title: 'Ask a question. One agent answers it. Nothing is changed, checked or merged.',
     placeholder: ASK_PLACEHOLDER,
     offer: 'Ask',
   },
   {
     mode: 'do',
     label: 'Do',
-    title: 'One task: one agent starts on it at once, with no plan to approve',
-    placeholder: 'Say what to do…',
+    title: 'Run one task. One agent starts it right away, with no plan to approve.',
+    placeholder: 'Describe a task…',
     offer: 'Start now with one agent',
   },
   {
     mode: 'plan',
     label: 'Plan',
-    title: 'A goal: it is split into tasks, and you approve the plan before anything starts',
+    title: 'Plan a goal. It’s split into tasks, and you approve the plan before anything starts.',
     placeholder: GOAL_PLACEHOLDER,
     offer: 'Create a goal',
   },
@@ -82,11 +82,7 @@ export function quickPrompt(ctx: AppContext, opts: QuickPromptOptions = {}): Com
     b.addEventListener('click', () => setMode(m.mode));
     return b;
   });
-  const modes = h(
-    'div',
-    { class: 'dk-qp-modes', role: 'group', aria: { label: 'How to take this up' } },
-    ...modeButtons,
-  );
+  const modes = h('div', { class: 'dk-qp-modes', role: 'group', aria: { label: 'Mode' } }, ...modeButtons);
   const el = h(
     'div',
     { class: 'dk-qp' },
@@ -126,7 +122,11 @@ export function quickPrompt(ctx: AppContext, opts: QuickPromptOptions = {}): Com
     // A question and a single task need no planner.
     const plan = direct ? false : (board?.brain?.planner_available ?? false);
     const r = await ctx.act(
-      mode === 'ask' ? 'Ask the question' : mode === 'do' ? 'Start the task' : 'Create a goal',
+      mode === 'ask'
+        ? 'Couldn’t ask the question'
+        : mode === 'do'
+          ? 'Couldn’t start the task'
+          : 'Couldn’t create the goal',
       () =>
         ctx.api.createGoal({
           request: text,
@@ -137,22 +137,22 @@ export function quickPrompt(ctx: AppContext, opts: QuickPromptOptions = {}): Com
           ...(direct ? { mode } : {}),
         }),
       mode === 'ask'
-        ? 'Asked: the answer appears here when it is ready'
+        ? 'Asked. The answer appears here when it’s ready.'
         : mode === 'do'
-          ? 'Started: one agent takes it now'
+          ? 'Started. One agent is taking it now.'
           : plan
-            ? 'Goal created: Friday is planning it'
-            : 'Goal created: write its plan',
+            ? 'Goal created. Friday is planning it.'
+            : 'Goal created. Write its plan.',
     );
     if (destroyed) return;
     if (!r) {
       show(
         'error',
         mode === 'ask'
-          ? 'The question was not asked.'
+          ? 'Couldn’t ask the question.'
           : mode === 'do'
-            ? 'The task was not started.'
-            : 'The goal was not created.',
+            ? 'Couldn’t start the task.'
+            : 'Couldn’t create the goal.',
       );
       return;
     }
@@ -165,12 +165,12 @@ export function quickPrompt(ctx: AppContext, opts: QuickPromptOptions = {}): Com
     show(
       'ok',
       mode === 'ask'
-        ? 'Asked. The answer will wait for you here.'
+        ? 'Asked. The answer will appear here.'
         : mode === 'do'
           ? 'Started.'
           : plan
             ? 'Goal created.'
-            : 'Goal created: write its plan in the editor.',
+            : 'Goal created. Write its plan in the editor.',
     );
     opts.onDone?.();
   }

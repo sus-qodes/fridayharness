@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RecordedCall } from '../test/context.js';
 import { makeContext } from '../test/context.js';
 import {
+  makeAgent,
   makeEscalation,
   makeEvent,
+  makeHarness,
   makeRun,
   makeSnapshot,
   makeTask,
@@ -131,10 +133,10 @@ describe('the task inspector: tabs', () => {
     const ctx = makeContext({ snapshot: boardWith('READY') });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
     const tabs = [...drawer.el.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Changes', 'History', 'What the agent was given']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Changes', 'History', 'Context']);
     expect(tabs.map((t) => t.dataset.tab)).toEqual([...INSPECTOR_TABS]);
     expect(drawer.el.textContent).not.toContain('Git');
-    expect(drawer.el.textContent).not.toContain('Context');
+    expect(drawer.el.textContent).not.toContain('What the agent was given');
     // The panels follow the tabs' order, so the arrow keys and the eye agree.
     const panels = [...drawer.el.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
     expect(panels.map((p) => p.getAttribute('aria-labelledby'))).toEqual(tabs.map((t) => t.id));
@@ -164,7 +166,7 @@ describe('the task inspector: Overview', () => {
     });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
     expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(0);
-    buttonNamed(drawer.el, 'Prepare its own copy')?.click();
+    buttonNamed(drawer.el, 'Create worktree')?.click();
     await vi.waitFor(() => expect(drawer.el.textContent).toContain(folder));
     expect(drawer.el.textContent).toContain(branch);
     expect(ctx.transport.to('POST', `/tasks/${TID}/worktree`)).toHaveLength(1);
@@ -187,8 +189,8 @@ describe('the task inspector: Overview', () => {
     expect(el.textContent).toContain('src/⟨U+202E⟩a.ts');
     expect(el.textContent).toContain('1 passed of 2 run');
     expect(el.textContent).toContain('4.2 s');
-    expect(el.textContent).toContain('advisory');
-    expect(el.textContent).toContain('Clashes with other work');
+    expect(el.textContent).toContain('Advisory');
+    expect(el.textContent).toContain('Merge conflict');
     drawer.destroy();
   });
 
@@ -204,8 +206,8 @@ describe('the task inspector: Overview', () => {
     board.verifications = { [TID]: makeVerification({ task_id: TID }) };
     const drawer = createTaskInspector(makeContext({ snapshot: board }), { kind: 'inspector', id: TID });
     const note = drawer.el.querySelector('[data-role="friday-only"]');
-    expect(note?.textContent).toContain('Checked by Friday only');
-    expect(note?.textContent).toContain('not that the project’s tests pass');
+    expect(note?.textContent).toContain('Only built-in checks ran');
+    expect(note?.textContent).toContain('It didn’t check that the project’s tests pass');
     drawer.destroy();
   });
 
@@ -270,7 +272,7 @@ describe('the task inspector: Overview', () => {
     const rows = [...drawer.el.querySelectorAll<HTMLElement>('.dr-check')];
     expect(rows).toHaveLength(2);
     // Friday's check by what it checks, its finding as a sentence with the file, and no rule code read out.
-    expect(rows[1]?.textContent).toContain('Changes stay where the task may work');
+    expect(rows[1]?.textContent).toContain('Only allowed files changed');
     expect(rows[1]?.textContent).toContain(`Files were changed outside what this task may change ${IMG}`);
     expect(rows[1]?.textContent).toContain('docs/x.md');
     expect(rows[1]?.textContent).not.toContain('diff.outside_team_scope');
@@ -301,7 +303,7 @@ describe('the task inspector: Overview', () => {
   it('opens the verify and recover dialogs', () => {
     const ctx = makeContext({ snapshot: boardWith('READY_FOR_VERIFICATION') });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
-    buttonNamed(drawer.el, 'Verify')?.click();
+    buttonNamed(drawer.el, 'Review changes')?.click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'verify', id: TID });
     ctx.board(boardWith('HARNESS_LOST'));
     buttonNamed(drawer.el, 'Recover')?.click();
@@ -314,15 +316,15 @@ describe('the task inspector: Overview', () => {
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
     // Not "Recover…": nothing went wrong that Friday knows of.
     expect(buttonNamed(drawer.el, 'Recover')).toBeUndefined();
-    const quiet = buttonNamed(drawer.el, 'Not moving?') as HTMLButtonElement;
+    const quiet = buttonNamed(drawer.el, 'Reassign or restart') as HTMLButtonElement;
     expect(quiet.classList.contains('btn-ghost')).toBe(true);
-    expect(quiet.title).toContain('The work so far is kept');
+    expect(quiet.title).toContain('The changes so far are kept');
     quiet.click();
     expect(ctx.store.select('ui').modal).toEqual({ kind: 'recover', id: TID });
     drawer.destroy();
     // A task nobody holds has no such button.
     const ready = createTaskInspector(makeContext({ snapshot: boardWith('READY') }), { kind: 'inspector', id: TID });
-    expect(buttonNamed(ready.el, 'Not moving?')).toBeUndefined();
+    expect(buttonNamed(ready.el, 'Reassign or restart')).toBeUndefined();
     ready.destroy();
   });
 
@@ -361,7 +363,7 @@ describe('the task inspector: Overview', () => {
     expect(box.hidden).toBe(false);
     expect(box.textContent).toContain('Install packages');
     expect(box.textContent).toContain('npm install zod');
-    buttonNamed(box, 'Take back')?.click();
+    buttonNamed(box, 'Revoke')?.click();
     await settle();
     expect(ctx.transport.to('POST', '/approvals/apr_1/revoke')).toHaveLength(1);
     drawer.destroy();
@@ -385,7 +387,7 @@ describe('the task inspector: Overview', () => {
     buttonNamed(drawer.el, 'Continue')?.click();
     await settle();
     expect(ctx.transport.to('POST', `/tasks/${TID}/continue`)).toHaveLength(1);
-    expect(ctx.toasts.at(-1)?.text).toBe(`Not continued: in an editor ${IMG}`);
+    expect(ctx.toasts.at(-1)?.text).toBe(`The task wasn’t continued. In an editor ${IMG}.`);
     expect(ctx.refreshes).toBe(1);
     drawer.destroy();
   });
@@ -393,7 +395,7 @@ describe('the task inspector: Overview', () => {
   it('sends a failed task back for rework', async () => {
     const ctx = makeContext({ snapshot: boardWith('FAILED') });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
-    buttonNamed(drawer.el, 'Rework')?.click();
+    buttonNamed(drawer.el, 'Request changes')?.click();
     await settle();
     expect(ctx.transport.to('POST', `/tasks/${TID}/rework`)).toHaveLength(1);
     drawer.destroy();
@@ -406,14 +408,14 @@ describe('the task inspector: Overview', () => {
     buttonNamed(drawer.el, 'Cancel task')?.click();
     await settle();
     // A task waits for this one: what becomes of it is asked first, then the cancellation itself.
-    expect(ctx.confirms.map((c) => c.title)).toEqual(['1 other task waits for this one', 'Cancel this task?']);
+    expect(ctx.confirms.map((c) => c.title)).toEqual(['Cancel 1 dependent task too?', 'Cancel this task?']);
     expect(ctx.confirms.every((c) => c.danger === true)).toBe(true);
     expect(ctx.transport.to('POST', `/tasks/${TID}/cancel`)).toHaveLength(0);
     ctx.confirmAnswer = true;
     buttonNamed(drawer.el, 'Cancel task')?.click();
     await settle();
     expect(ctx.transport.to('POST', `/tasks/${TID}/cancel`).map((c) => c.body)).toEqual([
-      { reason: 'cancelled in the inspector', dependents: 'cancel' },
+      { reason: 'canceled in the inspector', dependents: 'cancel' },
     ]);
     drawer.destroy();
   });
@@ -516,7 +518,7 @@ describe('the task inspector: History', () => {
     });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID, tab: 'history' });
     await settle();
-    expect(drawer.el.querySelector('.dr-error')?.textContent).toContain('no such task');
+    expect(drawer.el.querySelector('.dr-error')?.textContent).toBe('Couldn’t load the history. No such task.');
     drawer.destroy();
   });
 });
@@ -636,15 +638,15 @@ describe('the task inspector: What the agent was given', () => {
     expect(el.querySelector('.dr-ctx-path')?.textContent).toBe(`src/${IMG}⟨U+202E⟩.ts`);
     expect(el.textContent).toContain(`matches ${IMG}`);
     expect(el.textContent).toContain('task files');
-    expect(el.textContent).toContain('1 source cut by the budget');
-    expect(el.textContent).toContain('2 sources withheld');
+    expect(el.textContent).toContain('1 source left out by the context budget');
+    expect(el.textContent).toContain('2 sources withheld. The agent isn’t allowed to read them.');
     expect(el.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('29');
     // One button per file: the shape of the repository has none, a declaration opens its file.
-    const graphButtons = [...el.querySelectorAll('button')].filter((b) => b.textContent?.includes('Code graph'));
+    const graphButtons = [...el.querySelectorAll('button')].filter((b) => b.textContent?.includes('Open code graph'));
     expect(graphButtons).toHaveLength(2);
     graphButtons[1]?.click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'graph', path: 'src/money.ts' });
-    buttonNamed(el, 'Code graph')?.click();
+    buttonNamed(el, 'Open code graph')?.click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'graph', path: `src/${IMG}${BIDI}.ts` });
     drawer.destroy();
   });
@@ -664,6 +666,14 @@ describe('the task inspector: What the agent was given', () => {
     expect(whyLine({ agent_key: 'codex-1', agent: 'you gave it this task', model: null, model_reason: null })).toBe(
       'Why codex-1: you gave it this task.',
     );
+    // With the board, the agent by the name every screen gives it; one it does not know keeps its key.
+    const board = makeSnapshot({
+      agents: [makeAgent({ agent_key: 'codex-1', harness_id: 'h_x1' })],
+      harnesses: [makeHarness({ harness_id: 'h_x1', vendor: 'codex', name: 'Codex' })],
+    });
+    const why = { agent_key: 'codex-1', agent: 'you gave it this task', model: null, model_reason: null };
+    expect(whyLine(why, board)).toBe('Why Codex: you gave it this task.');
+    expect(whyLine({ ...why, agent_key: 'codex-7' }, board)).toBe('Why codex-7: you gave it this task.');
     expect(whyLine({ agent_key: null, agent: null, model: null, model_reason: null })).toBeNull();
     expect(whyLine(undefined)).toBeNull();
   });
@@ -683,14 +693,14 @@ describe('the task inspector: What the agent was given', () => {
     });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID, tab: 'context' });
     await settle();
-    expect(drawer.el.textContent).toContain('No agent was given anything for this task yet.');
-    buttonNamed(drawer.el, 'Compile a fresh preview')?.click();
+    expect(drawer.el.textContent).toContain('No agent has received context for this task yet.');
+    buttonNamed(drawer.el, 'Compile preview')?.click();
     await settle();
     expect(ctx.transport.to('POST', '/context/compile')[0]?.body).toEqual({ task_id: TID, purpose: 'explain' });
     const preview = drawer.el.querySelector('.dr-ctx-preview');
     expect(preview?.textContent).toContain('Preview');
-    expect(preview?.textContent).toContain('not what the agent received');
-    expect(preview?.textContent).toContain(`Stale: code ${IMG}`);
+    expect(preview?.textContent).toContain('This isn’t what the agent received');
+    expect(preview?.textContent).toContain(`Stale · code ${IMG}`);
     expect(drawer.el.querySelector('img')).toBeNull();
     drawer.destroy();
   });
@@ -750,18 +760,18 @@ describe('the task inspector: Changes', () => {
     expect(el.textContent).toContain('friday/task-⟨U+202E⟩x');
     expect(el.textContent).toContain('C:/wt/abc');
     expect(el.textContent).toContain('aaaaaaa');
-    expect(el.textContent).toContain('fffffff (verified)');
-    expect(el.textContent).toContain('Dirty: uncommitted changes');
+    expect(el.textContent).toContain('fffffff (checked)');
+    expect(el.textContent).toContain('Uncommitted changes');
     expect(el.textContent).toContain('2 changed files');
     expect(el.textContent).toContain(`src/${IMG}⟨U+200B⟩.ts`);
     expect(el.textContent).toContain('+4');
-    expect(el.textContent).toContain('protected');
+    expect(el.textContent).toContain('Protected');
     el.querySelector<HTMLButtonElement>('.dr-git-file .dr-item')?.click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'diff', id: TID, path: `src/${IMG}${ZW}.ts` });
     el.querySelector<HTMLButtonElement>('.dr-git-file .btn-icon')?.click();
     expect(open).toHaveBeenCalledWith(`C:/wt/abc/src/${IMG}${ZW}.ts`);
     expect(el.querySelectorAll('.dr-git-file .btn-icon')).toHaveLength(1);
-    el.querySelector<HTMLButtonElement>('[aria-label="Open the task folder in VS Code"]')?.click();
+    el.querySelector<HTMLButtonElement>('[aria-label="Open the worktree in VS Code"]')?.click();
     expect(open).toHaveBeenLastCalledWith('C:/wt/abc');
     drawer.destroy();
   });
@@ -876,10 +886,10 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
     await settle();
     const box = pairBox(drawer.el);
     expect(box?.hidden).toBe(false);
-    expect(box?.querySelector('.section-title')?.textContent).toBe('Worker routing');
+    expect(box?.querySelector('.section-title')?.textContent).toBe('Models and agents');
     expect(pairFacts(drawer.el)).toEqual([
-      ['Primary', 'GPT-6.1 Sol · Codex · medium effort'],
-      ['Fallback on quota', 'Claude Sonnet 5.5 · Claude Code · high effort'],
+      ['Primary model', 'GPT-6.1 Sol · Codex · medium effort'],
+      ['Fallback model', 'Claude Sonnet 5.5 · Claude Code · high effort'],
     ]);
     expect(box?.textContent).toContain('Fixed when this attempt started');
     // The board coming again with the same attempt asks nothing again.
@@ -903,7 +913,7 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
     const drawer = createTaskInspector(none, { kind: 'inspector', id: TID });
     await settle();
     expect(pairFacts(drawer.el)[1]).toEqual([
-      'Fallback on quota',
+      'Fallback model',
       `No fallback available · Only Codex can run it now ${IMG}`,
     ]);
     expect(drawer.el.querySelector('img')).toBeNull();
@@ -942,7 +952,7 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
       const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
       await settle();
       expect(pairBox(drawer.el)?.hidden).toBe(true);
-      expect(drawer.el.textContent).not.toContain('Fallback on quota');
+      expect(drawer.el.textContent).not.toContain('Fallback model');
       expect(ctx.toasts).toEqual([]);
       drawer.destroy();
     }
@@ -1002,16 +1012,16 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
       return text;
     };
     expect(never({ waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' })).toBe(
-      'Not started yet: Friday is starting Codex for it',
+      'Not started yet. Friday is starting Codex for it.',
     );
-    expect(never({ delegation_note: 'next for claude-1' })).toBe('Not started yet: next for claude-1');
+    expect(never({ delegation_note: 'next for claude-1' })).toBe('Not started yet. Next for claude-1.');
     // An attempt nobody took up is not a start.
     expect(
       never(
         { waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' },
         { [TID]: makeRun({ status: 'DECLINED', outcome: 'declined', accepted_at: null }) },
       ),
-    ).toBe('Not started yet: Friday is starting Codex for it');
+    ).toBe('Not started yet. Friday is starting Codex for it.');
   });
 
   it('never says "Not started yet" of a task that ran and is free again for the worker that continues it', () => {
@@ -1056,7 +1066,7 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
     // The inspector is open, as it is whenever its link is pressed.
     ctx.store.patch('ui', { drawer: { kind: 'inspector', id: TID } });
     const drawer = createTaskInspector(ctx, { kind: 'inspector', id: TID });
-    const link = buttonNamed(drawer.el, 'Open conversation');
+    const link = buttonNamed(drawer.el, 'Open chat');
     expect(link?.dataset.action).toBe('open-conversation');
     link?.click();
     await settle();
@@ -1066,7 +1076,7 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
     expect(ctx.store.select('ui').drawer).toBeNull();
     drawer.destroy();
     const loose = createTaskInspector(makeContext({ snapshot: boardWith('RUNNING') }), { kind: 'inspector', id: TID });
-    expect(buttonNamed(loose.el, 'Open conversation')).toBeUndefined();
+    expect(buttonNamed(loose.el, 'Open chat')).toBeUndefined();
     loose.destroy();
   });
 });

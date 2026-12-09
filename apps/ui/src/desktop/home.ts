@@ -18,7 +18,7 @@ import { setupArt } from './setup-art.js';
 
 /**
  * The desktop's project-free screen: PC setup until it is finished (setup.ts), then Home with Open
- * Folder and Recent Projects. The shell still owns folder picking and starting Friday. A project
+ * folder and Recent projects. The shell still owns folder picking and starting Friday. A project
  * shortcut opens its project without passing here, finished setup or not.
  *
  * Two looks (docs/ONBOARDING.md "Visual references"). Setup is a light, rounded surface in two
@@ -34,7 +34,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
   let view: 'loading' | 'setup' | 'home' = 'loading';
   let prefs: PcPreferences = { complete: false, disabled_connections: [] };
   let setup: SetupView | null = null;
-  // This PC's last checks in this run, from setup or from Home's own "Check again".
+  // This PC's last checks in this run, from setup or from Home's own "Refresh".
   let checks: PcChecks | null = null;
   let checking = false;
   let recents: RecentProject[] | null = null;
@@ -124,13 +124,17 @@ export function desktopHome(core: TauriCore): HTMLElement {
       rows.push(
         row(
           'Node.js',
-          'Install a supported Node.js release (22.18 through 26): Friday needs it to open a project.',
-          downloadButton(core, 'node', 'Get Node.js', failed),
+          'Install a supported Node.js release (22.18 through 26). Friday needs it to open a project.',
+          downloadButton(core, 'node', 'Install Node.js', failed),
         ),
       );
     if (!c.git_version)
       rows.push(
-        row('Git', 'Install Git for code indexing and task worktrees.', downloadButton(core, 'git', 'Get Git', failed)),
+        row(
+          'Git',
+          'Install Git for code indexing and task worktrees.',
+          downloadButton(core, 'git', 'Install Git', failed),
+        ),
       );
     if (!rows.length) return null;
     return h(
@@ -138,7 +142,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
       { class: 'dt-home-panel', aria: { labelledby: 'dt-home-fixes' } },
       h('h2', { id: 'dt-home-fixes' }, 'Before you open a project'),
       h('ul', { class: 'dt-home-list' }, rows),
-      button(checking ? 'Checking…' : 'Check again', () => void recheck(), { disabled: checking }),
+      button(checking ? 'Checking…' : 'Refresh', () => void recheck(), { disabled: checking }),
     );
   }
 
@@ -162,8 +166,8 @@ export function desktopHome(core: TauriCore): HTMLElement {
 
   function recentList(): HTMLElement {
     if (!recents)
-      return h('p', { role: 'status' }, error ? 'Recent projects are unavailable.' : 'Loading recent projects…');
-    if (!recents.length) return h('p', null, 'Folders you open will appear here.');
+      return h('p', { role: 'status' }, error ? 'Couldn’t load recent projects.' : 'Loading recent projects…');
+    if (!recents.length) return h('p', null, 'No recent projects yet. Folders you open appear here.');
     return h(
       'ul',
       { class: 'dt-home-list' },
@@ -181,7 +185,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
                 h('small', null, visible(project.root)),
               ),
               project.missing
-                ? h('span', { class: 'dt-home-project-state' }, 'Folder unavailable')
+                ? h('span', { class: 'dt-home-project-state' }, 'Folder not found')
                 : project.running
                   ? h('span', { class: 'dt-home-project-state', dataset: { state: 'running' } }, 'Running')
                   : null,
@@ -213,7 +217,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
             'Projects',
             sideItem(
               'file',
-              'Recent Projects',
+              'Recent projects',
               () => content.querySelector<HTMLElement>('#dt-home-recents')?.focus(),
               true,
             ),
@@ -221,7 +225,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
           sideGroup(
             'Setup',
             sideItem('gear', 'Review setup', () => showSetup('summary', true)),
-            sideItem('rework', 'Rescan tools', () => showSetup('connections', true)),
+            sideItem('rework', 'Rescan agents', () => showSetup('connections', true)),
           ),
         ),
         h(
@@ -234,9 +238,9 @@ export function desktopHome(core: TauriCore): HTMLElement {
               'div',
               null,
               h('h2', { id: 'dt-home-open-title' }, 'Open a project'),
-              h('p', null, 'Choose the folder of a project. Friday prepares it and opens its chat.'),
+              h('p', null, 'Choose a project folder. Friday sets it up and opens Chat.'),
             ),
-            button('Open Folder', () => void open(), { class: 'btn btn-primary dt-home-open', disabled: opening }),
+            button('Open folder…', () => void open(), { class: 'btn btn-primary dt-home-open', disabled: opening }),
           ),
           // Beside the action that failed: opening a folder, a recent project, a download.
           error ? h('p', { class: 'dt-home-error', role: 'alert' }, error) : null,
@@ -244,7 +248,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
           h(
             'section',
             { class: 'dt-home-panel', aria: { labelledby: 'dt-home-recents' } },
-            h('h2', { id: 'dt-home-recents', tabIndex: -1 }, 'Recent Projects'),
+            h('h2', { id: 'dt-home-recents', tabIndex: -1 }, 'Recent projects'),
             recentList(),
           ),
         ),

@@ -69,7 +69,7 @@ describe('an Antigravity agent Friday starts (2026-12-02)', () => {
     expect(
       validateOptions('antigravity', { model: 'gemini-4-hydrogen-low', effort: 'high', time_limit_minutes: 30 }),
     ).toEqual({ model: 'gemini-4-hydrogen-low', effort: 'high', time_limit_minutes: 30 });
-    // An empty model is Antigravity's own choice.
+    // An empty model is Antigravity's default.
     expect(validateOptions('antigravity', { model: '' })).toEqual({});
     for (const bad of [
       { model: '--yolo' },

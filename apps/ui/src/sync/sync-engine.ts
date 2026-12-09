@@ -22,7 +22,7 @@ import type { FridayApi } from '../api/client.js';
 import { ApiError, AuthError, OfflineError } from '../platform/transport.js';
 import { UI_API } from '../shell/version.js';
 import type { FridayStore } from '../store/state.js';
-import { cleanText, truncate } from '../ui/format.js';
+import { cleanText, truncate, withCode } from '../ui/format.js';
 import type { Dispatcher } from './dispatcher.js';
 
 /** No stream bytes for this long → the stream is dropped and opened again. */
@@ -39,10 +39,10 @@ export const AWAKE_STEP_MS = 6000;
 
 export const STOPPING_MESSAGE = 'Friday is stopping';
 export const UNREACHABLE_MESSAGE =
-  'Friday is not reachable here: it stopped, or restarted on another address. Open it again from its shortcut or the desktop app';
+  'Friday isn’t running. It stopped, or restarted on another address. Open it again from its shortcut or the desktop app';
 /** Said while the app that runs Friday says it runs, and this window cannot reach it yet. */
-export const STILL_RUNS_MESSAGE = 'Friday is running, but this window cannot reach it yet; trying again';
-export const STALE_PAGE_MESSAGE = 'This page is older than Friday; reload it';
+export const STILL_RUNS_MESSAGE = 'Friday is running, but this window can’t reach it yet. Trying again…';
+export const STALE_PAGE_MESSAGE = 'This page is older than Friday. Reload it';
 /** The daemon's code while it drains (plan §2). */
 export const DRAINING_CODE = 'COS-9001';
 
@@ -83,7 +83,7 @@ export function isDraining(e: unknown): boolean {
 
 function describe(e: unknown): string {
   // What went wrong first; Friday's code for it last, for whoever reports it.
-  if (e instanceof ApiError) return truncate(cleanText(`${e.message} (${e.code})`), 300);
+  if (e instanceof ApiError) return truncate(cleanText(withCode(e.message, e.code)), 300);
   if (e instanceof Error) return truncate(cleanText(e.message || e.name), 300);
   return 'unknown error';
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MemoryHit } from '../api/client.js';
 import type { LogLine } from '../store/state.js';
-import { makeEvent } from '../test/fixtures.js';
+import { makeAgent, makeEvent, makeHarness, makeSnapshot } from '../test/fixtures.js';
 import { claimedPaths, discrepancies, hasDiscrepancy } from './discrepancy.js';
 import { actorLabel, describeEvent, mayHaveOlder, mergeEvents, olderBefore } from './events.js';
 import { authorityLook, filterMemories, HALF_LIFE_DAYS, recencyBar, sortMemories } from './memory-model.js';
@@ -31,17 +31,21 @@ describe('History lines', () => {
       ),
     );
     // In the cards' words (2026-11-19).
-    expect(line.text).toBe('Let go by its agent: Working → Not started · halted');
+    expect(line.text).toBe('Unassigned by its agent · Running → Queued · halted');
     expect(line.actor).toBe('you');
     expect(line.sequence).toBe(5);
   });
 
   it.each([
-    ['task.waiting', { waiting_reason: 'blocked' }, 'Waiting: the agent is stuck'],
-    ['run.created', { run: { attempt: 2 } }, 'A try began: try 2'],
-    ['task.completion_claimed', { summary: 'Done it' }, 'The agent said it is done: "Done it"'],
-    ['approval.decided', { status: 'granted', via: 'ui', note: 'ok' }, 'You decided: allowed · in the app · "ok"'],
-    ['verification.finished', { status: 'PASSED', summary: '3/3' }, 'Checks finished: passed · 3/3'],
+    ['task.waiting', { waiting_reason: 'blocked' }, 'Waiting · the agent needs your help'],
+    ['run.created', { run: { attempt: 2 } }, 'Attempt started · attempt 2'],
+    ['task.completion_claimed', { summary: 'Done it' }, 'Agent finished · "Done it"'],
+    [
+      'approval.decided',
+      { status: 'granted', via: 'ui', note: 'ok' },
+      'Approval decided · allowed · in the app · "ok"',
+    ],
+    ['verification.finished', { status: 'PASSED', summary: '3/3' }, 'Checks finished · passed · 3/3'],
     ['something.new', {}, 'Something new'],
   ])('%s', (type, payload, text) => {
     expect(describeEvent(makeEvent(1, type, payload)).text).toBe(text);
@@ -66,8 +70,20 @@ describe('History lines', () => {
   it('names who acted', () => {
     expect(actorLabel({ kind: 'agent', id: 'agent_0000000000000000abc' })).toBe('agent agent_00000000');
     expect(actorLabel({ kind: 'system', id: 'friday' })).toBe('Friday');
-    expect(actorLabel({ kind: 'master_brain', id: 'mb' })).toBe('Friday’s planner');
+    expect(actorLabel({ kind: 'master_brain', id: 'mb' })).toBe('planning model');
     expect(actorLabel(null)).toBe('Friday');
+    // With the board, an agent or its session by the name every screen gives it, never by an id.
+    const board = makeSnapshot({
+      agents: [makeAgent({ agent_id: 'agent_0000000000000000abc', agent_key: 'codex-1', harness_id: 'h_x1' })],
+      harnesses: [makeHarness({ harness_id: 'h_x1', vendor: 'codex', name: 'Codex' })],
+    });
+    expect(actorLabel({ kind: 'agent', id: 'agent_0000000000000000abc' }, board)).toBe('Codex');
+    expect(actorLabel({ kind: 'harness', id: 'h_x1' }, board)).toBe('Codex');
+    expect(actorLabel({ kind: 'agent', id: 'agent_unknown00000000' }, board)).toBe('agent agent_unknown0');
+    expect(describeEvent(makeEvent(1, 'task.assigned', { agent_key: 'codex-1' }), board).text).toBe(
+      'Assigned · to Codex',
+    );
+    expect(describeEvent(makeEvent(1, 'task.assigned', { agent_key: 'codex-1' })).text).toBe('Assigned · to codex-1');
   });
 
   it('pages older events by the oldest sequence shown', () => {

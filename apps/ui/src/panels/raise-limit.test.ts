@@ -1,8 +1,8 @@
-import type { AgentProcessesView, AgentProfile, EscalationView } from '@friday/protocol';
+import type { AgentProcessesView, AgentProfile, EscalationView, UiSnapshot } from '@friday/protocol';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../platform/transport.js';
 import { makeContext } from '../test/context.js';
-import { makeEscalation, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeEscalation, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { capStopOf, dollars, limitError, proposedLimit, raiseLimitModal } from './raise-limit.js';
 import { buttonBy, choose, controlBy, flush, HOSTILE, type } from './test-support.js';
 
@@ -43,9 +43,10 @@ function open(
   answers: Record<string, unknown>,
   escalations: EscalationView[] = [stopped()],
   summary = 'Add discount codes',
+  board: Partial<UiSnapshot> = {},
 ) {
   const ctx = makeContext({
-    snapshot: makeSnapshot({ tasks: [makeTask({ task_id: TASK, summary })], escalations }),
+    snapshot: makeSnapshot({ tasks: [makeTask({ task_id: TASK, summary })], escalations, ...board }),
     answers,
   });
   let closed = 0;
@@ -78,32 +79,53 @@ describe('a stop at an agent’s spending limit', () => {
 
   it('takes an amount above the limit reached, and nothing else', () => {
     expect(limitError('10', { capUsd: 5 })).toBeNull();
-    expect(limitError('5', { capUsd: 5 })).toBe('more than $5, the limit it reached');
+    expect(limitError('5', { capUsd: 5 })).toBe('Enter more than $5, the limit it reached.');
     expect(limitError('4', { capUsd: 5 })).toContain('more than $5');
-    expect(limitError('', { capUsd: 5 })).toBe('between 0.01 and 1000 dollars');
-    expect(limitError('abc', { capUsd: 5 })).toBe('between 0.01 and 1000 dollars');
-    expect(limitError('1001', { capUsd: 5 })).toBe('between 0.01 and 1000 dollars');
+    expect(limitError('', { capUsd: 5 })).toBe('Enter an amount between 0.01 and 1000 dollars.');
+    expect(limitError('abc', { capUsd: 5 })).toBe('Enter an amount between 0.01 and 1000 dollars.');
+    expect(limitError('1001', { capUsd: 5 })).toBe('Enter an amount between 0.01 and 1000 dollars.');
     expect(limitError('3', { capUsd: null })).toBeNull();
   });
 });
 
 describe('raise the limit and continue', () => {
+  it('names the agent by its product when the board knows its session', async () => {
+    const { ctx, m } = open(
+      {
+        'GET /agent-processes': remembered([profile()]),
+        'POST /agent-processes/claude-1/update': { profile: profile(), running: true },
+        [`POST /tasks/${TASK}/recover`]: { task: {}, preserved_ref: null },
+      },
+      [stopped()],
+      'Add discount codes',
+      { agents: [makeAgent()], harnesses: [makeHarness()] },
+    );
+    expect(m.el.textContent).toContain('Claude Code stopped “Add discount codes” at its spending limit of $5');
+    expect(m.el.textContent).not.toContain('claude-1 stopped');
+    await flush();
+    buttonBy(m.el, 'Raise limit and continue').click();
+    await flush();
+    expect(ctx.transport.to('POST', '/agent-processes/claude-1/update')).toHaveLength(1);
+    expect(ctx.toasts.at(-1)?.text).toBe('Claude Code now runs with a limit of $10. The task continues.');
+    m.destroy();
+  });
+
   it('says what happened in a person’s words, saves the new limit and lets the task continue', async () => {
     const { ctx, m, closed } = open({
       'GET /agent-processes': remembered([profile()]),
       'POST /agent-processes/claude-1/update': { profile: profile(), running: true },
       [`POST /tasks/${TASK}/recover`]: { task: {}, preserved_ref: null },
     });
-    expect(m.title).toBe('Raise the limit');
+    expect(m.title).toBe('Raise spending limit');
     expect(m.el.textContent).toContain(
-      'claude-1 stopped “Add discount codes” at its spending limit of $5 per try. This try had cost $5.03. The work so far is kept: the next try goes on from it.',
+      'claude-1 stopped “Add discount codes” at its spending limit of $5 per attempt. This attempt cost $5.03. The changes so far are kept, and the next attempt continues from them.',
     );
-    const go = buttonBy(m.el, 'Raise the limit and continue');
+    const go = buttonBy(m.el, 'Raise limit and continue');
     // Nothing can be sent before Friday knows what it remembers of the agent.
     expect(go.disabled).toBe(true);
     await flush();
     expect(go.disabled).toBe(false);
-    expect(controlBy<HTMLSelectElement>(m.el, 'New spending limit per try').value).toBe('set');
+    expect(controlBy<HTMLSelectElement>(m.el, 'New spending limit per attempt').value).toBe('set');
     expect(amount(m.el).value).toBe('10');
     // The same limit again would stop at the same place: said, and not sent.
     type(amount(m.el), '5');
@@ -119,14 +141,14 @@ describe('raise the limit and continue', () => {
     });
     expect(ctx.transport.to('POST', `/tasks/${TASK}/recover`)[0]?.body).toEqual({
       action: 'reassign',
-      reason: "the agent's spending limit per try was raised: a limit of $12.5",
+      reason: "the agent's spending limit per attempt was raised: a limit of $12.5",
     });
     // The limit first, the task after: a task continued at the old limit would stop again.
     const order = ctx.transport.calls.filter((c) => c.method === 'POST').map((c) => c.path.split('/').at(-1));
     expect(order).toEqual(['update', 'recover']);
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'claude-1 now runs with a limit of $12.5; the task continues',
+      text: 'claude-1 now runs with a limit of $12.5. The task continues.',
     });
     expect(closed()).toBe(1);
     m.destroy();
@@ -139,15 +161,15 @@ describe('raise the limit and continue', () => {
       [`POST /tasks/${TASK}/recover`]: { task: {}, preserved_ref: null },
     });
     await flush();
-    choose(controlBy<HTMLSelectElement>(m.el, 'New spending limit per try'), 'none');
+    choose(controlBy<HTMLSelectElement>(m.el, 'New spending limit per attempt'), 'none');
     expect(amount(m.el).disabled).toBe(true);
     // A wrong amount left in the box does not hold back "No limit".
-    buttonBy(m.el, 'Raise the limit and continue').click();
+    buttonBy(m.el, 'Raise limit and continue').click();
     await flush();
     expect(ctx.transport.to('POST', '/agent-processes/claude-1/update')[0]?.body).toMatchObject({
       options: { max_budget_usd: null },
     });
-    expect(ctx.toasts.at(-1)?.text).toBe('claude-1 now runs with no limit; the task continues');
+    expect(ctx.toasts.at(-1)?.text).toBe('claude-1 now runs with no limit. The task continues.');
     m.destroy();
   });
 
@@ -160,17 +182,17 @@ describe('raise the limit and continue', () => {
       },
     });
     await flush();
-    buttonBy(m.el, 'Raise the limit and continue').click();
+    buttonBy(m.el, 'Raise limit and continue').click();
     await flush();
     const error = m.el.querySelector('.pn-server-error') as HTMLElement;
     expect(error.hidden).toBe(false);
     expect(error.textContent).toBe(
-      `The new limit is saved, but the task could not continue: the task was cancelled ${HOSTILE}`,
+      `The new limit is saved, but the task couldn’t continue. the task was cancelled ${HOSTILE}`,
     );
     expect(m.el.querySelector('img')).toBeNull();
     expect(ctx.toasts.at(-1)?.kind).toBe('error');
     expect(closed()).toBe(0);
-    expect(buttonBy(m.el, 'Raise the limit and continue').disabled).toBe(false);
+    expect(buttonBy(m.el, 'Raise limit and continue').disabled).toBe(false);
     m.destroy();
   });
 
@@ -182,7 +204,7 @@ describe('raise the limit and continue', () => {
       },
     });
     await flush();
-    buttonBy(m.el, 'Raise the limit and continue').click();
+    buttonBy(m.el, 'Raise limit and continue').click();
     await flush();
     expect(m.el.querySelector('.pn-server-error')?.textContent).toBe(
       'option max_budget_usd is not valid for claude-code',
@@ -199,10 +221,10 @@ describe('raise the limit and continue', () => {
       [`POST /tasks/${TASK}/recover`]: { task: {}, preserved_ref: null },
     });
     await flush();
-    expect(m.el.textContent).toContain('claude-1 was not started from Friday');
-    expect(m.el.textContent).toContain('Start it again with a higher limit, then let the task continue.');
+    expect(m.el.textContent).toContain('claude-1 wasn’t started from Friday');
+    expect(m.el.textContent).toContain('Start it again with a higher limit, then continue the task.');
     expect(m.el.querySelector('.pn-limit-amount')).toBeNull();
-    buttonBy(m.el, 'Continue the task').click();
+    buttonBy(m.el, 'Continue task').click();
     await flush();
     expect(ctx.transport.calls.filter((c) => c.path.includes('/update'))).toHaveLength(0);
     expect(ctx.transport.to('POST', `/tasks/${TASK}/recover`)[0]?.body).toEqual({
@@ -222,13 +244,13 @@ describe('raise the limit and continue', () => {
       },
     });
     await flush();
-    expect(m.el.textContent).toContain('Friday could not read its agents. Nothing was changed.');
-    expect(buttonBy(m.el, 'Raise the limit and continue').disabled).toBe(true);
+    expect(m.el.textContent).toContain('Friday couldn’t load its agents. Nothing was changed.');
+    expect(buttonBy(m.el, 'Raise limit and continue').disabled).toBe(true);
     fail = false;
-    buttonBy(m.el, 'Try again').click();
+    buttonBy(m.el, 'Retry').click();
     await flush();
     expect(amount(m.el).value).toBe('10');
-    expect(buttonBy(m.el, 'Raise the limit and continue').disabled).toBe(false);
+    expect(buttonBy(m.el, 'Raise limit and continue').disabled).toBe(false);
     expect(ctx.transport.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
     m.destroy();
   });
@@ -247,7 +269,7 @@ describe('raise the limit and continue', () => {
 
     for (const escalations of [[], [stopped({ status: 'answered' })], [stopped({}, { scope: undefined })]]) {
       const gone = open({}, escalations);
-      expect(gone.m.el.textContent).toContain('This task no longer waits at a spending limit.');
+      expect(gone.m.el.textContent).toContain('This task is no longer stopped at a spending limit.');
       expect(gone.m.el.querySelector('button')).toBeNull();
       expect(gone.ctx.transport.calls).toHaveLength(0);
       gone.m.destroy();

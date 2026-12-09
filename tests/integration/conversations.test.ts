@@ -913,7 +913,7 @@ describe('a message Friday cannot start', () => {
     );
     expect(failed.work?.wait?.code).toBe('not_started');
     expect(failed.work?.wait?.text).toMatch(
-      /^Friday could not start this: no agent "ghost-1" has worked in this project yet/,
+      /^Friday couldn’t start this\. No agent "ghost-1" has worked in this project yet/,
     );
     // The goal made for it does not stay open with nothing to do.
     expect(td.daemon.state.q.goal(pid, failed.goal_id as string).status).toBe('CANCELLED');
@@ -975,10 +975,10 @@ describe("the person's own choice of who answers", () => {
     const count = (await call<{ conversations: unknown[] }>(td, 'GET', '/conversations')).body.conversations.length;
     const stranger = await call(td, 'POST', '/conversations', { text: Q1, pick: { agent: 'nobody-9' } });
     expect(stranger.status).toBe(400);
-    expect(stranger.body.error?.message).toMatch(/no agent "nobody-9" has worked in this project yet/);
+    expect(stranger.body.error?.message).toMatch(/No agent "nobody-9" has worked in this project yet/);
     const unknown = await call(td, 'POST', '/conversations', { text: Q1, pick: { model: 'gpt-nonexistent-9' } });
     expect(unknown.status).toBe(400);
-    expect(unknown.body.error?.message).toMatch(/not a model Friday knows here/);
+    expect(unknown.body.error?.message).toMatch(/isn’t a model Friday knows here/);
     const odd = await call(td, 'POST', '/conversations', { text: Q1, pick: { agent: 'be-7', speed: 'fast' } });
     expect(odd.status).toBe(400);
     expect((await call<{ conversations: unknown[] }>(td, 'GET', '/conversations')).body.conversations).toHaveLength(
@@ -1011,12 +1011,12 @@ describe("the person's own choice of who answers", () => {
     // An effort that is none of the three.
     const odd = await call(td, 'POST', '/conversations', { text: Q1, pick: { effort: 'extreme' } });
     expect(odd.status).toBe(400);
-    expect(odd.body.error?.message).toMatch(/choose low, medium or high/);
+    expect(odd.body.error?.message).toMatch(/Choose low, medium or high/);
     // A plan's tasks are given out when the plan is approved: no choice is taken for it.
     for (const pick of [{ agent: 'be-1' }, { model: 'claude-sonnet-5-5' }, { effort: 'high' }]) {
       const planned = await call(td, 'POST', '/conversations', { text: 'Lower b to 0', mode: 'plan', pick });
       expect(planned.status, JSON.stringify(pick)).toBe(400);
-      expect(planned.body.error?.message).toMatch(/a plan takes no choice of agent, model or effort/);
+      expect(planned.body.error?.message).toMatch(/A plan takes no choice of agent, model or effort/);
     }
     // "Friday picks", said as an empty choice, is no choice.
     const free = await call<Sent>(td, 'POST', '/conversations', {
@@ -1168,7 +1168,7 @@ describe('a request made from an earlier turn', () => {
       'the message to leave its line',
     );
     expect(ended).toMatchObject({ status: 'failed', goal_id: null, task_id: null });
-    expect(ended.work?.wait?.text).toMatch(/the message it is about was taken back/);
+    expect(ended.work?.wait?.text).toMatch(/The message it is about was taken back/);
     expect(events(td, ['goal.created'])).toHaveLength(1);
     expect(modelCalls(td)).toHaveLength(0);
   });
@@ -1460,8 +1460,8 @@ describe('a tool chosen by name that has no agent in the project yet', () => {
     setup(['claude-code']);
     const off = await call(td, 'POST', '/conversations', { text: Q1, pick: { agent: 'claude-code' } });
     expect(off.status).toBe(400);
-    expect(off.body.error?.message).toMatch(/Claude Code is turned off in Friday's setup on this computer/);
-    expect(off.body.error?.message).toMatch(/Turn it on there, or let Friday pick/);
+    expect(off.body.error?.message).toMatch(/Claude Code is turned off in Friday’s setup on this computer/);
+    expect(off.body.error?.message).toMatch(/Turn it on there, or choose Auto/);
 
     // Not on this computer: what the launcher saw when it looked says so.
     await eventually(
@@ -1495,7 +1495,7 @@ describe('a tool chosen by name that has no agent in the project yet', () => {
     const none = await call(td, 'POST', '/conversations', { text: Q1, pick: { agent: 'codex' } });
     expect(none.status).toBe(400);
     expect(none.body.error?.message).toMatch(
-      /no Codex agent has worked in this project yet, and this Friday starts none by itself/,
+      /No Codex agent has worked in this project yet, and this Friday starts none by itself/,
     );
     expect(await count(td)).toBe(before);
     // With an agent of the tool connected, its name means that agent, as before.

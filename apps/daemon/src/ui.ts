@@ -46,10 +46,10 @@ export function statusPageHtml(projectId: string, projectName: string): string {
 <main id="app" hidden>
   <section class="wide"><h2>Goals</h2><table id="goals"></table></section>
   <section class="wide"><h2>Tasks</h2><table id="tasks"></table></section>
-  <section><h2>Harnesses</h2><table id="harnesses"></table></section>
+  <section><h2>Agent sessions</h2><table id="harnesses"></table></section>
   <section><h2>Agents</h2><table id="agents"></table></section>
   <section><h2>Pending approvals</h2><table id="approvals"></table></section>
-  <section class="wide"><h2>Questions for a human</h2><table id="escalations"></table></section>
+  <section class="wide"><h2>Needs input</h2><table id="escalations"></table></section>
   <section class="wide"><h2>Recent events</h2><table id="events"></table></section>
 </main>
 <script>
@@ -99,8 +99,8 @@ async function refresh() {
     table(document.getElementById('approvals'), ['Approval', 'Capability', 'Risk', 'Target', 'Task', 'Purpose', ''], s.approvals.map((a) =>
       '<tr><td><code>' + esc(a.approval_id) + '</code></td><td>' + esc(a.capability) + '</td><td>' + esc(a.risk || '') + '</td><td>' + esc(a.target) +
       '</td><td><code>' + esc(a.task_id || '') + '</code></td><td>' + esc(a.purpose || '') + '</td><td>' +
-      '<button data-a="approve" data-id="' + esc(a.approval_id) + '">Approve once</button> ' +
-      '<button data-a="reject" data-id="' + esc(a.approval_id) + '">Reject</button></td></tr>'));
+      '<button data-a="approve" data-id="' + esc(a.approval_id) + '">Allow once</button> ' +
+      '<button data-a="reject" data-id="' + esc(a.approval_id) + '">Deny</button></td></tr>'));
     table(document.getElementById('goals'), ['Goal', 'Status', 'Objective'], (s.goals || []).map((g) =>
       '<tr><td><code>' + esc(g.goal_id) + '</code></td><td class="' + cls(g.status) + '">' + esc(g.status) + '</td><td>' + esc(g.objective || g.request) + '</td></tr>'));
     table(document.getElementById('escalations'), ['Question', 'From', 'Kind', 'Text'], (s.escalations || []).map((q) =>
@@ -108,7 +108,7 @@ async function refresh() {
     table(document.getElementById('events'), ['#', 'Type', 'Actor', 'When'], s.events.map((e) =>
       '<tr><td>' + esc(e.sequence) + '</td><td><code>' + esc(e.type) + '</code></td><td>' + esc(e.actor.kind + ':' + e.actor.id) + '</td><td>' + esc(e.occurred_at) + '</td></tr>'));
   } catch (e) {
-    if (e.message === 'auth') { showLogin('That token was not accepted.'); return; }
+    if (e.message === 'auth') { showLogin('That token wasn’t accepted.'); return; }
     document.getElementById('meta').textContent = '· ' + e.message;
   }
 }

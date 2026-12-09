@@ -1,5 +1,5 @@
 /**
- * The pair of each kind of task (docs/ONBOARDING.md "When a worker reaches its quota"): the primary
+ * The pair of each type of task (docs/ONBOARDING.md "When a worker reaches its quota"): the primary
  * and what continues on a quota are said together, and the person can leave the fallback on
  * Automatic, choose to wait for the primary, or name one route.
  */
@@ -50,7 +50,7 @@ function route(over: Partial<WorkerRoutingPreview> = {}): WorkerRoutingPreview {
       ...claude,
       effort: 'high',
       effort_host_controlled: false,
-      reason: 'The next choice for this kind of task that does not use the same quota.',
+      reason: 'The next choice for this type of task that does not use the same quota.',
     },
     fallback_options: [claude, key],
     personal: null,
@@ -74,8 +74,8 @@ function mount(routes: WorkerRoutingPreview[]) {
 describe('the pair, in words', () => {
   it('names the primary with its tool and effort', () => {
     expect(routeLine(route())).toBe('GPT-6.1 Sol · Codex · medium effort');
-    expect(routeLine(route({ connection: null }))).toBe('GPT-6.1 Sol · any connected tool · medium effort');
-    expect(routeLine(route({ model: null }))).toBe('No ready recommendation');
+    expect(routeLine(route({ connection: null }))).toBe('GPT-6.1 Sol · any connected agent · medium effort');
+    expect(routeLine(route({ model: null }))).toBe('No recommendation available');
     expect(
       routeLine(route({ model: null, personal: { model: 'claude-opus-5-5', effort: null, fallback: null } })),
     ).toBe('Claude Opus 5.5 is unavailable');
@@ -83,20 +83,20 @@ describe('the pair, in words', () => {
 
   it('says Set in editor where the tool sets the effort', () => {
     expect(routeLine(route({ connection: 'cursor', effort: null, effort_host_controlled: true }))).toBe(
-      'GPT-6.1 Sol · Cursor CLI · effort: Set in editor',
+      'GPT-6.1 Sol · Cursor CLI · effort set in editor',
     );
     const hosted = route({
       fallback: { kind: 'route', ...claude, effort: null, effort_host_controlled: true, reason: 'x' },
     });
-    expect(fallbackLine(hosted)).toBe('Claude Sonnet 5.5 · Claude Code · effort: Set in editor');
+    expect(fallbackLine(hosted)).toBe('Claude Sonnet 5.5 · Claude Code · effort set in editor');
   });
 
   it('names the fallback, the wait, or that there is none', () => {
     expect(fallbackLine(route())).toBe('Claude Sonnet 5.5 · Claude Code · high effort');
     expect(fallbackLine(route({ fallback: { kind: 'wait' } }))).toBe('Wait for primary');
-    const none = route({ fallback: { kind: 'none', reason: 'Only Codex can run this kind of task now.' } });
+    const none = route({ fallback: { kind: 'none', reason: 'Only Codex can run this type of task now.' } });
     expect(fallbackLine(none)).toBe('No fallback available');
-    expect(fallbackReason(none)).toBe('Only Codex can run this kind of task now.');
+    expect(fallbackReason(none)).toBe('Only Codex can run this type of task now.');
     expect(fallbackReason(route())).toBe('');
     // A preview from a Friday that names no pair promises nothing.
     expect(fallbackLine({ ...route(), fallback: undefined } as unknown as WorkerRoutingPreview)).toBe(
@@ -128,29 +128,25 @@ describe('the pair, in words', () => {
 describe('the worker controls', () => {
   it('shows the pair above three controls, Fallback on quota after Effort', () => {
     const { el } = mount([route()]);
-    expect([...el.querySelectorAll('label')].map((l) => l.textContent)).toEqual([
-      'Model',
-      'Effort',
-      'Fallback on quota',
-    ]);
+    expect([...el.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Model', 'Effort', 'Fallback model']);
     expect([...el.querySelectorAll('select')].map((s) => s.getAttribute('aria-describedby'))).toHaveLength(3);
     expect(el.querySelector('h4')?.textContent).toBe('Frontend');
-    // The pair: what runs this kind of task, and what continues when that reaches its quota.
+    // The pair: what runs this type of task, and what continues when that reaches its quota.
     expect(pairRows(el)).toEqual([
       ['Primary', 'GPT-6.1 Sol · Codex · medium effort'],
-      ['Fallback on quota', 'Claude Sonnet 5.5 · Claude Code · high effort'],
+      ['Fallback model', 'Claude Sonnet 5.5 · Claude Code · high effort'],
     ]);
     expect(el.querySelector('.pn-charged')).toBeNull();
     // Only models some connected tool runs are offered.
     const model = controlBy<HTMLSelectElement>(el, 'Model');
-    expect([...model.options].map((o) => o.textContent)).toEqual(['Automatic', 'GPT-6.1 Sol', 'Claude Sonnet 5.5']);
+    expect([...model.options].map((o) => o.textContent)).toEqual(['Auto', 'GPT-6.1 Sol', 'Claude Sonnet 5.5']);
   });
 
   it('offers Automatic, Wait for primary, then each route that would run, a charged one marked', () => {
     const { el } = mount([route()]);
-    const fallback = controlBy<HTMLSelectElement>(el, 'Fallback on quota');
+    const fallback = controlBy<HTMLSelectElement>(el, 'Fallback model');
     expect([...fallback.options].map((o) => [o.value, o.textContent])).toEqual([
-      ['auto', 'Automatic'],
+      ['auto', 'Auto'],
       ['wait', 'Wait for primary'],
       ['route:claude-sonnet-5-5@claude-code', 'Claude Sonnet 5.5 · Claude Code'],
       ['route:claude-opus-5-5@api-anthropic', 'Claude Opus 5.5 · Anthropic API · Charged per use'],
@@ -160,7 +156,7 @@ describe('the worker controls', () => {
 
   it('saves each of the three kinds of value with the model and effort beside it', async () => {
     const { el, save } = mount([route()]);
-    const fallback = controlBy<HTMLSelectElement>(el, 'Fallback on quota');
+    const fallback = controlBy<HTMLSelectElement>(el, 'Fallback model');
     const press = async () => {
       buttonBy(el, 'Save preference').click();
       await flush();
@@ -196,9 +192,9 @@ describe('the worker controls', () => {
       personal: { model: null, effort: 'low', fallback: { mode: 'wait' } },
     });
     const { el, save } = mount([waiting]);
-    expect(controlBy<HTMLSelectElement>(el, 'Fallback on quota').value).toBe('wait');
+    expect(controlBy<HTMLSelectElement>(el, 'Fallback model').value).toBe('wait');
     expect(controlBy<HTMLSelectElement>(el, 'Effort').value).toBe('low');
-    expect(pairRows(el)[1]).toEqual(['Fallback on quota', 'Wait for primary']);
+    expect(pairRows(el)[1]).toEqual(['Fallback model', 'Wait for primary']);
     choose(controlBy<HTMLSelectElement>(el, 'Model'), 'claude-sonnet-5-5');
     buttonBy(el, 'Save preference').click();
     await flush();
@@ -214,25 +210,25 @@ describe('the worker controls', () => {
     const stale = route({
       fallback: {
         kind: 'none',
-        reason: 'Gemini 4 Argon through Gemini CLI cannot run this kind of task now. Choose another fallback.',
+        reason: 'Gemini 4 Argon through Gemini CLI cannot run this type of task now. Choose another fallback.',
       },
       fallback_options: [claude],
       personal: { model: null, effort: null, fallback: gone },
     });
     const { el, save } = mount([stale]);
-    const fallback = controlBy<HTMLSelectElement>(el, 'Fallback on quota');
+    const fallback = controlBy<HTMLSelectElement>(el, 'Fallback model');
     expect(fallback.value).toBe('route:gemini-4-argon@gemini');
     expect([...fallback.options].map((o) => o.textContent)).toEqual([
-      'Automatic',
+      'Auto',
       'Wait for primary',
       'Claude Sonnet 5.5 · Claude Code',
       'Gemini 4 Argon · Gemini CLI · Unavailable',
     ]);
     // The line says there is none, and why, in the resolver's words.
     expect(pairRows(el)[1]).toEqual([
-      'Fallback on quota',
+      'Fallback model',
       'No fallback available',
-      'Gemini 4 Argon through Gemini CLI cannot run this kind of task now. Choose another fallback.',
+      'Gemini 4 Argon through Gemini CLI cannot run this type of task now. Choose another fallback.',
     ]);
     expect(el.querySelector<HTMLElement>('.pn-worker-fallback')?.dataset.kind).toBe('none');
     buttonBy(el, 'Save preference').click();
@@ -292,37 +288,34 @@ describe('the pair as the Worker routing card shows it (2026-12-05)', () => {
       fallback: { kind: 'route', ...claude, effort: null, effort_host_controlled: true, reason: 'x' },
     });
     expect(pairRows(workerPair(hosted))).toEqual([
-      ['Primary', 'GPT-6.1 Sol · Cursor CLI · effort: Set in editor'],
-      ['Fallback on quota', 'Claude Sonnet 5.5 · Claude Code · effort: Set in editor'],
+      ['Primary', 'GPT-6.1 Sol · Cursor CLI · effort set in editor'],
+      ['Fallback model', 'Claude Sonnet 5.5 · Claude Code · effort set in editor'],
     ]);
   });
 
   it('promises nothing for a preview that names no pair', () => {
     const bare = { ...route(), fallback: undefined } as unknown as WorkerRoutingPreview;
-    expect(pairRows(workerPair(bare))[1]).toEqual(['Fallback on quota', 'No fallback available']);
+    expect(pairRows(workerPair(bare))[1]).toEqual(['Fallback model', 'No fallback available']);
   });
 
   it('shows a refused save beside the button, in the refusal’s words, and clears it on the next try', async () => {
     let refuse = true;
     const save = vi.fn(async () => {
-      if (refuse) throw new Error('Claude Sonnet 5.5 through Claude Code cannot run this kind of task now.');
+      if (refuse) throw new Error('Claude Sonnet 5.5 through Claude Code cannot run this type of task now.');
     });
     const el = workerPreferences([route(), route({ role: 'review', label: 'Review' })], models, save);
     document.body.replaceChildren(el);
     const [first, second] = [...el.querySelectorAll<HTMLElement>('.pn-worker-preference')];
     const alert = first?.querySelector<HTMLElement>('[role="alert"].pn-worker-error');
     expect(alert?.hidden).toBe(true);
-    choose(
-      controlBy<HTMLSelectElement>(first as HTMLElement, 'Fallback on quota'),
-      'route:claude-sonnet-5-5@claude-code',
-    );
+    choose(controlBy<HTMLSelectElement>(first as HTMLElement, 'Fallback model'), 'route:claude-sonnet-5-5@claude-code');
     buttonBy(first as HTMLElement, 'Save preference').click();
     await flush();
     expect(alert?.hidden).toBe(false);
-    expect(alert?.textContent).toBe('Claude Sonnet 5.5 through Claude Code cannot run this kind of task now.');
-    // Beside the control that was refused, not at another kind of task; the choice stays as made.
+    expect(alert?.textContent).toBe('Claude Sonnet 5.5 through Claude Code cannot run this type of task now.');
+    // Beside the control that was refused, not at another type of task; the choice stays as made.
     expect(second?.querySelector<HTMLElement>('.pn-worker-error')?.hidden).toBe(true);
-    expect(controlBy<HTMLSelectElement>(first as HTMLElement, 'Fallback on quota').value).toBe(
+    expect(controlBy<HTMLSelectElement>(first as HTMLElement, 'Fallback model').value).toBe(
       'route:claude-sonnet-5-5@claude-code',
     );
     expect(buttonBy(first as HTMLElement, 'Save preference').disabled).toBe(false);

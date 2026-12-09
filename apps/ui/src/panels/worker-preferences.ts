@@ -14,15 +14,15 @@ export const CHARGED_PER_USE = 'Charged per use';
 
 function effortWords(effort: string | null, hostControlled: boolean): string {
   if (effort) return `${effort} effort`;
-  return hostControlled ? `effort: ${SET_IN_EDITOR}` : 'effort set by the tool';
+  return hostControlled ? 'effort set in editor' : 'effort set by the agent';
 }
 
-/** "Claude Sonnet 5.5 · Claude Code · medium effort": what a kind of task runs with, by name. */
+/** "Claude Sonnet 5.5 · Claude Code · medium effort": what a type of task runs with, by name. */
 export function routeLine(route: WorkerRoutingPreview): string {
   if (!route.model) {
-    return route.personal?.model ? `${modelName(route.personal.model)} is unavailable` : 'No ready recommendation';
+    return route.personal?.model ? `${modelName(route.personal.model)} is unavailable` : 'No recommendation available';
   }
-  const connection = route.connection ? hostLabel(route.connection) : 'any connected tool';
+  const connection = route.connection ? hostLabel(route.connection) : 'any connected agent';
   return `${modelName(route.model)} · ${connection} · ${effortWords(route.effort, route.effort_host_controlled)}`;
 }
 
@@ -64,7 +64,7 @@ function routeKey(choice: { model: string; connection: string }): string {
 }
 
 /**
- * The pair of a kind of task, as a short list: what runs it, and what continues when that reaches
+ * The pair of a type of task, as a short list: what runs it, and what continues when that reaches
  * its quota. "Charged per use" is a chip of its own, "No fallback available" comes with its reason.
  */
 export function workerPair(route: WorkerRoutingPreview): HTMLElement {
@@ -76,7 +76,7 @@ export function workerPair(route: WorkerRoutingPreview): HTMLElement {
     h(
       'div',
       { class: 'pn-worker-fallback', dataset: { kind: route.fallback?.kind ?? 'none' } },
-      h('dt', null, 'Fallback on quota'),
+      h('dt', null, 'Fallback model'),
       h(
         'dd',
         null,
@@ -89,7 +89,7 @@ export function workerPair(route: WorkerRoutingPreview): HTMLElement {
 }
 
 /**
- * Model, effort and "Fallback on quota" for each kind of task: the one control PC setup and
+ * Model, effort and "Fallback on quota" for each type of task: the one control PC setup and
  * Settings both use. `save` gets all three, so saving one never resets another. A save that is
  * refused (its promise rejects) says why beside the button, in the refusal's own words.
  */
@@ -106,7 +106,7 @@ export function workerPreferences(
       let model = route.personal?.model ?? '';
       let effort: NonNullable<Preference['effort']> | '' = route.personal?.effort ?? '';
       const options = [
-        { value: '', label: 'Automatic' },
+        { value: '', label: 'Auto' },
         ...available.map((entry) => ({ value: entry.id, label: modelName(entry.id) })),
       ];
       if (model && !options.some((option) => option.value === model))
@@ -116,7 +116,7 @@ export function workerPreferences(
       });
       const effortSelect = select<NonNullable<Preference['effort']> | ''>(
         [
-          { value: '', label: 'Automatic' },
+          { value: '', label: 'Auto' },
           { value: 'low', label: 'Low' },
           { value: 'medium', label: 'Medium' },
           { value: 'high', label: 'High' },
@@ -134,7 +134,7 @@ export function workerPreferences(
         ['wait', { mode: 'wait' }],
       ]);
       const fallbackOptions = [
-        { value: 'auto', label: 'Automatic' },
+        { value: 'auto', label: 'Auto' },
         { value: 'wait', label: 'Wait for primary' },
       ];
       for (const option of route.fallback_options ?? []) {
@@ -191,12 +191,12 @@ export function workerPreferences(
             'Effort',
             effortSelect,
             route.effort_host_controlled
-              ? { hint: `${SET_IN_EDITOR}: the tool this runs in chooses the effort itself.` }
+              ? { hint: `${SET_IN_EDITOR}. The agent this runs in chooses the effort itself.` }
               : {},
           ).el,
         ),
-        field('Fallback on quota', fallbackSelect, {
-          hint: 'What continues the task when the primary reaches its quota.',
+        field('Fallback model', fallbackSelect, {
+          hint: 'What continues the task when the primary reaches its usage limit.',
         }).el,
         apply,
         refused,

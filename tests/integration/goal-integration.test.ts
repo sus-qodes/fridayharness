@@ -210,7 +210,9 @@ describe('goal branches', () => {
       checks: [],
     });
     // In a person's words (2026-11-19): no "fast-forward", branch or commit id.
-    expect(one.summary).toBe('merged into the goal: nothing else had changed there, so it went in as it was checked');
+    expect(one.summary).toBe(
+      'merged into the goal branch. Nothing else had changed there, so it went in as it was checked',
+    );
     const branch = `friday/goal-${goalId}`;
     expect((await git(['rev-parse', branch])).trim()).toBe(one.merged_commit);
     expect((await git(['show', `${branch}:src/a.mjs`])).trim()).toBe('export const a = 2;');
@@ -635,7 +637,7 @@ describe('agents at work at the same time (2026-11-18)', () => {
     const second = await integrationOf(td, s2.task_id);
     // Git alone calls two additions at one place a conflict; Friday keeps both and checks the result.
     expect(second, second.summary ?? '').toMatchObject({ status: 'integrated', conflicts: [] });
-    expect(second.summary).toContain("both sides' added lines were kept in CHANGELOG.md");
+    expect(second.summary).toContain("Both sides' added lines were kept in CHANGELOG.md");
     expect(second.checks.map((c) => [c.name, c.status])).toEqual([['tests', 'PASSED']]);
     const branch = `friday/goal-${goalId}`;
     const log = lf((await runGit(ws().projectDir, ['show', `${branch}:CHANGELOG.md`])).stdout);
@@ -764,9 +766,9 @@ describe('agents at work at the same time (2026-11-18)', () => {
     const failed = await integrationOf(td, raiseB);
     expect(failed.status).toBe('failed');
     expect(failed.summary).toMatch(
-      /^1 required check\(s\) ran out of time once merged with the goal’s other work, also on a second try with twice the time/,
+      /^1 required check\(s\) ran out of time once merged with the goal’s other changes, also on a second attempt with twice the time/,
     );
-    expect(failed.summary).toContain('more time in Settings → Checks');
+    expect(failed.summary).toContain('more time in Settings > Checks');
     expect(failed.checks?.[0]?.summary).toBe('ran out of time twice: stopped at its 2 s limit, then at 3 s');
     expect(reworks(td, raiseB)).toEqual([]);
     expect(pending(td).map(([, task]) => task)).toEqual([raiseB]);
@@ -952,7 +954,7 @@ describe('landing a completed goal', () => {
       plan: false,
     });
     expect(await plan(td, open.goal_id)).toMatchObject({ state: 'not_completed' });
-    await expect(land(td, open.goal_id)).rejects.toThrow(/only a completed goal lands/);
+    await expect(land(td, open.goal_id)).rejects.toThrow(/only a completed goal can be merged/);
   });
 
   it('makes a merge commit when the person committed meanwhile, and learns a merge made by hand', async () => {
@@ -1046,7 +1048,7 @@ describe('landing a completed goal', () => {
     // The person is editing the file the goal changes.
     writeFileSync(file('src/a.mjs'), 'export const a = 3; // mine\n');
     expect(await plan(td, goalId)).toMatchObject({ state: 'blocked', files: ['src/a.mjs'] });
-    await expect(land(td, goalId)).rejects.toThrow(/not committed, and the goal changes them too.*src\/a\.mjs/);
+    await expect(land(td, goalId)).rejects.toThrow(/uncommitted changes, and the goal changes them too.*src\/a\.mjs/);
     expect(await head()).toBe(before);
     expect(readFileSync(file('src/a.mjs'), 'utf8')).toBe('export const a = 3; // mine\n');
     await git(['checkout', '--', 'src/a.mjs']);
@@ -1572,7 +1574,7 @@ describe('landing a completed goal', () => {
     writeFileSync(file('src/a.mjs'), 'export const a = 3; // mine\n');
     const p = await plan(td, goalId);
     expect(p).toMatchObject({ state: 'blocked', files: ['src/a.mjs'] });
-    await expect(land(td, goalId)).rejects.toThrow(/not committed, and the goal changes them too/);
+    await expect(land(td, goalId)).rejects.toThrow(/uncommitted changes, and the goal changes them too/);
     expect(text('src/a.mjs')).toBe('export const a = 3; // mine\n');
   });
 
@@ -1667,7 +1669,7 @@ describe('landing a completed goal', () => {
         (es) => es.length >= 1,
         'the held landing on record',
       );
-      expect(String((held[0]?.payload as { reason?: string } | undefined)?.reason)).toContain('not committed');
+      expect(String((held[0]?.payload as { reason?: string } | undefined)?.reason)).toContain('uncommitted changes');
       expect(await head()).toBe(before);
       expect(text('src/a.mjs')).toBe('export const a = 3; // mine\n');
     });
@@ -1727,7 +1729,7 @@ describe('landing a completed goal', () => {
       // Nobody but the person worked in this folder: Friday claims no agent left them.
       expect(blocked.in_the_way).toEqual({ count: 2, left: 0, left_by: [], working: [] });
       // The plain landing still refuses, and changes nothing.
-      await expect(land(td, goalId)).rejects.toThrow(/not committed, and the goal changes them too/);
+      await expect(land(td, goalId)).rejects.toThrow(/uncommitted changes, and the goal changes them too/);
       expect(text('src/a.mjs')).toBe(MINE);
 
       const landed = await landAside(td, goalId);
@@ -1765,7 +1767,7 @@ describe('landing a completed goal', () => {
       expect(second.restored.sort()).toEqual(['src/a.mjs', 'src/c.mjs']);
       expect(text('src/c.mjs')).toBe(SCRATCH);
       expect((await planOf(td, goalId)).set_aside).toBeUndefined();
-      await expect(putBack(td, goalId)).rejects.toThrow(/nothing of this goal is set aside/);
+      await expect(putBack(td, goalId)).rejects.toThrow(/Nothing of this goal is set aside/);
       // The copy itself is never deleted by putting it back.
       expect(await asideRefs()).toEqual([ref]);
     });
@@ -1875,7 +1877,7 @@ describe('landing a completed goal', () => {
     expect(p.reason).toContain('already there');
     // What there is to review and commit.
     expect(p.files).toContain('src/a.mjs');
-    await expect(land(td, goalId)).rejects.toThrow(/there is no branch to land/);
+    await expect(land(td, goalId)).rejects.toThrow(/There is no branch to merge/);
     const snapshot = await td.operator.get<{ goal_landing?: Record<string, { work: string }> }>(
       td.operator.projectPath('/ui/snapshot'),
     );
@@ -2142,7 +2144,7 @@ describe('a lockfile a clean install refuses (2026-11-18)', () => {
       const one = asked();
       expect(one).toHaveLength(1);
       expect(one[0]?.status).toBe('pending');
-      expect(one[0]?.question).toContain('package-lock.json does not match package.json');
+      expect(one[0]?.question).toContain('package-lock.json doesn’t match package.json');
       const details = JSON.parse(String(one[0]?.details_json)) as { lockfile: string; missing: string[] };
       expect(details.lockfile).toBe('package-lock.json');
       expect(details.missing.join(' ')).toMatch(/Missing: small@/);
@@ -2224,7 +2226,7 @@ describe('a lockfile a clean install refuses (2026-11-18)', () => {
       // The project's own tests pass: only the clean install tells.
       expect(refused.verification.checks.find((c) => c.name === 'tests')?.status).toBe('PASSED');
       expect(failed).toMatchObject({ status: 'FAILED', origin: 'friday', required: true });
-      expect(failed?.summary).toContain('package-lock.json does not match package.json');
+      expect(failed?.summary).toContain('package-lock.json doesn’t match package.json');
       expect(failed?.summary).toContain('Run "npm install"');
       expect(failed?.artifact_ref).toMatch(/^artifact:/);
       expect(refused.task.status).not.toBe('COMPLETED');
@@ -2303,7 +2305,7 @@ describe('checks that fit the change (2026-11-18)', () => {
     expect(nothing.task.status, JSON.stringify(nothing.verification.checks)).toBe('COMPLETED');
     expect(ran(nothing.verification)).toEqual([]);
     expect(nothing.verification.summary).toContain(
-      "nothing was changed, so the project's checks were not run (tests, lint)",
+      'nothing was changed, so the project checks weren’t run (tests, lint)',
     );
     await runOnce(td);
 

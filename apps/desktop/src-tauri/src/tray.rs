@@ -179,13 +179,13 @@ pub fn build(app: &AppHandle, show_notch: bool) -> tauri::Result<Items<Wry>> {
     let status = MenuItem::with_id(app, "status", "Starting Friday…", false, None::<&str>)?;
     let version = MenuItem::with_id(app, "version", format!("Friday desktop {}", env!("CARGO_PKG_VERSION")), false, None::<&str>)?;
     let show = CheckMenuItem::with_id(app, "show_notch", "Show Notch", true, show_notch, None::<&str>)?;
-    let studio = MenuItem::with_id(app, "studio", "Open Studio", true, None::<&str>)?;
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let studio = MenuItem::with_id(app, "studio", "Open Friday", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let open_project = MenuItem::with_id(app, "open_project", "Open another project…", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;
     let mute = CheckMenuItem::with_id(app, "mute", "Mute sounds", true, false, None::<&str>)?;
     let browser = MenuItem::with_id(app, "browser", "Open in browser", true, None::<&str>)?;
-    let halt = MenuItem::with_id(app, "halt", "Halt…", true, None::<&str>)?;
+    let halt = MenuItem::with_id(app, "halt", "Stop all agents…", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop Friday", true, None::<&str>)?;
     let restart = MenuItem::with_id(app, "restart", "Restart Friday", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

@@ -19,7 +19,7 @@ import type { AppContext } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { shortId, timeAgo, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
-import { errorOf, field, fold, note, plain, select, type Teardown } from './common.js';
+import { errorOf, failureText, field, fold, note, plain, select, type Teardown } from './common.js';
 
 export type PinScope = 'role' | 'task';
 
@@ -59,8 +59,8 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     model: '',
   };
 
-  const everything = h('div', { class: 'pn-one-model' }, h('div', { class: 'muted' }, 'Reading the model choice…'));
-  const pinsList = h('div', { class: 'pn-pins' }, h('div', { class: 'muted' }, 'Reading the choices…'));
+  const everything = h('div', { class: 'pn-one-model' }, h('div', { class: 'muted' }, 'Loading the model choice…'));
+  const pinsList = h('div', { class: 'pn-pins' }, h('div', { class: 'muted' }, 'Loading the choices…'));
   const pinForm = h('div', { class: 'pn-pin-form' });
   const more = fold('A model for one kind of work or one task', { class: 'pn-pins-more' }, pinsList, pinForm);
 
@@ -73,15 +73,15 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     if (p.scope === 'project') return 'Every task';
     if (p.scope === 'kind') return `Every ${kindWord(p.target)} task`;
     if (p.scope === 'task') return `The task ${p.target ? taskName(p.target) : ''}`.trim();
-    return WORK_LABEL.get(p.target ?? '') ?? `Work of the role ${visible(truncate(p.target ?? '', 80))}`;
+    return WORK_LABEL.get(p.target ?? '') ?? `Tasks for the role ${visible(truncate(p.target ?? '', 80))}`;
   };
 
   /** USD per million tokens of the models Friday knows a price for. */
   let prices: Record<string, { input: number; output: number }> = {};
-  /** "$4 to read and $20 to write a million tokens", or null without a price. */
+  /** "$4 per 1M input tokens and $20 per 1M output tokens", or null without a price. */
   const priceWords = (model: string): string | null => {
     const p = prices[model];
-    return p ? `$${p.input} to read and $${p.output} to write a million tokens` : null;
+    return p ? `$${p.input} per 1M input tokens and $${p.output} per 1M output tokens` : null;
   };
   /**
    * What choosing one model for everything costs, beside the least costly model an agent here runs
@@ -98,9 +98,9 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     const less = cheaper && own && (prices[cheaper.id]?.output ?? Infinity) < own.output ? cheaper : undefined;
     return `${modelName(model)} costs ${mine}.${
       less
-        ? ` ${modelName(less.id)} costs ${priceWords(less.id)}: letting Friday choose gives it the work it does as well.`
+        ? ` ${modelName(less.id)} costs ${priceWords(less.id)}. With Auto, Friday gives it the tasks it does as well.`
         : ''
-    } Simple questions run on it too.`;
+    } Simple questions run on ${modelName(model)} too.`;
   };
 
   // ---- the one choice
@@ -116,23 +116,23 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
       });
     }
     const choice = select(
-      [{ value: FRIDAY_CHOOSES, label: 'Let Friday choose for each task (recommended)' }, ...options],
+      [{ value: FRIDAY_CHOOSES, label: 'Auto (recommended)' }, ...options],
       current?.model ?? FRIDAY_CHOOSES,
       (v) => void choose(v),
     );
     choice.disabled = busy;
     replace(
       everything,
-      field('Which model does the work?', choice, {
+      field('Model for all tasks', choice, {
         hint: current
-          ? 'Every task runs on this model, so only agents that can run it take work.'
-          : 'Friday picks a model for each kind of work from its ranking, on whichever agent is free.',
+          ? 'Every task runs on this model, so only agents that can run it take tasks.'
+          : 'Friday picks a model for each kind of work from its ranking, on whichever agent is idle.',
       }).el,
       current?.model && pinCost(current.model)
         ? h('p', { class: 'pn-pin-cost', dataset: { role: 'pin-cost' } }, pinCost(current.model))
         : null,
       note(
-        'An agent you run in your own editor (Claude Code in VS Code, Antigravity) chooses its own model: this choice does not reach it.',
+        'An agent you run in your own editor (Claude Code in VS Code, Antigravity) chooses its own model. This setting doesn’t apply to it.',
       ),
     );
   }
@@ -144,7 +144,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     busy = true;
     renderEverything();
     const done = await ctx.act(
-      model ? 'Use one model' : 'Let Friday choose',
+      model ? 'Couldn’t set the model for every task' : 'Couldn’t switch to Auto',
       async () => {
         // The old choice goes first: two project-wide models would leave it open which one counts.
         if (was) await ctx.api.unpin(was.pin_id);
@@ -153,7 +153,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
         }
         return true;
       },
-      model ? `Every task now runs on ${modelName(model)}` : 'Friday chooses the model for each task again',
+      model ? `Every task now runs on ${modelName(model)}.` : 'Friday picks the model for each task again.',
     );
     busy = false;
     if (td.done) return;
@@ -169,7 +169,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     replace(
       pinsList,
       live.length === 0
-        ? h('div', { class: 'muted' }, 'None: the choice above covers every task.')
+        ? h('div', { class: 'muted' }, 'None. The choice above covers every task.')
         : h(
             'ul',
             { class: 'pn-list' },
@@ -181,7 +181,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
               // agent's own choice runs instead, and the person sees why.
               const gone = p.model !== null && models.length > 0 && !models.some((m) => m.id === p.model);
               const what = p.model
-                ? `→ ${modelName(plain(p.model, 80))}${gone ? ' (not offered now: its agent chooses its own)' : ''}`
+                ? `→ ${modelName(plain(p.model, 80))}${gone ? ' (not offered now, so its agent chooses its own)' : ''}`
                 : '';
               return h(
                 'li',
@@ -192,7 +192,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
                 p.note ? h('span', { class: 'muted' }, plain(p.note, 200)) : null,
                 button('Remove', () => void unpin(p), {
                   class: 'btn btn-ghost',
-                  ariaLabel: `Remove the model choice for ${forWhat(p).toLowerCase()}`,
+                  ariaLabel: `Remove model choice for ${forWhat(p).toLowerCase()}`,
                 }),
               );
             }),
@@ -212,14 +212,14 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     } catch (e) {
       if (td.done) return;
       const err = errorOf(e);
-      const said = `Could not read the model choices: ${err.code ? `${err.code} ` : ''}${plain(err.message, 300)}`;
+      const said = `Couldn’t load the model choices. ${failureText(err)}`;
       replace(everything, h('div', { class: 'field-error' }, said));
       replace(pinsList, h('div', { class: 'field-error' }, said));
     }
   }
 
   async function unpin(p: RoutingPinView) {
-    const r = await ctx.act('Remove the model choice', () => ctx.api.unpin(p.pin_id), 'Removed');
+    const r = await ctx.act('Couldn’t remove the model choice', () => ctx.api.unpin(p.pin_id), 'Model choice removed');
     if (r && !td.done) void loadPins();
   }
 
@@ -247,7 +247,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
       target = select(
         tasks.length
           ? tasks.map((t) => ({ value: t.task_id, label: truncate(plain(t.summary, 80), 70) }))
-          : [{ value: '', label: 'No open task', disabled: true }],
+          : [{ value: '', label: 'No open tasks', disabled: true }],
         pinState.target,
         (v) => {
           pinState.target = v;
@@ -266,7 +266,7 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
     const model = select(
       offered.length
         ? offered.map((m) => ({ value: m.id, label: modelLabel(m) }))
-        : [{ value: '', label: 'No model an agent here can run', disabled: true }],
+        : [{ value: '', label: 'No models an agent here can run', disabled: true }],
       pinState.model,
       (v) => {
         pinState.model = v;
@@ -285,14 +285,14 @@ export function routingPins(ctx: AppContext, td: Teardown): RoutingPins {
 
   async function addPin() {
     if (!pinState.target || !pinState.model) {
-      ctx.toast({ kind: 'warn', text: 'Choose what it is for and a model' });
+      ctx.toast({ kind: 'warn', text: 'Choose what the model is for, and a model.' });
       return;
     }
     const model = pinState.model;
     const r = await ctx.act(
-      'Choose a model',
+      'Couldn’t save the model choice',
       () => ctx.api.pin({ scope: pinState.scope, target: pinState.target, model }),
-      `${modelName(model)} is used for it from its next start`,
+      `${modelName(model)} is used for it from its next start.`,
     );
     if (r && !td.done) void loadPins();
   }

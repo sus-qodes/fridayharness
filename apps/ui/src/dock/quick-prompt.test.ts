@@ -89,7 +89,7 @@ describe('the goal line (review §4, owner decision 4)', () => {
     await t.enter();
     expect(posts(t.ctx, '/goals')[0]?.body).toMatchObject({ request: 'Add subscriptions', plan: false });
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: 'goal_new', mode: 'first' });
-    expect(t.feedback.textContent).toBe('Goal created: write its plan in the editor.');
+    expect(t.feedback.textContent).toBe('Goal created. Write its plan in the editor.');
     expect(t.onDone).toHaveBeenCalledTimes(1);
   });
 
@@ -105,8 +105,8 @@ describe('the goal line (review §4, owner decision 4)', () => {
     await t.enter();
     await t.enter();
     expect(t.ctx.store.select('ui').modal).toBeNull();
-    expect(t.feedback.textContent).toBe('The goal was not created.');
-    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Create a goal' });
+    expect(t.feedback.textContent).toBe('Couldn’t create the goal.');
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t create the goal' });
     expect(t.input.value).toBe('Add subscriptions');
     expect(t.onDone).not.toHaveBeenCalled();
   });
@@ -265,8 +265,8 @@ describe('Ask, Do or Plan on the line itself (2026-11-18)', () => {
         mode: 'ask',
       },
     ]);
-    expect(t.feedback.textContent).toBe('Asked. The answer will wait for you here.');
-    expect(t.ctx.toasts.at(-1)?.text).toBe('Asked: the answer appears here when it is ready');
+    expect(t.feedback.textContent).toBe('Asked. The answer will appear here.');
+    expect(t.ctx.toasts.at(-1)?.text).toBe('Asked. The answer appears here when it’s ready.');
     // No plan editor opens for a question, planner or not.
     expect(t.ctx.store.select('ui').modal).toBeFalsy();
     expect(t.onDone).toHaveBeenCalledOnce();

@@ -16,7 +16,8 @@
  * In the desktop shell native notifications come from Rust (plan §8.7); the Notch window runs this
  * module against the shell's `notify`, so the same rules hold there.
  */
-import type { SnapshotInboxItem, SnapshotTask, UiSnapshot } from '@friday/protocol';
+import type { SnapshotTask, UiSnapshot } from '@friday/protocol';
+import { agentLabel, agentName, senderName } from '../model/agent-names.js';
 import { capabilityWords } from '../model/capability-words.js';
 import { visible } from '../model/text.js';
 import { attentionWords, nextExpiryIn, turnHost, turnPrompt, waitingItems } from '../notch/derive.js';
@@ -121,12 +122,12 @@ function short(text: string | null | undefined, max = 160): string {
   return text ? truncate(cleanText(text), max) : '';
 }
 
-/** Who sent a message, as the Messages drawer names them. */
-function sender(m: SnapshotInboxItem): string {
-  if (m.from.kind === 'agent') return m.from.agent_key ?? m.from.id;
-  if (m.from.kind === 'master_brain') return 'Friday’s planner';
-  if (m.from.kind === 'system') return 'Friday';
-  return m.from.kind;
+/**
+ * The agent a notice is about, before what it says: its name as every screen gives it ("Claude
+ * Code"), its key when the board does not know it, nothing without one.
+ */
+function agentLead(board: UiSnapshot, key: string | null): string {
+  return key ? `${agentName(board, key) ?? short(key, 40)}: ` : '';
 }
 
 /**
@@ -165,8 +166,8 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
       memory.seen.add(item.key);
       notices.push({
         key: item.key,
-        title: 'Work is ready for you to check',
-        body: `${item.task.agent_key ? `${short(item.task.agent_key, 40)}: ` : ''}${short(item.task.summary)}`,
+        title: 'A task is ready for review',
+        body: `${agentLead(board, item.task.agent_key)}${short(item.task.summary)}`,
         taskId: item.taskId,
       });
     } else if (item.kind === 'stopped' || item.kind === 'asking') {
@@ -179,8 +180,8 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
       memory.seen.add(item.key);
       notices.push({
         key: item.key,
-        title: `${short(item.agentKey, 40)} has gone quiet`,
-        body: `Look at ${turnHost(item.host)}: ${short(item.task.summary)}`,
+        title: `${short(agentLabel(board, item.agentKey, 'An agent'), 40)} stopped responding`,
+        body: `Check ${turnHost(item.host)}. ${short(item.task.summary)}`,
         taskId: item.taskId,
       });
     } else if (item.kind === 'turn') {
@@ -188,14 +189,14 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
       memory.seen.add(item.key);
       notices.push({
         key: item.key,
-        title: `Your turn in ${turnHost(item.host)}`,
-        body: `Type ${turnPrompt(item.host)} there: ${short(item.task.summary)}`,
+        title: `Start this task in ${turnHost(item.host)}`,
+        body: `Type ${turnPrompt(item.host)} there. ${short(item.task.summary)}`,
         taskId: item.taskId,
       });
     } else if (item.kind === 'land') {
       if (memory.seen.has(item.key)) continue;
       memory.seen.add(item.key);
-      notices.push({ key: item.key, title: 'A goal is ready to land', body: short(item.request), taskId: null });
+      notices.push({ key: item.key, title: 'A goal is ready to merge', body: short(item.request), taskId: null });
     } else if (item.kind === 'answer') {
       if (memory.seen.has(item.key)) continue;
       memory.seen.add(item.key);
@@ -211,12 +212,12 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
     if (memory.seen.has(p.key)) continue;
     memory.seen.add(p.key);
     // A plan a person proposed themselves is not announced to them (2026-11-17): it said "A plan
-    // waits for your review" the moment they pressed Propose. It still waits in the list.
+    // is ready for your review" the moment they pressed Propose. It still waits in the list.
     if (p.own) continue;
     const goal = board.goals.find((g) => g.goal_id === p.goalId);
     notices.push({
       key: p.key,
-      title: 'A plan waits for your review',
+      title: 'A plan is ready for your review',
       body: short(goal?.objective ?? goal?.request ?? board.plans[p.goalId]?.proposed?.summary ?? ''),
       taskId: null,
     });
@@ -227,7 +228,7 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
     notices.push({
       key: `blocked:${t.task_id}:${t.updated_at}`,
       title: 'An agent is blocked',
-      body: `${t.agent_key ? `${short(t.agent_key, 40)}: ` : ''}${short(t.waiting_note ?? t.summary)}`,
+      body: `${agentLead(board, t.agent_key)}${short(t.waiting_note ?? t.summary)}`,
       taskId: t.task_id,
     });
   }
@@ -240,8 +241,8 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
     const m = item.message;
     notices.push({
       key: item.key,
-      title: 'A message waits for your reply',
-      body: `${short(sender(m), 40)}: ${short(m.subject ?? m.preview)}`,
+      title: 'A message needs your reply',
+      body: `${short(senderName(board, m.from), 40)}: ${short(m.subject ?? m.preview)}`,
       taskId: item.taskId,
       drawer: { kind: 'inbox', id: item.id },
     });
@@ -251,7 +252,7 @@ export function diffNotices(memory: NoticeMemory, board: UiSnapshot, now: number
     if (memory.failed.get(t.task_id) === t.status) continue;
     notices.push({
       key: `${t.status === 'FAILED' ? 'failed' : 'lost'}:${t.task_id}:${t.updated_at}`,
-      title: t.status === 'FAILED' ? 'A task failed' : 'An agent was lost',
+      title: t.status === 'FAILED' ? 'A task’s checks failed' : 'An agent was interrupted',
       body: short(t.summary),
       taskId: t.task_id,
     });
@@ -315,7 +316,7 @@ export function startNotifierWith(ctx: AppContext, opts: { title?: string }, env
     if (rest > 0) {
       show({
         key: `more:${notices[MAX_PER_UPDATE]?.key ?? rest}`,
-        title: `${project}: ${rest} more ${rest === 1 ? 'item needs' : 'items need'} you`,
+        title: `${project}: ${rest} more ${rest === 1 ? 'item needs' : 'items need'} your input`,
         body: 'Open Friday to see them.',
         taskId: null,
       });
@@ -370,7 +371,7 @@ export function startNotifierWith(ctx: AppContext, opts: { title?: string }, env
     announce([
       {
         key: `stopped:${ctx.now()}`,
-        title: 'Friday stopped',
+        title: 'Friday isn’t running',
         body: 'Open it again from its shortcut or the desktop app.',
         taskId: null,
       },

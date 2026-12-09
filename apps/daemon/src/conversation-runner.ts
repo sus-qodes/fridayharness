@@ -60,7 +60,7 @@ const HOST_RETRY_MS = 5000;
 const EFFORTS = new Set(['low', 'medium', 'high']);
 /** Why a message made from an earlier turn does not start when that turn is not handed over with it. */
 const TURN_GONE =
-  'the message it is about was taken back, so nothing says what to do. Say what you want in your own words and send it again';
+  'The message it is about was taken back, so nothing says what to do. Say what you want in your own words and send it again.';
 
 /**
  * What a message says when a person pressed "Make this change" or "Make a plan" on an earlier
@@ -99,10 +99,20 @@ export interface TurnInput {
 
 const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 480);
 
+/** A reason as a sentence of its own: a plain first word is raised (a name or an id is not), one full stop. */
+function asSentence(reason: string): string {
+  const text = reason.trim();
+  const first = /^[a-z]+(?=[\s,])/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
 /** A task is kept for an agent by its key, which a plan's task takes only as a plain one. */
 function plainKey(key: string): string {
   if (AGENT_KEY.test(key)) return key;
-  throw new FridayError('invalid_request', `a task cannot be kept for the agent "${key}": its name is not a plain key`);
+  throw new FridayError(
+    'invalid_request',
+    `A task can’t be kept for the agent "${key}" because its name isn’t a plain key.`,
+  );
 }
 
 export class TurnRunner {
@@ -211,16 +221,16 @@ export class TurnRunner {
   #checked(input: TurnInput): { text: string; mode: TurnInput['mode']; pick?: TurnPick | null; from_turn?: string } {
     const typed = input.text?.trim() ?? '';
     const text = typed || (input.from_turn && input.mode !== 'ask' ? FROM_TURN_TEXT[input.mode] : '');
-    if (!text) throw new FridayError('invalid_request', 'a message needs its text');
+    if (!text) throw new FridayError('invalid_request', 'A message needs text.');
     const pick = input.pick ?? null;
     if (input.mode === 'plan' && pick && (pick.agent || pick.model || pick.effort)) {
       throw new FridayError(
         'invalid_request',
-        'a plan takes no choice of agent, model or effort: Friday gives out its tasks when you approve it, and each task can be given to an agent then. Send it with "Friday picks"',
+        'A plan takes no choice of agent, model or effort. Friday assigns its tasks when you approve it, and you can assign each task to an agent then. Send it with "Auto".',
       );
     }
     if (pick?.effort && !EFFORTS.has(pick.effort)) {
-      throw new FridayError('invalid_request', `"${pick.effort}" is not an effort: choose low, medium or high`);
+      throw new FridayError('invalid_request', `"${pick.effort}" isn’t an effort. Choose low, medium or high.`);
     }
     if (pick?.agent) this.#agentFor(pick.agent);
     if (pick?.model) {
@@ -228,7 +238,7 @@ export class TurnRunner {
       if (!routing) throw new FridayError('capability_unsupported', 'this daemon routes no models');
       routing.refreshHostModels();
       if (!routing.models.some((m) => m.id === pick.model)) {
-        throw new FridayError('invalid_request', `${pick.model} is not a model Friday knows here`);
+        throw new FridayError('invalid_request', `${pick.model} isn’t a model Friday knows here.`);
       }
     }
     return {
@@ -312,8 +322,8 @@ export class TurnRunner {
     throw new FridayError(
       'invalid_request',
       started
-        ? `no ${connectionLabel(host)} agent has worked in this project yet, and this Friday starts none by itself. Let Friday pick, or choose one that is listed`
-        : `no agent "${wanted}" has worked in this project yet. Let Friday pick, or choose one that is listed`,
+        ? `No ${connectionLabel(host)} agent has worked in this project yet, and this Friday starts none by itself. Choose Auto, or choose one that is listed.`
+        : `No agent "${wanted}" has worked in this project yet. Choose Auto, or choose one that is listed.`,
       { agent: wanted },
     );
   }
@@ -323,7 +333,7 @@ export class TurnRunner {
     if (!host || !pcSetupGrants(this.#deps.env).disabled.includes(host)) return;
     throw new FridayError(
       'invalid_request',
-      `${connectionLabel(host)} is turned off in Friday's setup on this computer. Turn it on there, or let Friday pick`,
+      `${connectionLabel(host)} is turned off in Friday’s setup on this computer. Turn it on there, or choose Auto.`,
       { host },
     );
   }
@@ -337,7 +347,7 @@ export class TurnRunner {
     if (!this.#missing(host)) return;
     throw new FridayError(
       'invalid_request',
-      `${connectionLabel(host)} was not found on this computer. Install it and sign in, or let Friday pick`,
+      `${connectionLabel(host)} was not found on this computer. Install it and sign in, or choose Auto.`,
       { host },
     );
   }
@@ -422,7 +432,7 @@ export class TurnRunner {
       // Taken back, or not its turn after all (the state service keeps the order): nothing to do.
       const now = conversations.turn(this.#pid, turn.id);
       if (now.status !== 'queued' || (isFridayError(e) && e.errorName === 'invalid_state_transition')) return false;
-      this.#fail(turn.id, null, `Friday could not start this: ${reasonOf(e)}`);
+      this.#fail(turn.id, null, `Friday couldn’t start this. ${asSentence(reasonOf(e))}`);
       return true;
     }
     if (mode !== 'plan') this.#direct(conversationId, turn, goal, record);
@@ -448,7 +458,7 @@ export class TurnRunner {
         this.#keptForHost(turn, task);
       }
     } catch (e) {
-      this.#fail(turn.id, goal.goal_id, `Friday could not start this: ${reasonOf(e)}`);
+      this.#fail(turn.id, goal.goal_id, `Friday couldn’t start this. ${asSentence(reasonOf(e))}`);
     }
   }
 
@@ -515,7 +525,7 @@ export class TurnRunner {
     if (this.#deps.workers.active && !this.#deps.workers.noteFor(task.task_id)) {
       this.#deps.workers.note(task.task_id, {
         code: 'worker_starting',
-        text: `Friday is getting ${connectionLabel(host)} ready for it`,
+        text: `Friday is starting ${connectionLabel(host)} for it`,
       });
     }
     this.#askHost(task.task_id, host);
@@ -645,7 +655,7 @@ export class TurnRunner {
     if (turn.kind !== 'message')
       throw new FridayError('invalid_request', `turn ${turnId} is a reply; a message is stopped`);
     if (turn.status === 'cancelled') return turn;
-    const reason = 'stopped by the person';
+    const reason = 'stopped by you';
     if (turn.status === 'queued') {
       return conversations.changeTurn(this.#pid, HUMAN, turnId, { status: 'cancelled' }, { reason });
     }

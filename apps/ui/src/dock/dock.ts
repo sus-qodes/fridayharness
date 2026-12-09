@@ -1,7 +1,7 @@
 /**
  * The dock at the bottom centre of the Studio (handoff Part 06 §6, plan §7.6, the product review
- * of 2026-10-17 §4): New goal, Agents, Pause/Resume, and Halt behind a separator. Semi-transparent
- * until hovered or focused. Search and the gear are the header's (the dock showed them a second
+ * of 2026-10-17 §4): New goal, Agents, Pause/Resume, and Stop all agents behind a separator.
+ * Semi-transparent until hovered or focused. Search and the gear are the header's (the dock showed them a second
  * time on the same screen); Mute lives in the palette, Settings → Sound, the desktop Notch's footer
  * and the tray. Fit and Zoom are the canvas's own toolbar, beside the minimap (handoff Part 03 §3).
  * `registerDock` registers the halt dialog.
@@ -12,10 +12,10 @@ import { icon } from '../ui/svg.js';
 import { isConnected, isPaused, openHalt, pauseFriday, resumeFriday } from './actions.js';
 import { haltDialog } from './halt-dialog.js';
 
-/** What the Pause button says it does; Halt is the other switch, named so the two are not confused. */
+/** What the Pause button says it does; Stop all agents is the other switch, named so the two differ. */
 export const PAUSE_TITLE =
-  'Pause Friday: nothing new starts and running agents stop at their next step; Halt stops them now';
-export const RESUME_TITLE = 'Resume Friday: agents continue';
+  'Pause Friday. Nothing new starts and running agents stop at their next step. To stop them now, use Stop all agents.';
+export const RESUME_TITLE = 'Resume Friday. Agents continue.';
 
 export function mountDock(ctx: AppContext, container: HTMLElement): Component {
   let busy = false;
@@ -33,9 +33,9 @@ export function mountDock(ctx: AppContext, container: HTMLElement): Component {
   const pauseLabel = h('span', { class: 'dk-label' }, 'Pause');
   const pauseIcon = h('span', { class: 'dk-icon' }, icon('pause', 15));
   const pause = button([pauseIcon, pauseLabel], () => void togglePause(), { class: 'btn btn-ghost dk-btn dk-pause' });
-  const halt = button([icon('halt', 15), h('span', { class: 'dk-label' }, 'Halt')], () => openHalt(ctx), {
+  const halt = button([icon('halt', 15), h('span', { class: 'dk-label' }, 'Stop all agents')], () => openHalt(ctx), {
     class: 'btn btn-danger dk-btn dk-halt-btn',
-    title: 'Halt: stop the work in progress now and pause Friday',
+    title: 'Stop the tasks in progress now and pause Friday',
   });
 
   const el = h(

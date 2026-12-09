@@ -33,7 +33,7 @@ describe('models as a person chooses them', () => {
       'openai/gpt-6.1-sol',
       'openai/gpt-6-astra',
       'gpt-5.6-luna',
-      // Antigravity's own choice first, then what it offers here, by name.
+      // Antigravity default first, then what it offers here, by name.
       'antigravity-default',
       'gemini-4-hydrogen-high',
       'gemini-4-hydrogen-low',
@@ -86,10 +86,8 @@ describe('models as a person chooses them', () => {
     );
     expect(modelName('gemini-4-hydrogen-xhigh')).toBe('Gemini 4 Hydrogen (Extra high)');
     expect(modelName('gemini-5-pro')).toBe('Gemini 5 Pro');
-    expect(modelName('antigravity-default')).toBe("Antigravity's own choice");
-    expect(modelLabel({ id: 'antigravity-default', vendors: ['antigravity'] })).toBe(
-      'Antigravity, with its own choice of model',
-    );
+    expect(modelName('antigravity-default')).toBe('Antigravity default');
+    expect(modelLabel({ id: 'antigravity-default', vendors: ['antigravity'] })).toBe('Antigravity (default model)');
     // Only Antigravity-style ids are reworded; anything else stays as it is written.
     expect(modelName('gemini_odd/name')).toBe('gemini_odd/name');
   });

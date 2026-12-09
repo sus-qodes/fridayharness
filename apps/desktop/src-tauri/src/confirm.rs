@@ -91,32 +91,32 @@ fn shown(v: Option<&str>) -> String {
 /// `looseningWords`. None for a setting this dialog cannot put into words: it is shown as written.
 pub(crate) fn loosening_words(setting: &str, to: &str) -> Option<String> {
     match setting {
-        "verification.auto_on_completion" => return Some("Finished work is checked automatically".into()),
+        "verification.auto_on_completion" => return Some("Checks run automatically on finished tasks".into()),
         "master_brain.auto_approve" => return Some("Plans start without waiting for your approval".into()),
         "sandbox" => {
             return Some(
-                "This folder is treated as disposable: commands that would wait for your approval run on their own".into(),
+                "This folder is treated as disposable, so commands that would need your approval run without asking".into(),
             )
         }
         _ => {}
     }
     let class = setting.strip_prefix("autonomy.")?;
     let what = match class {
-        "file.write" => "run commands that change files Friday cannot name",
+        "file.write" => "run commands that change files Friday can’t identify",
         "git.mutate" => "commit and change branches",
         "package.install" => "install packages",
         "fs.destructive" => "delete files with a command",
         "process.kill" => "stop running programs",
         "network.fetch" => "download with a command",
-        "unknown" => "run commands Friday does not recognise",
+        "unknown" => "run commands Friday doesn’t recognize",
         "git.push" => "push to a remote",
         "git.force" => "force-push",
         "network.publish" => "publish a package",
         _ => return None,
     };
     match to {
-        "auto" => Some(format!("Agents may {what} without asking")),
-        "review" => Some(format!("Agents may {what} once you approve it in Friday")),
+        "auto" => Some(format!("Agents can {what} without asking")),
+        "review" => Some(format!("Agents can {what} after you approve it in Friday")),
         _ => None,
     }
 }
@@ -161,9 +161,9 @@ pub fn clamp_ttl(ttl: i64) -> i64 {
 
 fn reach_text(reuse: &str) -> &'static str {
     match reuse {
-        "once" => "once (this one use)",
-        "run" => "this attempt (every use until the agent's run ends)",
-        _ => "this whole task (every attempt, every agent working on it)",
+        "once" => "Once (this use only)",
+        "run" => "This attempt (every use until the agent’s session ends)",
+        _ => "This task (every attempt, by every agent working on it)",
     }
 }
 
@@ -174,14 +174,14 @@ fn too_long(parts: &[&str]) -> Result<(), CmdError> {
             400,
             TOO_LONG,
             "too_long_to_confirm",
-            "this request is too long to show in full in a dialog; decide it in a terminal",
+            "This request is too long to show in full in a dialog. Decide it in a terminal.",
         ));
     }
     Ok(())
 }
 
 fn cancelled() -> CmdError {
-    CmdError::shell(400, CANCELLED, "cancelled", "you cancelled it in the confirmation dialog")
+    CmdError::shell(400, CANCELLED, "cancelled", "You canceled this in the confirmation dialog.")
 }
 
 pub fn cancelled_error() -> CmdError {
@@ -223,12 +223,12 @@ pub fn approval_dialog(approval: &Value, reuse: &str) -> Result<Option<Dialog>, 
     let purpose = field(approval, "purpose");
     too_long(&[capability.unwrap_or(""), target.unwrap_or(""), purpose.unwrap_or("")])?;
     let risk_text = match risk {
-        Some("high") => "high".to_string(),
-        Some(other) => format!("{} (unknown; treated as high)", visible(other)),
-        None => "not stated (treated as high)".to_string(),
+        Some("high") => "High".to_string(),
+        Some(other) => format!("{} (unknown, treated as high)", visible(other)),
+        None => "Not stated (treated as high)".to_string(),
     };
     let text = format!(
-        "An agent asks to use a capability.\n\nCapability: {}\nTarget: {}\nPurpose: {}\nRisk: {}\nReach: {}\nTask: {}\nAsked by: {}\n\nCharacters an agent could hide are shown as ⟨U+XXXX⟩.\nAllow it?",
+        "An agent is requesting approval to use a capability.\n\nCapability: {}\nTarget: {}\nPurpose: {}\nRisk: {}\nScope: {}\nTask: {}\nRequested by: {}\n\nCharacters an agent could hide are shown as ⟨U+XXXX⟩.",
         shown(capability),
         shown(target),
         shown(purpose),
@@ -238,9 +238,13 @@ pub fn approval_dialog(approval: &Value, reuse: &str) -> Result<Option<Dialog>, 
         shown(field(approval, "requested_by_id")),
     );
     Ok(Some(Dialog {
-        title: "Friday: allow this request?".into(),
+        title: "Allow this request?".into(),
         text,
-        confirm: if reuse == "task" { "Allow for the whole task".into() } else { "Allow".into() },
+        confirm: match reuse {
+            "task" => "Allow for this task".into(),
+            "run" => "Allow for this attempt".into(),
+            _ => "Allow once".into(),
+        },
         danger: true,
     }))
 }
@@ -310,7 +314,7 @@ pub fn prepare(
                 .and_then(|a| a.iter().find(|x| field(x, "approval_id") == Some(aid.as_str())))
                 .cloned()
                 .ok_or_else(|| {
-                    CmdError::shell(409, NOT_PENDING, "not_pending", "that approval is no longer pending")
+                    CmdError::shell(409, NOT_PENDING, "not_pending", "This approval is no longer pending.")
                 })?;
             Ok(Prepared { body: sent, dialog: approval_dialog(&approval, &reuse)? })
         }
@@ -351,16 +355,15 @@ pub fn prepare(
             Ok(Prepared {
                 body: json!({ "items": ids }),
                 dialog: Some(Dialog {
-                    title: if one { "Friday: trust this setting?".into() } else { "Friday: trust these settings?".into() },
+                    title: if one { "Allow this project setting?".into() } else { "Allow these project settings?".into() },
                     text: format!(
-                        "A file of this project asks to let Friday or its agents do more than the defaults:\n\n{}\n\nAnyone who can change that file chose {}. {} applies on this computer only once you trust {}; nothing else is trusted by this.\n\nTrust {} on this computer?",
+                        "A file in this project asks to let Friday or its agents do more than the defaults.\n\n{}\n\nAnyone who can change that file chose {}. {} applies on this computer only after you allow it. This allows exactly {}, on this computer only. Nothing else is allowed by this.",
                         list,
                         if one { "it" } else { "them" },
                         if one { "It" } else { "Each" },
-                        if one { "it" } else { "it" },
-                        if one { "exactly this setting" } else { "exactly these settings" },
+                        if one { "this setting" } else { "these settings" },
                     ),
-                    confirm: if one { "Trust this setting".into() } else { "Trust these settings".into() },
+                    confirm: if one { "Allow setting".into() } else { "Allow settings".into() },
                     danger: true,
                 }),
             })
@@ -390,12 +393,12 @@ pub fn prepare(
             Ok(Prepared {
                 body: json!({"loosening_hash": hash}),
                 dialog: Some(Dialog {
-                    title: "Friday: trust this project's settings?".into(),
+                    title: "Allow this project’s settings?".into(),
                     text: format!(
-                        "This project's files ask to let Friday or its agents do more than the defaults:\n\n{}\n\nAnyone who can change those files chose these settings. None of them applies on this computer until you trust them. Trust exactly these settings on this computer?",
+                        "This project’s files ask to let Friday or its agents do more than the defaults.\n\n{}\n\nAnyone who can change those files chose these settings. None of them applies on this computer until you allow them. This allows exactly these settings, on this computer only.",
                         if list.is_empty() { "(nothing listed)".to_string() } else { list }
                     ),
-                    confirm: "Trust these settings".into(),
+                    confirm: "Allow settings".into(),
                     danger: true,
                 }),
             })
@@ -419,13 +422,13 @@ pub fn prepare(
             Ok(Prepared {
                 body: Value::Object(m),
                 dialog: Some(Dialog {
-                    title: "Friday: cancel this task?".into(),
+                    title: "Cancel this task?".into(),
                     text: format!(
-                        "Task {}: {}\n\nRecovery cancels the task: a cancelled task does not run again. Its folder is kept until you clean it up (Settings, Friday).\n\nCancel the task?",
+                        "Task {}: {}\n\nRecovery cancels the task. A canceled task doesn’t run again. Its worktree is kept until you delete it in Settings > System.",
                         visible(&tid),
                         shown(summary)
                     ),
-                    confirm: "Cancel the task".into(),
+                    confirm: "Cancel task".into(),
                     danger: true,
                 }),
             })
@@ -446,20 +449,20 @@ pub fn prepare(
                 m.insert("dependents".into(), Value::String(d.to_string()));
             }
             let also = match dependents {
-                Some("cancel") => "\n\nThe unfinished tasks that depend on it are cancelled too.",
-                Some("release") => "\n\nThe tasks that depend on it are kept, and no longer wait for it.",
+                Some("cancel") => "\n\nThe unfinished tasks that depend on it are canceled too.",
+                Some("release") => "\n\nThe tasks that depend on it are kept and are no longer waiting for it.",
                 _ => "",
             };
             Ok(Prepared {
                 body: sent,
                 dialog: Some(Dialog {
-                    title: "Friday: cancel this task?".into(),
+                    title: "Cancel this task?".into(),
                     text: format!(
-                        "Task {}: {}\n\nA cancelled task does not run again. Its folder is kept until you clean it up (Settings, Friday).{also}\n\nCancel the task?",
+                        "Task {}: {}\n\nA canceled task doesn’t run again. Its worktree is kept until you delete it in Settings > System.{also}",
                         visible(&tid),
                         shown(summary)
                     ),
-                    confirm: "Cancel the task".into(),
+                    confirm: "Cancel task".into(),
                     danger: true,
                 }),
             })
@@ -474,7 +477,7 @@ pub fn prepare(
                 .and_then(|a| a.iter().find(|t| field(t, "id") == Some(tid.as_str())))
                 .cloned()
                 .ok_or_else(|| {
-                    CmdError::shell(404, NOT_PENDING, "turn_not_found", "that message is not in this conversation any more")
+                    CmdError::shell(404, NOT_PENDING, "turn_not_found", "That message is no longer in this chat.")
                 })?;
             // A message that still waits in line has no work yet: it only leaves the line, as the
             // page's own Cancel says. The route takes no body.
@@ -489,16 +492,16 @@ pub fn prepare(
             Ok(Prepared {
                 body: json!({}),
                 dialog: Some(Dialog {
-                    title: "Friday: stop this work?".into(),
+                    title: "Stop working on this message?".into(),
                     text: format!(
-                        "Message: {}\n{}\nStopping cancels the work Friday started for this message. Cancelled work does not run again. What is already in its task folder is kept until you clean it up (Settings, Friday).\n\nStop it?",
+                        "Message: {}\n{}\nStopping cancels what Friday started for this message, and it doesn’t run again. Changes already in its worktree are kept until you delete it in Settings > System.",
                         shown(Some(said.as_str())),
                         match task {
                             Some(t) => format!("Task: {}\n", visible(t)),
                             None => String::new(),
                         },
                     ),
-                    confirm: "Stop the work".into(),
+                    confirm: "Stop".into(),
                     danger: true,
                 }),
             })
@@ -512,13 +515,13 @@ pub fn prepare(
             Ok(Prepared {
                 body: reason_body(body)?,
                 dialog: Some(Dialog {
-                    title: "Friday: cancel this goal?".into(),
+                    title: "Cancel this goal?".into(),
                     text: format!(
-                        "Goal {}: {}\n\nIts open tasks are cancelled too. Work already in the task folders is kept.\n\nCancel the goal?",
+                        "Goal {}: {}\n\nIts open tasks are canceled too. Changes already in the worktrees are kept.",
                         visible(&gid),
                         shown(text)
                     ),
-                    confirm: "Cancel the goal".into(),
+                    confirm: "Cancel goal".into(),
                     danger: true,
                 }),
             })
@@ -557,22 +560,20 @@ pub fn prepare(
                 return Ok(Prepared {
                     body: json!({}),
                     dialog: Some(Dialog {
-                        title: "Friday: set files aside and land this goal?".into(),
+                        title: "Set files aside and merge?".into(),
                         text: format!(
                             "Goal {}: {}
 
-{} {} in your project folder {} changed without being committed, and this goal changes {} too.
+{} {} in your project folder {} uncommitted changes, and this goal changes {} too.
 
-Friday keeps a copy of {} exactly as {} now, puts the folder back to your last commit for {}, and then merges {} into {}. Afterwards you can put your copy back from this goal's landing.
+Friday keeps a copy of {} exactly as {} now, resets {} to your last commit, and then merges {} into {}. Afterward, you can restore your copy from this goal’s Merge panel.
 
-If git cannot merge cleanly, your {} {} written back and nothing is changed.
-
-Set {} aside and land the goal?",
+If Git can’t merge cleanly, your {} {} restored and nothing changes.",
                             visible(&gid),
                             shown(text),
                             n,
                             files_word,
-                            if n == 1 { "is" } else { "are" },
+                            if n == 1 { "has" } else { "have" },
                             them,
                             them,
                             they,
@@ -581,9 +582,8 @@ Set {} aside and land the goal?",
                             visible(&into),
                             files_word,
                             if n == 1 { "is" } else { "are" },
-                            them,
                         ),
-                        confirm: "Set aside and land".into(),
+                        confirm: "Set aside and merge".into(),
                         danger: false,
                     }),
                 });
@@ -599,19 +599,20 @@ Set {} aside and land the goal?",
                 String::new()
             } else {
                 format!(
-                    "\n\n{} {} working in your project folder right now. Landing changes files under {}: it is best to land when that work is done.",
+                    "\n\n{} {} working in your project folder right now. Merging changes files under {}. It’s best to merge after {}.",
                     busy.join(" and "),
                     if busy.len() == 1 { "is" } else { "are" },
                     if busy.len() == 1 { "it" } else { "them" },
+                    if busy.len() == 1 { "it finishes" } else { "they finish" },
                 )
             };
             Ok(Prepared {
                 // The land route takes nothing: what it merges is the goal's own branch.
                 body: json!({}),
                 dialog: Some(Dialog {
-                    title: "Friday: land this goal?".into(),
+                    title: format!("Merge into {}?", visible(&into)),
                     text: format!(
-                        "Goal {}: {}\n\nThis merges {} ({} {}, {} {}) into {}, the branch your project folder has checked out, as \"git merge\" there would. If git cannot merge cleanly, nothing is changed.{}\n\nLand the goal?",
+                        "Goal {}: {}\n\nThis merges {} ({} {}, {} {}) into {}, the branch checked out in your project folder, the same way \"git merge\" would there. If Git can’t merge cleanly, nothing changes.{}",
                         visible(&gid),
                         shown(text),
                         visible(&branch),
@@ -622,7 +623,7 @@ Set {} aside and land the goal?",
                         visible(&into),
                         warning,
                     ),
-                    confirm: if busy.is_empty() { "Land the goal".into() } else { "Land anyway".into() },
+                    confirm: if busy.is_empty() { "Merge".into() } else { "Merge anyway".into() },
                     danger: false,
                 }),
             })
@@ -653,17 +654,17 @@ Set {} aside and land the goal?",
             Ok(Prepared {
                 body: b.clone(),
                 dialog: Some(Dialog {
-                    title: "Friday: start this agent?".into(),
+                    title: "Start this agent?".into(),
                     text: format!(
-                        "Host: {}\nAgent: {}\nRole: {}\nOptions: {}\nStarts with Friday: {}{}\n\nAn agent works on this project's tasks and may spend on its provider account.\n\nStart it?",
+                        "Agent: {}\nAgent ID: {}\nRole: {}\nOptions: {}\nStarts with Friday: {}{}\n\nAn agent works on this project’s tasks and may spend on its provider account.",
                         shown(host),
                         shown(key),
                         shown(role),
                         opts,
-                        if autostart { "yes" } else { "no" },
+                        if autostart { "Yes" } else { "No" },
                         if danger { DANGER_NOTE } else { "" }
                     ),
-                    confirm: "Start the agent".into(),
+                    confirm: "Start agent".into(),
                     danger: true,
                 }),
             })
@@ -686,16 +687,16 @@ Set {} aside and land the goal?",
             Ok(Prepared {
                 body: json!({}),
                 dialog: Some(Dialog {
-                    title: "Friday: start this agent again?".into(),
+                    title: "Start this agent again?".into(),
                     text: format!(
-                        "Agent: {}\nHost: {}\nRole: {}\nOptions: {}{}\n\nStart it again?",
+                        "Agent ID: {}\nAgent: {}\nRole: {}\nOptions: {}{}",
                         visible(&key),
                         shown(field(&profile, "host")),
                         shown(field(&profile, "role")),
                         opts,
                         if profile_danger || danger { DANGER_NOTE } else { "" }
                     ),
-                    confirm: "Start the agent".into(),
+                    confirm: "Start agent".into(),
                     danger: true,
                 }),
             })
@@ -708,7 +709,7 @@ Set {} aside and land the goal?",
                 .and_then(Value::as_array)
                 .and_then(|a| a.iter().find(|p| field(p, "agent_key") == Some(key.as_str())))
                 .cloned()
-                .ok_or_else(|| CmdError::shell(404, NOT_PENDING, "agent_not_found", "Friday does not remember this agent"))?;
+                .ok_or_else(|| CmdError::shell(404, NOT_PENDING, "agent_not_found", "Friday has no saved agent with this ID."))?;
             // Only what the route changes is sent: the role, the options and whether it starts with
             // Friday. What the body leaves out stays as it is, and is shown as it is.
             let mut sent = Map::new();
@@ -748,18 +749,18 @@ Set {} aside and land the goal?",
             Ok(Prepared {
                 body: Value::Object(sent.clone()),
                 dialog: Some(Dialog {
-                    title: "Friday: change this agent?".into(),
+                    title: "Save changes to this agent?".into(),
                     text: format!(
-                        "Agent: {}\nHost: {}\nRole: {}\nOptions: {}\nStarts with Friday: {}\n\nIts options until now: {}{}\n\nA spending limit applies from the agent's next attempt; everything else the next time it starts. An agent may spend on its provider account.\n\nSave the change?",
+                        "Agent ID: {}\nAgent: {}\nRole: {}\nOptions: {}\nStarts with Friday: {}\n\nCurrent options: {}{}\n\nA spending limit applies from the agent’s next attempt. Everything else applies the next time the agent starts. An agent may spend on its provider account.",
                         visible(&key),
                         shown(field(&profile, "host")),
                         shown(role),
                         opts,
-                        if autostart { "yes" } else { "no" },
+                        if autostart { "Yes" } else { "No" },
                         before,
                         if asks_danger || danger { DANGER_NOTE } else { "" }
                     ),
-                    confirm: "Save the change".into(),
+                    confirm: "Save changes".into(),
                     danger: true,
                 }),
             })
@@ -771,15 +772,15 @@ Set {} aside and land the goal?",
             Ok(Prepared {
                 body: b,
                 dialog: Some(Dialog {
-                    title: "Friday: allow danger-full-access?".into(),
+                    title: "Allow danger-full-access?".into(),
                     text: format!(
-                        "{} {} asks for danger-full-access:\n\n{}{}\n\nSend it?",
+                        "{} {} requests danger-full-access.\n\n{}{}",
                         checked.route.method.as_str(),
                         checked.route.template,
                         shown_body,
                         DANGER_NOTE
                     ),
-                    confirm: "Send".into(),
+                    confirm: "Allow".into(),
                     danger: true,
                 }),
             })
@@ -789,8 +790,8 @@ Set {} aside and land the goal?",
 
 pub fn restart_dialog() -> Dialog {
     Dialog {
-        title: "Friday: restart Friday?".into(),
-        text: "Friday stops for this project and starts again: agents lose their connection for a moment, and the agents Friday started stop. The work in the task folders is kept.\n\nRestart Friday?".into(),
+        title: "Restart Friday?".into(),
+        text: "Friday stops for this project and starts again. Agents lose their connection for a moment, and the agents Friday started stop. Changes in the worktrees are kept.".into(),
         confirm: "Restart Friday".into(),
         danger: true,
     }
@@ -798,8 +799,8 @@ pub fn restart_dialog() -> Dialog {
 
 pub fn stop_dialog() -> Dialog {
     Dialog {
-        title: "Friday: stop Friday?".into(),
-        text: "Friday stops for this project: agents lose their connection, and the agents Friday started stop. The work in the task folders is kept.\n\nStop Friday?".into(),
+        title: "Stop Friday?".into(),
+        text: "Friday stops for this project. Agents lose their connection, and the agents Friday started stop. Changes in the worktrees are kept.".into(),
         confirm: "Stop Friday".into(),
         danger: true,
     }
@@ -914,7 +915,7 @@ mod tests {
     fn the_trust_list_says_what_each_setting_allows_and_keeps_the_exact_setting() {
         assert_eq!(
             loosening_words("verification.auto_on_completion", "true").as_deref(),
-            Some("Finished work is checked automatically")
+            Some("Checks run automatically on finished tasks")
         );
         assert_eq!(
             loosening_words("master_brain.auto_approve", "true").as_deref(),
@@ -922,11 +923,11 @@ mod tests {
         );
         assert_eq!(
             loosening_words("autonomy.package.install", "auto").as_deref(),
-            Some("Agents may install packages without asking")
+            Some("Agents can install packages without asking")
         );
         assert_eq!(
             loosening_words("autonomy.git.push", "review").as_deref(),
-            Some("Agents may push to a remote once you approve it in Friday")
+            Some("Agents can push to a remote after you approve it in Friday")
         );
         // What it cannot put into words is shown as written.
         assert_eq!(loosening_words("autonomy.package.install", "manual"), None);
@@ -940,12 +941,12 @@ mod tests {
         let body = json!({"loosening_hash": "h1"});
         let (c, what) = checked("policy/trust", Some(&body));
         let d = prepare(what, &c, PID, Some(&body), &get).unwrap().dialog.unwrap();
-        assert_eq!(d.title, "Friday: trust this project's settings?");
+        assert_eq!(d.title, "Allow this project’s settings?");
         assert!(d.text.contains(
-            "- Agents may install packages without asking\n    autonomy.package.install: review → auto (in config.yaml)"
+            "- Agents can install packages without asking\n    autonomy.package.install: review → auto (in config.yaml)"
         ));
         assert!(d.text.contains("- risk.file.delete: high → low (in config.yaml)"));
-        assert!(d.text.contains("Trust exactly these settings on this computer?"));
+        assert!(d.text.contains("This allows exactly these settings, on this computer only."));
     }
 
     #[test]
@@ -965,18 +966,18 @@ mod tests {
         // Only the ids go on: neither the whole list's name nor anything else of the page's body.
         assert_eq!(p.body, json!({"items": ["id_install"]}));
         let d = p.dialog.expect("a dialog");
-        assert_eq!(d.title, "Friday: trust this setting?");
-        assert_eq!(d.confirm, "Trust this setting");
-        assert!(d.text.contains("Agents may install packages without asking"), "{}", d.text);
+        assert_eq!(d.title, "Allow this project setting?");
+        assert_eq!(d.confirm, "Allow setting");
+        assert!(d.text.contains("Agents can install packages without asking"), "{}", d.text);
         // What else waits is neither shown nor trusted.
         assert!(!d.text.contains("landing.mode"), "{}", d.text);
         assert!(!d.text.contains("worktrees.files"), "{}", d.text);
-        assert!(d.text.contains("nothing else is trusted by this"), "{}", d.text);
+        assert!(d.text.contains("Nothing else is allowed by this"), "{}", d.text);
         // Two at once are said as two.
         let two = json!({"items": ["id_install", "id_land"]});
         let (c, what) = checked("policy/trust", Some(&two));
         let d = prepare(what, &c, PID, Some(&two), &get).unwrap().dialog.unwrap();
-        assert_eq!(d.title, "Friday: trust these settings?");
+        assert_eq!(d.title, "Allow these project settings?");
         assert!(d.text.contains("landing.mode: ask → goal"), "{}", d.text);
         // An id that names nothing the project asks for now refuses all of it; so does a body
         // of the wrong shape.
@@ -1012,8 +1013,8 @@ mod tests {
             "{}",
             d.text
         );
-        assert!(d.text.contains("best to land when that work is done"), "{}", d.text);
-        assert_eq!(d.confirm, "Land anyway");
+        assert!(d.text.contains("best to merge after it finishes"), "{}", d.text);
+        assert_eq!(d.confirm, "Merge anyway");
     }
 
     #[test]
@@ -1041,7 +1042,7 @@ mod tests {
         let d = p.dialog.expect("a dialog");
         assert!(d.text.contains("Discount⟨U+202E⟩ codes"));
         assert!(d.text.contains("friday/goal-g1 (2 commits, 1 file) into ma⟨U+202E⟩in,"), "{}", d.text);
-        assert_eq!(d.confirm, "Land the goal");
+        assert_eq!(d.confirm, "Merge");
         // Nothing would merge (already there, or the daemon refuses with its reason): no question
         // is asked about a merge that will not happen, and the daemon's answer is what the person reads.
         for state in ["landed", "blocked", "in_folder", "not_completed"] {
@@ -1069,16 +1070,16 @@ mod tests {
         let p = prepare(aside, &ca, PID, Some(&body), &aside_reads("blocked", 32)).unwrap();
         assert_eq!(p.body, json!({}));
         let d = p.dialog.expect("a dialog about the files");
-        assert!(d.text.contains("32 files in your project folder are changed without being committed"), "{}", d.text);
+        assert!(d.text.contains("32 files in your project folder have uncommitted changes"), "{}", d.text);
         assert!(d.text.contains("merges friday/goal-g1 into main"), "{}", d.text);
-        assert!(d.text.contains("your files are written back and nothing is changed"), "{}", d.text);
-        assert_eq!(d.confirm, "Set aside and land");
+        assert!(d.text.contains("your files are restored and nothing changes"), "{}", d.text);
+        assert_eq!(d.confirm, "Set aside and merge");
         let one = prepare(aside, &ca, PID, Some(&body), &aside_reads("blocked", 1)).unwrap().dialog.unwrap();
-        assert!(one.text.contains("1 file in your project folder is changed"), "{}", one.text);
-        assert!(one.text.contains("Set it aside and land the goal?"), "{}", one.text);
+        assert!(one.text.contains("1 file in your project folder has uncommitted changes"), "{}", one.text);
+        assert!(one.text.contains("Friday keeps a copy of it exactly as it is now, resets it to your last commit"), "{}", one.text);
         // A plan that became ready meanwhile is the ordinary merge, and is asked as one.
         let ready = prepare(aside, &ca, PID, Some(&body), &aside_reads("ready", 0)).unwrap().dialog.unwrap();
-        assert_eq!(ready.confirm, "Land the goal");
+        assert_eq!(ready.confirm, "Merge");
         // The plain route never sets anything aside, whatever the plan says.
         let plain = prepare(what, &c, PID, Some(&body), &aside_reads("blocked", 32)).unwrap();
         assert!(plain.dialog.is_none());
@@ -1129,8 +1130,8 @@ mod tests {
         // What becomes of the tasks that depend on a cancelled one is the person's choice: one of two
         // words goes on to the daemon and is said in the dialog; anything else is dropped.
         for (word, said) in [
-            ("cancel", Some("are cancelled too")),
-            ("release", Some("no longer wait for it")),
+            ("cancel", Some("are canceled too")),
+            ("release", Some("no longer waiting for it")),
             ("everything", None),
         ] {
             let body = json!({"reason": "because", "dependents": word});
@@ -1161,11 +1162,11 @@ mod tests {
         let p = prepare(what, &c, PID, Some(&change), &claude).unwrap();
         assert_eq!(p.body, json!({"options": {"max_budget_usd": null, "effort": "high"}}));
         let d = p.dialog.expect("a dialog");
-        assert_eq!(d.title, "Friday: change this agent?");
-        assert!(d.text.contains("Agent: claude-1\nHost: claude-code\nRole: developer\n"), "{}", d.text);
+        assert_eq!(d.title, "Save changes to this agent?");
+        assert!(d.text.contains("Agent ID: claude-1\nAgent: claude-code\nRole: developer\n"), "{}", d.text);
         assert!(d.text.contains("no spending limit per attempt"), "{}", d.text);
-        assert!(d.text.contains("Its options until now: spending limit per attempt: $5"), "{}", d.text);
-        assert!(d.text.contains("Starts with Friday: yes"), "{}", d.text);
+        assert!(d.text.contains("Current options: spending limit per attempt: $5"), "{}", d.text);
+        assert!(d.text.contains("Starts with Friday: Yes"), "{}", d.text);
         assert!(!d.text.contains("WARNING"), "{}", d.text);
         // A part left out is kept and shown as it is; a changed one is shown as it will be.
         let part = json!({"role": "back\u{202E}end", "autostart": false});
@@ -1179,8 +1180,8 @@ mod tests {
         let (c, what) = checked("agent-processes/claude-1/update", Some(&higher));
         let d = prepare(what, &c, PID, Some(&higher), &claude).unwrap().dialog.expect("a dialog");
         assert!(d.text.contains("Role: back⟨U+202E⟩end"), "{}", d.text);
-        assert!(d.text.contains("Options: spending limit per attempt: $9\nStarts with Friday: no"), "{}", d.text);
-        assert!(d.text.contains("Its options until now: spending limit per attempt: $5"), "{}", d.text);
+        assert!(d.text.contains("Options: spending limit per attempt: $9\nStarts with Friday: No"), "{}", d.text);
+        assert!(d.text.contains("Current options: spending limit per attempt: $5"), "{}", d.text);
         let lower = json!({"options": {"max_budget_usd": 2}});
         let (c, what) = checked("agent-processes/claude-1/update", Some(&lower));
         assert!(prepare(what, &c, PID, Some(&lower), &claude).unwrap().dialog.is_none());
@@ -1256,7 +1257,7 @@ mod tests {
         assert!(d.danger);
         assert!(d.text.contains("Add⟨U+202E⟩ a rounding test"), "{}", d.text);
         assert!(d.text.contains("Task: task_7"), "{}", d.text);
-        assert!(d.text.contains("does not run again"), "{}", d.text);
+        assert!(d.text.contains("doesn’t run again"), "{}", d.text);
         // Running without a task yet (a plan being written): its goal's work is stopped, so asked.
         let planning = stop("turn_3", None).unwrap().dialog.expect("a dialog");
         assert!(planning.text.contains("Plan the checkout") && !planning.text.contains("Task:"));

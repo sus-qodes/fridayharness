@@ -110,11 +110,11 @@ export function createFridayMascot(
   if (interactive) {
     host.tabIndex = 0;
     host.setAttribute('role', 'button');
-    host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+    host.setAttribute('aria-label', `Friday mascot (${currentState})`);
     host.style.cursor = 'pointer';
   } else {
     host.setAttribute('role', 'img');
-    host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+    host.setAttribute('aria-label', `Friday mascot (${currentState})`);
   }
 
   // Motion physics controller
@@ -177,7 +177,7 @@ export function createFridayMascot(
     currentState = canonical;
     host.dataset.state = currentState;
     if (interactive) {
-      host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+      host.setAttribute('aria-label', `Friday mascot (${currentState})`);
     }
     motion.setState(currentState);
     renderCurrentSvg();
@@ -224,7 +224,7 @@ export function createFridayMascot(
         currentState = derived;
         host.dataset.state = currentState;
         if (interactive) {
-          host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+          host.setAttribute('aria-label', `Friday mascot (${currentState})`);
         }
         motion.setState(currentState);
         renderCurrentSvg();

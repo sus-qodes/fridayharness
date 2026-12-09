@@ -6,6 +6,7 @@
  */
 import type { IntegrationView, RunView, SnapshotTask, UiSnapshot } from '@friday/protocol';
 import { cleanText, truncate } from '../ui/format.js';
+import { agentName } from './agent-names.js';
 
 export type StoryTone = 'you' | 'work' | 'wait' | 'done';
 
@@ -22,9 +23,14 @@ export interface StoryInput {
   tasks: readonly SnapshotTask[];
   runs: Readonly<Record<string, RunView>>;
   integrations: Readonly<Record<string, IntegrationView>>;
-  /** Agent id to the name people see. */
+  /** Agent id to its key. */
   agentKeyOf: (agentId: string | null | undefined) => string | null;
-  /** Tasks a card under "Waiting for you" is about (an approval or a question). */
+  /**
+   * An agent's key to the name every screen gives it ("Claude Code"); null for one the board knows
+   * no session of, which is then named by its key. Left out, every agent is named by its key.
+   */
+  agentNameOf?: (agentKey: string) => string | null;
+  /** Tasks a card under "Needs input" is about (an approval or a question). */
   asked: ReadonlySet<string>;
 }
 
@@ -33,7 +39,8 @@ const ORDER: Record<StoryTone, number> = { you: 0, work: 1, wait: 2, done: 3 };
 function lineOf(t: SnapshotTask, input: StoryInput, alone: boolean): StoryLine | null {
   // One task: the goal's own text says what it is.
   const name = alone ? 'it' : `“${truncate(cleanText(t.summary), 48)}”`;
-  const who = t.agent_key ?? input.agentKeyOf(input.runs[t.task_id]?.agent_id) ?? null;
+  const key = t.agent_key ?? input.agentKeyOf(input.runs[t.task_id]?.agent_id) ?? null;
+  const who = key ? (input.agentNameOf?.(key) ?? key) : null;
   const line = (tone: StoryTone, text: string): StoryLine => ({ tone, text, taskId: t.task_id });
   const integration = input.integrations[t.task_id];
   switch (t.status) {
@@ -42,32 +49,35 @@ function lineOf(t: SnapshotTask, input: StoryInput, alone: boolean): StoryLine |
       return null;
     case 'COMPLETED': {
       if (integration?.status === 'conflicted' || integration?.status === 'failed') {
-        return line('you', `${alone ? 'Its work' : `${name}`} does not fit the other tasks’ work yet: your decision`);
+        return line(
+          'you',
+          `${alone ? 'It' : name} couldn’t be merged with the other tasks’ changes and needs your input`,
+        );
       }
       if (integration && integration.status !== 'integrated' && integration.status !== 'not_needed') {
         return line('work', `Friday is merging ${name}`);
       }
-      return line('done', who ? `${who} finished ${name}` : `${alone ? 'It is' : `${name} is`} finished`);
+      return line('done', who ? `${who} finished ${name}` : `${alone ? 'It’s' : `${name} is`} finished`);
     }
     case 'WAITING':
       if (t.waiting_reason === 'blocked' || t.waiting_reason === 'human_approval' || input.asked.has(t.task_id)) {
-        return line('you', `${who ?? 'The agent'} needs you for ${name}`);
+        return line('you', `${who ?? 'The agent'} needs your input on ${name}`);
       }
-      return line('work', `${who ?? 'An agent'} is on ${name}, waiting`);
+      return line('work', `${who ?? 'An agent'} is waiting on ${name}`);
     case 'ASSIGNED':
     case 'RUNNING':
       if (input.asked.has(t.task_id) || t.attention) {
-        return line('you', `${who ?? 'The agent'} needs you for ${name}`);
+        return line('you', `${who ?? 'The agent'} needs your input on ${name}`);
       }
       return line('work', `${who ?? 'An agent'} is working on ${name}`);
     case 'READY_FOR_VERIFICATION':
     case 'VERIFYING':
-      return line('work', `Friday is checking ${alone ? 'the work' : name}`);
+      return line('work', `Friday is running checks on ${name}`);
     case 'FAILED':
     case 'REWORK':
-      return line('work', `${alone ? 'It' : name} goes back to ${who ?? 'its agent'}`);
+      return line('work', `${alone ? 'It' : name} goes back to ${who ?? 'its agent'} for another attempt`);
     case 'HARNESS_LOST':
-      return line('you', `${who ?? 'The agent'} stopped on ${name}`);
+      return line('you', `${who ?? 'The agent'} was interrupted on ${name}`);
     default: {
       // PROPOSED, READY: not started, and why when Friday knows.
       const why = t.delegation_note ? cleanText(t.delegation_note).replace(/^waits:\s*/i, '') : '';
@@ -77,11 +87,13 @@ function lineOf(t: SnapshotTask, input: StoryInput, alone: boolean): StoryLine |
         t.waits_for === 'agent_not_ready' ||
         t.waits_for === 'question'
       ) {
-        return line('you', `${alone ? 'It' : name}: ${truncate(why, 90)}`);
+        // One task: its note alone, as a line of its own ("Kept for …").
+        const said = truncate(why, 90);
+        return line('you', alone ? said.charAt(0).toUpperCase() + said.slice(1) : `${name}: ${said}`);
       }
       return line(
         'wait',
-        why ? `${alone ? 'It' : name} ${truncate(why, 90)}` : `${alone ? 'It has' : `${name} has`} not started`,
+        why ? `${alone ? 'It' : name} ${truncate(why, 90)}` : `${alone ? 'It hasn’t' : `${name} hasn’t`} started`,
       );
     }
   }
@@ -121,6 +133,7 @@ export function storyOfGoal(snapshot: UiSnapshot | null, goalId: string): StoryL
     runs: snapshot.runs,
     integrations: snapshot.integrations,
     agentKeyOf: (id) => (id ? (keys.get(id) ?? null) : null),
+    agentNameOf: (key) => agentName(snapshot, key),
     asked,
   });
 }

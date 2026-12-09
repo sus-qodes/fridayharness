@@ -9,7 +9,7 @@ import { visible } from '../model/text.js';
 import type { AppContext, Component } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
-import { errorOf, input, pathText, plain, uid } from './common.js';
+import { errorOf, failureText, input, pathText, uid } from './common.js';
 
 export const MATCH_DEBOUNCE_MS = 300;
 
@@ -151,11 +151,11 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
             'span',
             { class: ['pn-glob-count', zero && 'pn-warn'] },
             !c || c.state === 'loading'
-              ? 'counting…'
+              ? 'Counting…'
               : c.state === 'error'
-                ? 'not counted'
+                ? 'Not counted'
                 : c.n === 0
-                  ? 'matches no tracked file'
+                  ? 'Matches no tracked files'
                   : `${c.n} ${c.n === 1 ? 'file' : 'files'}`,
           ),
           button(icon('close', 12), () => remove(g), {
@@ -169,7 +169,7 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
       const c = counts.get(g);
       return c?.state === 'done' && c.n === 0;
     });
-    live.textContent = zeros.length ? `${zeros.length} of the globs match no tracked file` : '';
+    live.textContent = zeros.length ? `${zeros.length} of the globs match no tracked files` : '';
   }
 
   function schedule() {
@@ -210,7 +210,7 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
   async function browse(dir: string) {
     browseDir = dir;
     const gen = ++browseGen;
-    browser.replaceChildren(crumbs(dir), h('div', { class: 'muted pn-browser-state' }, 'Reading the folder…'));
+    browser.replaceChildren(crumbs(dir), h('div', { class: 'muted pn-browser-state' }, 'Loading the folder…'));
     let listing: FilesListing;
     try {
       listing = await ctx.api.files(dir);
@@ -219,11 +219,7 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
       const err = errorOf(e);
       browser.replaceChildren(
         crumbs(dir),
-        h(
-          'div',
-          { class: 'field-error' },
-          `Could not read the folder: ${err.code ? `${err.code} ` : ''}${plain(err.message, 300)}`,
-        ),
+        h('div', { class: 'field-error' }, `Couldn’t load the folder. ${failureText(err)}`),
       );
       return;
     }
@@ -254,7 +250,7 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
             { class: 'pn-entry' },
             button([icon('chevronRight', 12), `${visible(d.name)}/`], () => void browse(d.path), {
               class: 'btn btn-ghost pn-entry-open mono',
-              ariaLabel: `Open the folder ${visible(d.name)}`,
+              ariaLabel: `Open folder ${visible(d.name)}`,
             }),
             h(
               'span',
@@ -274,7 +270,7 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
         ),
       ),
       listing?.truncated
-        ? h('div', { class: 'muted pn-browser-state' }, 'Only the first entries are listed; type a glob for the rest.')
+        ? h('div', { class: 'muted pn-browser-state' }, 'Only the first entries are listed. Type a glob for the rest.')
         : null,
     );
   }
@@ -284,7 +280,7 @@ export function scopePicker(ctx: AppContext, opts: ScopePickerOptions): ScopePic
     return h(
       'nav',
       { class: 'pn-crumbs', aria: { label: 'Folder' } },
-      button('project', () => void browse(''), { class: 'btn btn-ghost pn-crumb', ariaLabel: 'The project root' }),
+      button('Project', () => void browse(''), { class: 'btn btn-ghost pn-crumb', ariaLabel: 'Project root' }),
       parts.map((p, i) => [
         h('span', { class: 'muted' }, '/'),
         button(visible(p), () => void browse(parts.slice(0, i + 1).join('/')), {

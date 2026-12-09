@@ -51,18 +51,18 @@ describe("the project's checks in Settings (2026-11-17)", () => {
     const ctx = makeContext({ answers: { 'GET /config/checks': view() } });
     const td = new Teardown();
     const el = projectChecksCard(ctx, td);
-    expect(el.textContent).toContain('Reading the project’s checks');
+    expect(el.textContent).toContain('Loading project checks');
     await flush();
     // None is fine: checks are optional, and the card says so (2026-11-18: "what if some repo dont
     // have any tests or just in initial phase only").
-    expect(el.querySelector('[data-state="none"]')?.textContent).toContain('That is fine for a project just starting');
-    expect(el.textContent).toContain('They are optional');
+    expect(el.querySelector('[data-state="none"]')?.textContent).toContain('That’s fine for a new project');
+    expect(el.textContent).toContain('They’re optional');
     expect(el.textContent).not.toContain('Without any, no test decides');
     const offered = [...el.querySelectorAll('[data-list="suggested"] li')].map((li) => li.textContent);
     expect(offered).toHaveLength(2);
     expect(offered[0]).toContain('npm run test');
-    expect(offered[0]).toContain('runs: vitest run');
-    expect(el.textContent).toContain('commit that file with your own work: Friday never commits it for you');
+    expect(offered[0]).toContain('Runs: vitest run');
+    expect(el.textContent).toContain('commit that file yourself. Friday never commits it for you');
     td.run();
   });
 
@@ -80,7 +80,7 @@ describe("the project's checks in Settings (2026-11-17)", () => {
     const td = new Teardown();
     const el = projectChecksCard(ctx, td);
     await flush();
-    buttonBy(el, 'Add the check npm run test').click();
+    buttonBy(el, 'Add check npm run test').click();
     await flush();
     // Names only: the page never sends a command.
     expect(sent(ctx)).toEqual([{ add: ['tests'], remove: [] }]);
@@ -138,7 +138,7 @@ describe("the project's checks in Settings (2026-11-17)", () => {
     const el = projectChecksCard(ctx, td);
     await flush();
     expect(el.querySelectorAll('[data-list="have"] li')[1]?.textContent).toContain('Advisory');
-    buttonBy(el, 'Remove the check lint').click();
+    buttonBy(el, 'Remove check lint').click();
     await flush();
     expect(sent(ctx)).toEqual([{ add: [], remove: ['lint'] }]);
     expect(el.querySelectorAll('[data-list="have"] li')).toHaveLength(1);
@@ -175,7 +175,7 @@ describe("the project's checks in Settings (2026-11-17)", () => {
     await flush();
     expect(el.querySelector('img')).toBeNull();
     expect(el.textContent).toContain(HOSTILE);
-    buttonBy(el, 'Add the check npm run test').click();
+    buttonBy(el, 'Add check npm run test').click();
     await flush();
     expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', detail: 'config.yaml could not be written (EPERM)' });
     expect(el.querySelectorAll('[data-list="suggested"] li')).toHaveLength(1);
@@ -194,9 +194,7 @@ describe("the project's checks in Settings (2026-11-17)", () => {
     const td = new Teardown();
     const el = projectChecksCard(failing, td);
     await flush();
-    expect(el.querySelector('.field-error')?.textContent).toContain(
-      'The checks could not be read: config.yaml is invalid',
-    );
+    expect(el.querySelector('.field-error')?.textContent).toContain('Couldn’t load the checks. config.yaml is invalid');
     td.run();
 
     let now = view();
@@ -298,10 +296,10 @@ describe('a check’s strength, and trying the checks on the untouched project (
     const el = projectChecksCard(ctx, td);
     await flush();
     expect(el.textContent).toContain('before any agent changes it');
-    buttonBy(el, 'Run the checks now').click();
+    buttonBy(el, 'Run checks').click();
     await flush();
     expect(ctx.transport.to('POST', '/config/checks/trial')).toHaveLength(1);
-    expect(buttonBy(el, 'Running the checks').disabled).toBe(true);
+    expect(buttonBy(el, 'Running checks').disabled).toBe(true);
     expect(el.textContent).toContain('Running “tests”');
     // The run ends: the daemon's next answer is read without another click.
     step = 2;
@@ -312,8 +310,8 @@ describe('a check’s strength, and trying the checks on the untouched project (
       '“tests” fails before any agent has changed anything',
     );
     expect(el.querySelector('.pn-pc-output pre')?.textContent).toContain('ECONNREFUSED');
-    expect(el.textContent).toContain('not committed yet were not part of this run');
-    expect(buttonBy(el, 'Run them again').disabled).toBe(false);
+    expect(el.textContent).toContain('Uncommitted changes in your folder weren’t part of this run');
+    expect(buttonBy(el, 'Run checks again').disabled).toBe(false);
     td.run();
   });
 
@@ -326,7 +324,7 @@ describe('a check’s strength, and trying the checks on the untouched project (
     expect(trialVerdict({ ...idle, status: 'failed', problem: 'git is not here' } as never)?.text).toBe(
       'git is not here',
     );
-    expect(tookWords(400)).toBe('under a second');
+    expect(tookWords(400)).toBe('under 1 s');
     expect(tookWords(42_000)).toBe('42 s');
     expect(tookWords(300_000)).toBe('5 min');
   });
@@ -357,9 +355,9 @@ describe('a check’s strength, and trying the checks on the untouched project (
     await flush();
     const lines = [...el.querySelectorAll('.pn-pc-time')];
     expect(lines.map((l) => l.getAttribute('data-limit'))).toEqual(['120000', '120000', '90000']);
-    expect(lines[0]?.textContent).toContain('Took 1 min 4 s at most.');
-    expect(lines[0]?.textContent).toContain('Close to its limit');
-    expect(lines[1]?.textContent).toContain('Took 25 s at most.');
+    expect(lines[0]?.textContent).toContain('Longest recent run: 1 min 4 s.');
+    expect(lines[0]?.textContent).toContain('It’s close to its limit');
+    expect(lines[1]?.textContent).toContain('Longest recent run: 25 s.');
     expect(lines[1]?.querySelector('.pn-pc-suggest')).toBeNull();
     expect(lines[2]?.textContent).toContain('Not run yet.');
     // A limit written by hand that is not whole minutes is shown as it is, and cannot be picked again.
@@ -368,13 +366,13 @@ describe('a check’s strength, and trying the checks on the untouched project (
     expect(odd.selectedOptions[0]?.textContent).toBe('1 min 30 s');
     expect(odd.selectedOptions[0]?.disabled).toBe(true);
     // The suggestion, with one click.
-    buttonBy(lines[0] as HTMLElement, 'Give it 4 min').click();
+    buttonBy(lines[0] as HTMLElement, 'Set limit to 4 min').click();
     await flush();
     expect(sent(ctx)).toEqual([{ add: [], remove: [], limit: { name: 'tests', minutes: 4 } }]);
-    expect(ctx.toasts.at(-1)?.text).toBe('“tests” now has 4 min');
+    expect(ctx.toasts.at(-1)?.text).toBe('“tests” now has a 4 min time limit.');
     // Or any limit, picked.
     const pick = el.querySelector('.pn-pc-time select') as HTMLSelectElement;
-    expect(pick.getAttribute('aria-label')).toBe('Time limit of tests');
+    expect(pick.getAttribute('aria-label')).toBe('Time limit for tests');
     pick.value = '600000';
     pick.dispatchEvent(new Event('change'));
     await flush();
@@ -387,7 +385,7 @@ describe('a check’s strength, and trying the checks on the untouched project (
     const verdict = trialVerdict({ ...idle, status: 'done', checks: [slow, row('lint', 'passed')] } as never);
     expect(verdict).toEqual({
       tone: 'warn',
-      text: '“tests” ran out of time before finishing. Give it a longer time limit above, then run the checks again.',
+      text: '“tests” timed out before finishing. Give it a longer time limit above, then run the checks again.',
     });
     // A real failure still comes first.
     expect(trialVerdict({ ...idle, status: 'done', checks: [slow, row('lint', 'failed')] } as never)?.tone).toBe(
@@ -402,7 +400,7 @@ describe('a check’s strength, and trying the checks on the untouched project (
     const td = new Teardown();
     const el = projectChecksCard(ctx, td);
     await flush();
-    expect(el.querySelector('[data-list="trial"] .badge')?.textContent).toBe('ran out of time');
+    expect(el.querySelector('[data-list="trial"] .badge')?.textContent).toBe('Timed out');
     td.run();
   });
 
@@ -432,13 +430,13 @@ describe('a check’s strength, and trying the checks on the untouched project (
     const td = new Teardown();
     const el = projectChecksCard(none, td);
     await flush();
-    expect(() => buttonBy(el, 'Run the checks now')).toThrow();
+    expect(() => buttonBy(el, 'Run checks')).toThrow();
     td.run();
     const older = makeContext({ answers: { 'GET /config/checks': view({ checks: [have('tests')], suggested: [] }) } });
     const td2 = new Teardown();
     const el2 = projectChecksCard(older, td2);
     await flush();
-    expect(() => buttonBy(el2, 'Run the checks now')).toThrow();
+    expect(() => buttonBy(el2, 'Run checks')).toThrow();
     td2.run();
   });
 });

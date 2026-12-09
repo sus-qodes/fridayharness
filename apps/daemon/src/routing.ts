@@ -120,7 +120,7 @@ export function clockTime(iso: string, now: string): string {
 
 /** What a task left from before says while Friday starts nothing for it by itself. */
 export const FROM_BEFORE_TEXT =
-  'it was left from before Friday started workers by itself, so Friday starts none for it unasked. Give it to an agent to continue it, or cancel it';
+  'it was left from before Friday started agents by itself, so Friday starts none for it unasked. Assign it to an agent to continue it, or cancel it';
 
 const services = new WeakMap<FridayState, RoutingService>();
 
@@ -414,7 +414,7 @@ export class RoutingService {
   savePreference(role: string, preference: WorkerPreference): void {
     this.refreshHostModels();
     if (preference.model && !this.models.some((entry) => entry.id === preference.model && entry.vendors.length)) {
-      throw new FridayError('invalid_request', 'Choose a registry model with a worker connection');
+      throw new FridayError('invalid_request', 'Choose a model from the list that an agent can run.');
     }
     // A fallback the person names is one route: a model Friday knows, through a tool that runs it.
     // One that cannot exist is refused here, instead of being saved and shown as "No fallback available".
@@ -424,20 +424,20 @@ export class RoutingService {
       if (!model) {
         throw new FridayError(
           'invalid_request',
-          `Friday does not know a model called "${fallback.model}". Choose a fallback from the list.`,
+          `Friday doesn’t know a model called "${fallback.model}". Choose a fallback from the list.`,
         );
       }
       if (!model.vendors.includes(fallback.connection)) {
         throw new FridayError(
           'invalid_request',
-          `${connectionLabel(fallback.connection)} cannot run ${workerModelLabel(model.id)}. Choose a fallback from the list.`,
+          `${connectionLabel(fallback.connection)} can’t run ${workerModelLabel(model.id)}. Choose a fallback from the list.`,
         );
       }
     }
     setWorkerPreference(role, preference, this.deps.env);
   }
 
-  /** The checks that judge each kind of task now, as versions: outcomes under others are another cohort. */
+  /** The checks that judge each type of task now, as versions: outcomes under others are another cohort. */
   checksVersion = (kind: string): string => checksVersion(this.deps.project.config.verification.checks, kind);
 
   private input(task: TaskView, harness: HarnessRecord | null, assigned = false): RouteInput {
@@ -497,12 +497,12 @@ export class RoutingService {
       const back = until ? `, and is back at ${clockTime(until, this.deps.state.clock.now())}` : '';
       return {
         ...decision,
-        reason: `${tool} reached its quota on this PC${back}. Friday gives it no work until then.`,
+        reason: `${tool} reached its usage limit on this computer${back}. Friday assigns it no work until then.`,
       };
     }
     return {
       ...decision,
-      reason: `${tool} is turned off in Friday's setup on this PC, so Friday gives it no work. Turn it on there, or give this task to another tool.`,
+      reason: `${tool} is turned off in Friday’s setup on this computer, so Friday assigns it no work. Turn it on there, or assign this task to another agent.`,
     };
   }
 
@@ -533,7 +533,7 @@ export class RoutingService {
           binding: false,
           blocked: true,
           source: 'none',
-          reason: `This task is not started by itself: ${FROM_BEFORE_TEXT}.`,
+          reason: `This task doesn’t start by itself. ${FROM_BEFORE_TEXT.charAt(0).toUpperCase()}${FROM_BEFORE_TEXT.slice(1)}.`,
           reason_codes: [...plain.reason_codes, 'worker.from_before'],
         },
       };
@@ -556,8 +556,8 @@ export class RoutingService {
           source: 'none',
           reason:
             held.action === 'ask'
-              ? `${tool} reached its quota, and Friday asked you what this task does next. It waits for your answer.`
-              : `${tool} reached its quota, and this task waits for it to be back.`,
+              ? `${tool} reached its usage limit, and Friday asked you what this task does next. It needs your answer.`
+              : `${tool} reached its usage limit, and this task is waiting for it to be back.`,
           reason_codes: [...plain.reason_codes, 'quota.reserved'],
         },
       };
@@ -574,7 +574,7 @@ export class RoutingService {
           binding: false,
           blocked: true,
           source: 'none',
-          reason: `${connectionLabel(move.host)} reached its quota, and this task is kept for ${connectionLabel(to.connection)}, which continues it.`,
+          reason: `${connectionLabel(move.host)} reached its usage limit, and this task is kept for ${connectionLabel(to.connection)}, which continues it.`,
           reason_codes: [...plain.reason_codes, 'quota.reserved'],
         },
       };
@@ -603,7 +603,7 @@ export class RoutingService {
       if (task.task_id && this.deps.state.quota.transferred(this.pid, task.task_id)) {
         return {
           kind: 'none',
-          reason: 'This task already moved once after a quota. Friday asks you before it moves again.',
+          reason: 'This task already moved once after a usage limit. Friday asks you before it moves again.',
         };
       }
       const role = decision.role ? canonicalRole(decision.role, this.roleRegistry) : null;
@@ -638,7 +638,7 @@ export class RoutingService {
     const mine = input.personalPreference;
     return decideRoute({
       ...input,
-      // The person's model for this kind of task is their primary's; their effort is for the kind of task.
+      // The person's model for this type of task is their primary's; their effort is for the type of task.
       personalPreference: (role) => ({ model: null, effort: mine?.(role)?.effort ?? null }),
       excludeHost: (host, model) =>
         off?.(host, model) ??
@@ -675,7 +675,7 @@ export class RoutingService {
     if (!route.model) {
       const d = this.onConnection(input, quotaPool(from.host, from.model), route.connection);
       return d.blocked || d.selected_harness !== route.connection
-        ? { ok: false, reason: `${tool} cannot run this task now.` }
+        ? { ok: false, reason: `${tool} can’t run this task now.` }
         : { ok: true, route: { connection: route.connection, model: d.model, effort: d.effort } };
     }
     const primary = { blocked: false, selected_harness: from.host, model: from.model } as RoutingDecision;
@@ -683,7 +683,7 @@ export class RoutingService {
     if (found.kind === 'route') {
       return { ok: true, route: { connection: found.connection, model: found.model, effort: found.effort } };
     }
-    return { ok: false, reason: found.kind === 'none' ? found.reason : `${tool} cannot run this task now.` };
+    return { ok: false, reason: found.kind === 'none' ? found.reason : `${tool} can’t run this task now.` };
   }
 
   /**
@@ -740,7 +740,7 @@ export class RoutingService {
       const a = state.readiness.assess(this.pid, host, model, checked_at);
       const pool = pools[quotaPool(host, model)];
       if (!pool || a.blocking?.stage === 'benched') return { ...a, roles };
-      const reason = `${connectionLabel(host)} reached its quota on this PC, and is back at ${clockTime(pool.until, checked_at)}`;
+      const reason = `${connectionLabel(host)} reached its usage limit on this computer, and is back at ${clockTime(pool.until, checked_at)}`;
       const benched = {
         stage: 'benched',
         status: 'failed',

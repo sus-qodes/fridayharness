@@ -291,7 +291,7 @@ describe('a check that fails where the install failed (2026-11-17)', () => {
     expect(verified.task.status).toBe('FAILED');
     // The verdict says what it most likely is.
     expect(verified.verification.summary).toContain(
-      "the project's dependencies were not installed in this task's folder (node exited with 3), so a failing check may be the setup and not the work",
+      'the project’s dependencies weren’t installed in this task’s worktree (node exited with 3), so a failing check may be the setup and not the changes',
     );
     expect(td.daemon.state.worktreeSetupTrouble(pid, taskId)).toBe('node exited with 3');
 
@@ -300,7 +300,7 @@ describe('a check that fails where the install failed (2026-11-17)', () => {
     const questions = () => td.daemon.state.q.escalations(pid, 'pending').filter((e) => e.task_id === taskId);
     expect(questions().map((e) => e.kind)).toEqual(['setup_failed']);
     expect(questions()[0]?.question).toContain(
-      'its dependencies were not installed in its folder (node exited with 3). This looks like a setup problem',
+      'its dependencies weren’t installed in its worktree (node exited with 3). This looks like a setup problem',
     );
     const details = JSON.parse(String(questions()[0]?.details_json)) as { evidence: string[] };
     expect(details.evidence.join('\n')).toContain('install: node -e');
@@ -354,7 +354,9 @@ describe('a check that fails where the install failed (2026-11-17)', () => {
     expect((await taskOf(td, taskId)).status).toBe('READY');
     // Not while an agent works there, and not for a task with no folder of its own.
     const loose = await td.operator.post<TaskView>(P('/tasks'), { summary: 'no folder yet', ready: true });
-    await expect(td.operator.post(P(`/tasks/${loose.task_id}/setup`), {})).rejects.toThrow(/no folder of its own/);
+    await expect(td.operator.post(P(`/tasks/${loose.task_id}/setup`), {})).rejects.toThrow(
+      /no worktree to install into/,
+    );
   }, 180_000);
 
   it('leaves a failure of the work itself to the usual course, whatever the install did', async () => {
@@ -396,7 +398,7 @@ describe('a check that fails where the install failed (2026-11-17)', () => {
       { timeoutMs: 120_000 },
     );
     expect(verified.task.status).toBe('FAILED');
-    expect(verified.verification.summary).not.toContain('dependencies were not installed');
+    expect(verified.verification.summary).not.toContain('dependencies weren’t installed');
     expect(td.daemon.state.latestWorktreeSetup(pid, task.task_id)?.setup.status).toBe('failed');
     expect(td.daemon.state.worktreeSetupTrouble(pid, task.task_id)).toBeNull();
   }, 180_000);

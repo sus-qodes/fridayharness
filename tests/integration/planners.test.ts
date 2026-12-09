@@ -127,7 +127,7 @@ describe('planning through Codex, from the steps a person takes in Settings', ()
       first.operator.post(P('/brain/choice'), {
         choice: { provider: 'gemini', model: 'openai/gpt-6.1-sol' },
       }),
-    ).rejects.toThrow(/cannot plan through/);
+    ).rejects.toThrow(/can’t plan through/);
     await first.operator.post(P('/config/settings'), { set: { 'providers.codex.allow_remote': true } });
     const selected = { provider: 'codex', model: 'openai/gpt-6.1-sol' };
     const choice = await first.operator.post<Status>(P('/brain/choice'), { choice: selected });
@@ -321,7 +321,7 @@ describe('a model on this machine, chosen in the app', () => {
     expect(listed.models).toEqual(['llama3.3:8b', 'qwen2.5:7b']);
     expect(local.asked).toEqual(['GET /v1/models -']);
     // A planner Friday cannot list models for says so; a key service without a key says that.
-    await expect(op.get(P('/brain/models?provider=codex'))).rejects.toThrow(/cannot list the models/);
+    await expect(op.get(P('/brain/models?provider=codex'))).rejects.toThrow(/can’t list the models/);
     await expect(op.get(P('/brain/models?provider=deepseek'))).rejects.toThrow(/no DeepSeek key is stored/);
 
     const chosen = await op.post<Status>(P('/brain/planner-choice'), {

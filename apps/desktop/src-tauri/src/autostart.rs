@@ -36,8 +36,8 @@ pub fn is_this_app(stored: &str, line: &str) -> bool {
 }
 
 fn this_app() -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("the app's own path is unknown ({e})"))?;
-    command_line(&exe).ok_or_else(|| "the app's path cannot be written in a sign-in entry".to_string())
+    let exe = std::env::current_exe().map_err(|e| format!("Friday couldn’t find its own path. {e}"))?;
+    command_line(&exe).ok_or_else(|| "Friday’s path can’t be written to a sign-in entry.".to_string())
 }
 
 /// Whether Windows starts this app at sign in.
@@ -51,10 +51,10 @@ pub fn set(on: bool) -> Result<bool, String> {
     if on {
         let line = this_app()?;
         if !platform_windows::reg_set_string(RUN_KEY, NAME, &line) {
-            return Err("Windows did not save the sign-in entry".into());
+            return Err("Windows didn’t save the sign-in entry.".into());
         }
     } else if !platform_windows::reg_delete_value(RUN_KEY, NAME) {
-        return Err("Windows did not remove the sign-in entry".into());
+        return Err("Windows didn’t remove the sign-in entry.".into());
     }
     Ok(enabled())
 }

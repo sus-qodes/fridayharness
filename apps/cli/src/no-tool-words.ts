@@ -30,19 +30,20 @@ function listed(names: readonly string[], last: 'and' | 'or'): string {
 
 /** A reason several tools can share, said of all of them at once. */
 const WHY: Record<string, (names: string, many: boolean) => string> = {
-  setup_disabled: (n, many) => `${n} ${many ? 'are' : 'is'} turned off in Friday's setup on this computer`,
+  setup_disabled: (n, many) => `${n} ${many ? 'are' : 'is'} turned off in Friday’s setup on this computer`,
   not_installed: (n, many) => `${n} ${many ? 'were' : 'was'} not found on this computer`,
-  not_signed_in: (n, many) => `${n} ${many ? 'are' : 'is'} not signed in on this computer`,
-  sign_in_unverified: (n, many) => `Friday could not see that ${n} ${many ? 'are' : 'is'} signed in on this computer`,
+  not_signed_in: (n, many) => `${n} ${many ? 'aren’t' : 'isn’t'} signed in on this computer`,
+  sign_in_unverified: (n, many) =>
+    `Friday couldn’t confirm that ${n} ${many ? 'are' : 'is'} signed in on this computer`,
   spend_not_approved: (n, many) =>
     `${n} ${many ? 'are' : 'is'} signed in with an API key, which is charged per use, and Friday starts nothing by itself that costs money`,
-  not_checked: (n) => `Friday could not check for ${n} on this computer just now`,
+  not_checked: (n) => `Friday couldn’t check for ${n} on this computer just now`,
   start_failed: (n, many) => `${n} stopped each time Friday started ${many ? 'them' : 'it'}`,
 };
 
 /** What the person can do about a reason; `which` is the tool, one of several, or "one". */
 const DO: Record<string, (which: string) => string> = {
-  setup_disabled: (w) => `turn ${w} on in Friday's setup`,
+  setup_disabled: (w) => `turn ${w} on in Friday’s setup`,
   not_installed: (w) => `install ${w} and sign in to it`,
   not_signed_in: (w) => `sign in to ${w}`,
   sign_in_unverified: (w) => `open ${w} once and sign in to it`,
@@ -59,8 +60,8 @@ function retried(refusals: readonly ToolRefusal[]): string {
   const failed = refusals.filter((r) => r.code === 'start_failed');
   if (!failed.length) return '';
   const names = failed.map((r) => r.name);
-  const when = failed.map((r, i) => `${r.name}${i === 0 ? ' again' : ''} ${r.retry ? `at ${r.retry}` : 'later'}`);
-  return `Open ${listed(names, 'or')} yourself once to see that ${names.length > 1 ? 'they work' : 'it works'}. Friday tries ${listed(when, 'and')}.`;
+  const when = failed.map((r) => `${r.name} ${r.retry ? `at ${r.retry}` : 'later'}`);
+  return `Open ${listed(names, 'or')} yourself once to see that ${names.length > 1 ? 'they work' : 'it works'}. Friday retries ${listed(when, 'and')}.`;
 }
 
 const raised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -73,7 +74,7 @@ const open = (text: string): string => text.trim().replace(/[.\s]+$/, '');
  * they are shown everywhere.
  */
 export function noToolWords(refusals: readonly ToolRefusal[]): string {
-  const lead = 'Friday has no tool it may start for this';
+  const lead = 'Friday has no agent it can start for this task';
   const groups: { code: string; names: string[]; shorts: string[] }[] = [];
   for (const r of refusals) {
     const group = groups.find((g) => g.code === r.code);
@@ -89,8 +90,7 @@ export function noToolWords(refusals: readonly ToolRefusal[]): string {
     // A reason with words of its own per tool (why this version cannot be started) is said per tool.
     return say ? [say(listed(g.names, 'and'), g.names.length > 1)] : g.shorts.map(open);
   });
-  const why =
-    reasons.length === 1 ? `${lead}: ${reasons[0]}.` : `${lead}. ${reasons.map((r) => `${raised(r)}.`).join(' ')}`;
+  const why = `${lead}. ${reasons.map((r) => `${raised(r)}.`).join(' ')}`;
 
   const steps = groups.flatMap((g) => {
     const step = DO[g.code];
@@ -102,7 +102,7 @@ export function noToolWords(refusals: readonly ToolRefusal[]): string {
   if (!steps.length) {
     // Nothing for the person to do (Friday could not look): it looks again by itself.
     const looks = groups.some((g) => g.code !== 'start_failed')
-      ? ' Friday looks again in a moment, and the task starts by itself when it finds one.'
+      ? ' Friday checks again in a moment, and the task starts by itself when it finds one.'
       : '';
     return `${why}${looks}${later ? ` ${later}` : ''}`;
   }

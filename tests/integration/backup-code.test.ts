@@ -269,7 +269,7 @@ describe('a backup restored after the original clone is gone (review F16)', () =
     expect(await g.run(['branch', '--list', `friday/${c.id}`])).toBe('');
     const a = await daemon.recovery.assess(c.id);
     expect(a.missing_code).toContain(`friday/${c.id}, which this clone does not have`);
-    await expect(daemon.recovery.perform(c.id, 'reassign', human)).rejects.toThrow(/restore a backup that holds it/);
+    await expect(daemon.recovery.perform(c.id, 'reassign', human)).rejects.toThrow(/Restore a backup that holds it/);
 
     // A human starts the task over: from its base, never presented as the earlier work.
     expect(a.options.find((o) => o.action === 'restart')?.reason).toContain("without the earlier attempts' work");

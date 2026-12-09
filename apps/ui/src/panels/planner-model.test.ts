@@ -20,9 +20,9 @@ describe('the planner’s model', () => {
     const auto = { here: null, project: 'auto', applies: true };
     expect(defaultPlannerModel(auto)).toBe(DEFAULT_PLANNER);
     expect(plannerModelOptions(auto)).toEqual([
-      { value: PLANNER_DEFAULT, label: 'Friday’s default (Claude Opus 5.5)' },
-      { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5: about half the cost, and faster' },
-      { value: 'claude-fable-5-2', label: 'Claude Fable 5.2: the most capable, about twice the cost' },
+      { value: PLANNER_DEFAULT, label: 'Friday default (Claude Opus 5.5)' },
+      { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 · about half the cost, and faster' },
+      { value: 'claude-fable-5-2', label: 'Claude Fable 5.2 · most capable, about twice the cost' },
     ]);
     // A project that names its own model: that is the default here, and Opus is a choice like the others.
     const own = { here: null, project: 'claude-sonnet-5-5', applies: true };
@@ -31,7 +31,7 @@ describe('the planner’s model', () => {
       'claude-opus-5-5',
       'claude-fable-5-2',
     ]);
-    expect(plannerModelOptions(own)[0]?.label).toBe('The project’s setting (Claude Sonnet 5.5)');
+    expect(plannerModelOptions(own)[0]?.label).toBe('Project setting (Claude Sonnet 5.5)');
     // A choice made elsewhere (a terminal) of a model not in the list is kept, as it is.
     const elsewhere = { here: `claude-haiku-5-5`, project: 'auto', applies: true };
     expect(plannerModelOptions(elsewhere).at(-1)).toEqual({ value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' });
@@ -47,7 +47,7 @@ describe('the planner’s model', () => {
     const ctx = makeContext({ answers: { 'POST /brain/planner-choice': {} } });
     const row = plannerModelRow(ctx, brain({ here: null, project: 'auto', applies: true })) as HTMLElement;
     expect(row.textContent).toContain(
-      'Which model writes the plans. Kept on this computer, and used from the next plan.',
+      'The model that writes plans. Kept on this computer and used starting with the next plan.',
     );
     expect(picker(row).value).toBe(PLANNER_DEFAULT);
     choose(picker(row), 'claude-sonnet-5-5');
@@ -55,7 +55,7 @@ describe('the planner’s model', () => {
     expect(ctx.transport.to('POST', '/brain/planner-choice')[0]?.body).toEqual({ model: 'claude-sonnet-5-5' });
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'Plans are written by Claude Sonnet 5.5 from the next one',
+      text: 'Claude Sonnet 5.5 writes plans starting with the next one.',
     });
     expect(ctx.refreshes).toBe(1);
     const chosen = plannerModelRow(
@@ -66,7 +66,7 @@ describe('the planner’s model', () => {
     choose(picker(chosen), PLANNER_DEFAULT);
     await flush();
     expect(ctx.transport.to('POST', '/brain/planner-choice')[1]?.body).toEqual({ model: null });
-    expect(ctx.toasts.at(-1)?.text).toBe('Plans are written by Claude Opus 5.5 again');
+    expect(ctx.toasts.at(-1)?.text).toBe('Claude Opus 5.5 writes plans again.');
   });
 
   it('puts the old choice back when Friday refuses the model', async () => {

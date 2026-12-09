@@ -70,7 +70,7 @@ export function createConfirmHost(layers: LayerStack): ConfirmHost {
         if (remaining > 0) {
           confirmBtn.disabled = true;
           setText(confirmBtn, `${label} (${remaining})`);
-          confirmBtn.setAttribute('aria-label', `${label}: ready in ${remaining} s`);
+          confirmBtn.setAttribute('aria-label', `${label}, ready in ${remaining} s`);
         } else {
           confirmBtn.disabled = false;
           setText(confirmBtn, label);

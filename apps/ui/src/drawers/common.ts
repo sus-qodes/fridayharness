@@ -2,6 +2,7 @@
  * Building blocks the drawers share: accessible tabs, sections, key–value rows, badges, a meter,
  * loading and error notes, and the path helpers for "Open in VS Code". DOM only through `h()`.
  */
+import { agentKeyTip, agentName } from '../model/agent-names.js';
 import { statusLook } from '../model/status.js';
 import { visible } from '../model/text.js';
 import { ApiError } from '../platform/transport.js';
@@ -31,6 +32,15 @@ export function mono(text: string, cls = ''): HTMLElement {
   return h('span', { class: ['dr-mono', cls] }, visible(text));
 }
 
+/**
+ * An agent in a drawer's line: the name every screen gives it ("Claude Code"), the key Friday knows
+ * it by in the tooltip. An agent the board knows no session of is shown by its key, as before.
+ */
+export function agentEl(board: Parameters<typeof agentName>[0], key: string): HTMLElement {
+  const name = agentName(board, key);
+  return name ? h('span', agentKeyTip(board, key), name) : mono(key);
+}
+
 export function statusPill(status: string): HTMLSpanElement {
   const look = statusLook(status);
   const el = h('span', { class: 'dr-status' }, look.label);
@@ -42,11 +52,30 @@ export function loading(text = 'Loading…'): HTMLElement {
   return h('div', { class: 'dr-loading', role: 'status' }, text);
 }
 
-/** An error note: Friday's code and message, never an HTTP text. */
+/**
+ * A message of Friday's or of an agent as a sentence of its own: a plain first word raised (a path,
+ * an id or a command stays as written) and one full stop.
+ */
+export function sentence(text: string): string {
+  const t = text.trim();
+  if (!t) return '';
+  const first = /^[a-z]+(?=[\s,]|$)/.test(t) ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
+/**
+ * An error note: what failed, then Friday's message and its code in brackets, never an HTTP text.
+ * `prefix` is the failure as a sentence without its full stop ("Couldn’t load the diff").
+ */
 export function errorNote(prefix: string, e: unknown): HTMLElement {
   const code = e instanceof ApiError ? e.code : null;
-  const message = e instanceof Error ? e.message : String(e);
-  return h('div', { class: 'dr-error', role: 'alert' }, `${prefix}: `, code ? `${code} ` : '', message);
+  const message = (e instanceof Error ? e.message : String(e)).trim().replace(/\.$/, '');
+  return h(
+    'div',
+    { class: 'dr-error', role: 'alert' },
+    `${prefix}. `,
+    sentence(code ? `${message} (${code})` : message),
+  );
 }
 
 export function empty(text: string): HTMLElement {

@@ -105,7 +105,7 @@ describe('"Waiting for you" links into the conversations', () => {
     mounted.push(tray);
     const row = tray.el.querySelector('.gv-tray-approval') as HTMLElement;
     const link = row.querySelector<HTMLButtonElement>('.ch-open-link') as HTMLButtonElement;
-    expect(link.textContent).toBe('Open conversation');
+    expect(link.textContent).toBe('Open chat');
     expect(link.type).toBe('button');
 
     link.click();
@@ -122,7 +122,7 @@ describe('"Waiting for you" links into the conversations', () => {
     expect(t.chat.model.state.focusTurn).toBeNull();
     // The decision is there, as the card every other place uses, with the same id.
     expect(turn.querySelector('.ch-decisions .gv-approval')?.textContent).toContain('git commit -m "pricing"');
-    expect(turn.querySelector('.ch-work-state')?.textContent).toBe('Waiting for you');
+    expect(turn.querySelector('.ch-work-state')?.textContent).toBe('Needs input');
   });
 
   it('the row itself still opens its card in place: a decision stays answerable where it was', async () => {
@@ -189,8 +189,8 @@ describe('a goal on the Canvas opens its conversation', () => {
     document.body.append(node.el);
     mounted.push({ el: node.el, destroy: () => node.destroy() });
     const open = node.el.querySelector<HTMLButtonElement>('[data-action="open-conversation"]') as HTMLButtonElement;
-    expect(open.getAttribute('aria-label')).toBe('Open conversation');
-    expect(open.title).toContain('Open conversation');
+    expect(open.getAttribute('aria-label')).toBe('Open chat');
+    expect(open.title).toContain('Open the chat');
 
     open.click();
     await settle();
@@ -251,7 +251,7 @@ describe('a message shows its work on the Canvas', () => {
     });
     t.ctx.store.patch('ui', { drawer: { kind: 'diff', id: TASK } });
     const link = t.chat.el.querySelector<HTMLButtonElement>('.ch-msg .ch-show-canvas') as HTMLButtonElement;
-    expect(link.textContent).toBe('Show on canvas');
+    expect(link.textContent).toBe('Show on Canvas');
     link.click();
     const ui = t.ctx.store.select('ui');
     expect(ui.activeView).toBe('canvas');

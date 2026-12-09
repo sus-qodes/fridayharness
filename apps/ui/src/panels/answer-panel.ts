@@ -6,20 +6,22 @@
  * for the person.
  */
 import type { AnswerView } from '@friday/protocol';
-import { visible } from '../model/text.js';
 import { type AppContext, type Component, type ModalRequest, openDrawer } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { timeAgo } from '../ui/format.js';
 import { prose } from '../ui/prose.js';
-import { errorOf, linkButton, note, panel, plain, Teardown } from './common.js';
+import { agentName, errorOf, failureText, linkButton, note, panel, plain, Teardown } from './common.js';
 
-/** What stands where the answer will be, for each state before it is there. */
-export function waitingWords(a: Pick<AnswerView, 'state' | 'agent_key'>): string {
-  const who = a.agent_key ? visible(a.agent_key) : 'An agent';
-  if (a.state === 'waiting') return 'No agent has taken the question yet. It starts as soon as one is free.';
+/**
+ * What stands where the answer will be, for each state before it is there. `agent` is the agent by
+ * its product name ("Claude Code"), when the board knows which one took the question.
+ */
+export function waitingWords(a: Pick<AnswerView, 'state'>, agent?: string | null): string {
+  const who = agent || 'An agent';
+  if (a.state === 'waiting') return 'No agent has taken the question yet. It starts as soon as one is idle.';
   if (a.state === 'answering') return `${who} is reading the project and writing the answer.`;
   if (a.state === 'failed') return `${who} ended without an answer.`;
-  if (a.state === 'cancelled') return 'This question was cancelled.';
+  if (a.state === 'cancelled') return 'This question was canceled.';
   return '';
 }
 
@@ -36,22 +38,22 @@ export function answerModal(
 
   const question = h('p', { class: 'pn-answer-question' });
   const meta = h('div', { class: 'pn-answer-meta muted' });
-  const body = h('div', { class: 'pn-answer-body' }, h('div', { class: 'muted' }, 'Reading…'));
+  const body = h('div', { class: 'pn-answer-body' }, h('div', { class: 'muted' }, 'Loading…'));
   const actions = h('div', { class: 'pn-actions' });
 
   async function copy(text: string) {
     const ok = await ctx.platform.copy(text);
     ctx.toast(
       ok
-        ? { kind: 'success', text: 'Copied the answer' }
-        : { kind: 'warn', text: 'This page may not copy; select the text and copy it' },
+        ? { kind: 'success', text: 'Copied answer' }
+        : { kind: 'warn', text: 'This page may not copy. Select the text and copy it.' },
     );
   }
 
   /** The same question, asked again as a new one. */
   async function askAgain(text: string) {
     const r = await ctx.act(
-      'Ask again',
+      'Couldn’t ask the question again',
       () =>
         ctx.api.createGoal({
           request: text,
@@ -71,16 +73,18 @@ export function answerModal(
   function render(a: AnswerView) {
     shown = a;
     question.textContent = plain(a.question, 4000);
+    // The agent by its product name; its key is Friday's own name for it, not one a person knows.
+    const who = agentName(ctx.store.select('board'), a.agent_key);
     if (a.state === 'ready') {
       replace(
         meta,
-        `${a.agent_key ? visible(a.agent_key) : 'An agent'} answered${a.at ? ` ${timeAgo(a.at, ctx.now())}` : ''}. Nothing in your project was changed.`,
+        `${who ?? 'An agent'} answered${a.at ? ` ${timeAgo(a.at, ctx.now())}` : ''}. Nothing in your project was changed.`,
       );
       const text = a.answer ?? a.summary ?? '';
       replace(body, text.trim() ? prose(text) : note('The agent finished without writing an answer.'));
       replace(
         actions,
-        text.trim() ? button('Copy the answer', () => void copy(text), { class: 'btn' }) : null,
+        text.trim() ? button('Copy answer', () => void copy(text), { class: 'btn' }) : null,
         button('Close', () => close(), { class: 'btn btn-primary' }),
       );
       return;
@@ -88,15 +92,15 @@ export function answerModal(
     replace(meta);
     replace(
       body,
-      h('p', { class: a.state === 'answering' ? 'pn-answer-working' : 'muted', role: 'status' }, waitingWords(a)),
+      h('p', { class: a.state === 'answering' ? 'pn-answer-working' : 'muted', role: 'status' }, waitingWords(a, who)),
       a.state === 'failed'
-        ? note('Nothing in your project was changed. You can ask again, or look at what the agent did.')
+        ? note('Nothing in your project was changed. You can ask again, or view what the agent did.')
         : null,
     );
     replace(
       actions,
       a.state === 'failed' && a.task_id
-        ? linkButton('See what the agent did', () => {
+        ? linkButton('View agent activity', () => {
             close();
             ctx.store.patch('ui', { selectedTaskId: a.task_id });
             openDrawer(ctx, { kind: 'inspector', id: a.task_id as string });
@@ -124,11 +128,10 @@ export function answerModal(
       }
     } catch (e) {
       if (td.done) return;
-      const err = errorOf(e);
       replace(
         body,
-        h('div', { class: 'field-error' }, `Could not read the answer: ${plain(err.message, 300)}`),
-        linkButton('Try again', () => void read()),
+        h('div', { class: 'field-error' }, `Couldn’t load the answer. ${failureText(errorOf(e))}`),
+        linkButton('Retry', () => void read()),
       );
       replace(
         actions,

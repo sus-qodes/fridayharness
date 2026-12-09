@@ -75,7 +75,7 @@ const viaClaude = {
   connection_label: 'Claude Code',
   effort: 'medium',
   effort_host_controlled: false,
-  reason: 'The next choice for this kind of task that does not use the same quota.',
+  reason: 'The next choice for this type of task that does not use the same quota.',
 };
 const claudeOption = {
   model: 'claude-sonnet-5-5',
@@ -83,7 +83,7 @@ const claudeOption = {
   connection: 'claude-code',
   connection_label: 'Claude Code',
 };
-/** One kind of task as the scan previews it, with every field of the pair. */
+/** One type of task as the scan previews it, with every field of the pair. */
 const route = (over: Record<string, unknown> = {}) => ({
   role: 'frontend',
   label: 'Frontend',
@@ -92,7 +92,7 @@ const route = (over: Record<string, unknown> = {}) => ({
   effort: 'medium',
   effort_host_controlled: false,
   reason: 'Highest frontend ranking among ready connections.',
-  fallback: { kind: 'none', reason: 'Only Codex can run this kind of task now.' },
+  fallback: { kind: 'none', reason: 'Only Codex can run this type of task now.' },
   fallback_options: [],
   personal: null,
   ...over,
@@ -160,20 +160,20 @@ describe('PC setup, accepted in one press', () => {
       ['codex', 'Codex'],
     ]);
     // The companies behind every ready connection that is on, each once.
-    expect(el.textContent).toContain('Anthropic and OpenAI, when work in a project goes through their tools.');
+    expect(el.textContent).toContain('Anthropic and OpenAI, when work in a project goes through their connections.');
     expect(el.textContent).not.toContain('Google');
     // The brain the scan recommends, and that accepting saves it.
     const brain = el.querySelector('[aria-labelledby="dt-sum-brain"]');
     expect(brain?.textContent).toContain('GPT-6.1 Sol through Codex');
-    expect(brain?.textContent).toContain('Recommended. Saved when you accept.');
-    // Each kind of task with its pair.
+    expect(brain?.textContent).toContain('Recommended. Saved when you use the recommended setup.');
+    // Each type of task with its pair.
     const pairs = [...el.querySelectorAll('.dt-sum-pairs li')].map((li) => li.textContent);
     expect(pairs).toEqual([
-      'FrontendGPT-6.1 Sol · Codex · medium effortFallback on quota: Claude Sonnet 5.5 · Claude Code · medium effort',
-      'ReviewGPT-6.1 Sol · Codex · medium effortFallback on quota: No fallback available',
+      'FrontendGPT-6.1 Sol · Codex · medium effortFallback model: Claude Sonnet 5.5 · Claude Code · medium effort',
+      'ReviewGPT-6.1 Sol · Codex · medium effortFallback model: No fallback available',
     ]);
     expect(el.textContent).toContain(NO_SPENDING);
-    expect(NO_SPENDING).toBe('Setup authorizes no spending. Friday asks inside the project before any paid call.');
+    expect(NO_SPENDING).toBe('Setup doesn’t authorize any spending. Friday asks in the project before any paid call.');
     expect(main().map((b) => b.textContent)).toEqual(['Use recommended setup']);
     // The four screens are one quiet button away.
     expect(find('Review each step')?.classList.contains('btn-primary')).toBe(false);
@@ -204,7 +204,7 @@ describe('PC setup, accepted in one press', () => {
     await vi.waitFor(() => expect(el.textContent).toContain('Claude Opus 5.5 through Anthropic API'));
     expect(el.textContent).toContain('Your saved choice.');
     await press('Use recommended setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     expect(called('save_pc_brain')).toEqual([]);
   });
 
@@ -217,10 +217,10 @@ describe('PC setup, accepted in one press', () => {
     await vi.waitFor(() => expect(find('Continue without connections')?.disabled).toBe(false));
     expect(find('Use recommended setup')).toBeUndefined();
     expect(main()).toHaveLength(1);
-    expect(el.textContent).toContain('Nothing yet. Friday starts a tool by itself only once one is connected');
+    expect(el.textContent).toContain('None yet. Friday starts an agent automatically only after one is connected');
     expect(el.textContent).toContain('No company. Nothing leaves this PC through Friday');
-    expect(el.textContent).toContain('Not chosen yet.');
-    expect(el.textContent).toContain('No connected tool can take tasks yet.');
+    expect(el.textContent).toContain('Not selected yet.');
+    expect(el.textContent).toContain('No connected agent can run tasks yet.');
     expect(el.textContent).toContain(NO_SPENDING);
     await press('Continue without connections');
     await vi.waitFor(() => expect(el.textContent).toContain(recent.root));
@@ -229,7 +229,7 @@ describe('PC setup, accepted in one press', () => {
     expect(calls.some(({ cmd }) => cmd === 'save_pc_brain' || cmd === 'save_pc_worker')).toBe(false);
     el.querySelector<HTMLButtonElement>('.dt-home-recent')?.click();
     await vi.waitFor(() => expect(el.querySelector<HTMLButtonElement>('.dt-home-recent')?.disabled).toBe(false));
-    click('Open Folder');
+    click('Open folder…');
     expect(calls).toContainEqual({ cmd: 'open_recent_project', args: { root: recent.root } });
     expect(calls).toContainEqual({ cmd: 'choose_project_folder' });
   });
@@ -247,16 +247,16 @@ describe('PC setup, accepted in one press', () => {
     });
     await vi.waitFor(() => expect(find('Use recommended setup')?.disabled).toBe(false));
     const brain = el.querySelector('[aria-labelledby="dt-sum-brain"]');
-    expect(brain?.textContent).toContain('Not chosen.');
+    expect(brain?.textContent).toContain('Not selected.');
     expect(brain?.textContent).toContain(
-      'Friday found Anthropic API, and will not use the key until you choose it, because calls cost money.',
+      'Friday found Anthropic API, but won’t use the key until you choose it, because calls cost money.',
     );
     expect(brain?.textContent).not.toContain('Recommended');
     // A key starts nothing, and its company is still named.
     expect(el.querySelector('.dt-sum-tools')).toBeNull();
-    expect(el.textContent).toContain('Anthropic, when work in a project goes through its tools.');
+    expect(el.textContent).toContain('Anthropic, when work in a project goes through its connections.');
     await press('Use recommended setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     expect(called('save_pc_brain')).toEqual([]);
     expect(saves()).toEqual([{ complete: true, disabled_connections: [], step: null }]);
   });
@@ -269,7 +269,7 @@ describe('PC setup, accepted in one press', () => {
     });
     await vi.waitFor(() => expect(find('Use recommended setup')?.disabled).toBe(false));
     expect([...el.querySelectorAll('.dt-sum-tools li')].map((li) => li.textContent)).toEqual(['Codex']);
-    expect(el.textContent).toContain('OpenAI, when work in a project goes through its tools.');
+    expect(el.textContent).toContain('OpenAI, when work in a project goes through its connections.');
     expect(el.textContent).toContain('Friday found 1 ready connection.');
   });
 
@@ -289,14 +289,14 @@ describe('PC setup, accepted in one press', () => {
     // Still the summary, nothing marked finished, and the same button to try again.
     expect(title()).toBe('Set up Friday on this PC');
     expect(saves()).toEqual([]);
-    expect(el.textContent).not.toContain('Recent Projects');
+    expect(el.textContent).not.toContain('Recent projects');
     expect(find('Use recommended setup')?.disabled).toBe(false);
     // The alert sits with the actions, not somewhere up the page.
     expect(el.querySelector('.dt-setup-problem [role="alert"]')).not.toBeNull();
     expect(el.querySelector('.dt-setup-problem')?.nextElementSibling?.classList.contains('dt-setup-footer')).toBe(true);
     failing = false;
     await press('Use recommended setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     expect(called('save_pc_brain')).toHaveLength(2);
     expect(saves()).toEqual([{ complete: true, disabled_connections: [], step: null }]);
   });
@@ -315,13 +315,13 @@ describe('PC setup, accepted in one press', () => {
     await press('Use recommended setup');
     await vi.waitFor(() => expect(alertText()).toContain('Could not save PC setup preferences'));
     expect(title()).toBe('Set up Friday on this PC');
-    expect(el.textContent).not.toContain('Recent Projects');
+    expect(el.textContent).not.toContain('Recent projects');
     // The brain went through: the summary now shows it as saved.
     expect(el.textContent).toContain('Your saved choice.');
     expect(find('Use recommended setup')?.disabled).toBe(false);
     failing = false;
     await press('Use recommended setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     expect(called('save_pc_brain')).toHaveLength(1);
   });
 
@@ -332,8 +332,8 @@ describe('PC setup, accepted in one press', () => {
     });
     await vi.waitFor(() => expect(find('Continue without connections')?.disabled).toBe(false));
     expect(el.querySelector('.dt-home-row strong')?.textContent).toBe('Node.js');
-    expect(el.textContent).toContain('Until this is fixed, Friday cannot look for your tools');
-    click('Get Node.js');
+    expect(el.textContent).toContain('Until this is fixed, Friday can’t find your agents');
+    click('Install Node.js');
     expect(calls).toContainEqual({ cmd: 'pc_setup_download', args: { tool: 'node' } });
     expect(calls.every(({ cmd }) => cmd !== 'pc_setup_connections')).toBe(true);
     await press('Continue without connections');
@@ -355,7 +355,7 @@ describe('PC setup, accepted in one press', () => {
     expect(find('Continue without connections')?.disabled).toBe(false);
     expect(el.querySelector('.dt-sum-pairs')).toBeNull();
     failing = false;
-    await press('Check again');
+    await press('Refresh');
     await vi.waitFor(() => expect(find('Use recommended setup')?.disabled).toBe(false));
     expect(el.querySelector('[role="alert"]')).toBeNull();
   });
@@ -369,17 +369,17 @@ describe('PC setup, accepted in one press', () => {
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     const live = el.querySelector('[role="status"]');
     expect(live?.getAttribute('aria-live')).toBe('polite');
-    expect(live?.textContent).toBe('Looking for tools and existing sign-ins…');
+    expect(live?.textContent).toBe('Looking for agents and existing sign-ins…');
     // While Friday looks: the same page, its one main button waiting.
     expect(find('Use recommended setup')?.disabled).toBe(true);
     expect(el.querySelector('.dt-setup-title')?.textContent).toBe('Set up Friday on this PC');
     const steps = el.querySelector('nav[aria-label="Setup steps"]');
-    expect(steps?.querySelector('.dt-setup-count')?.textContent).toBe('Recommended setup, in four steps');
+    expect(steps?.querySelector('.dt-setup-count')?.textContent).toBe('Recommended setup in 4 steps');
     expect([...(steps?.querySelectorAll('li') ?? [])].map((li) => li.textContent)).toEqual([
       'Check this PC',
-      'Connect your tools',
-      'Choose Friday’s brain',
-      'Review worker routing',
+      'Connect your agents',
+      'Choose a planning model',
+      'Review models and agents',
     ]);
     // The summary is no step: none is marked as the open one.
     expect(steps?.querySelector('[aria-current]')).toBeNull();
@@ -421,12 +421,12 @@ describe('PC setup, when a later look fails or a save takes the keyboard away', 
     expect(el.textContent).toContain('GPT-6.1 Sol');
     // The next look fails: the brain the first one recommended is no longer on screen.
     failing = true;
-    await press('Check again');
+    await press('Refresh');
     await vi.waitFor(() => expect(alertText()).toContain('The tool scan did not answer'));
     expect(el.querySelector('.dt-sum-pairs')).toBeNull();
     expect(find('Use recommended setup')).toBeUndefined();
     await press('Continue without connections');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     // Setup finished, and the brain nobody was shown was not saved.
     expect(called('save_pc_brain')).toEqual([]);
     expect(saves()).toEqual([{ complete: true, disabled_connections: [], step: null }]);
@@ -463,14 +463,14 @@ describe('PC setup, when a later look fails or a save takes the keyboard away', 
     });
     await vi.waitFor(() => expect(find('Use recommended setup')?.disabled).toBe(false));
     held = true;
-    find('Check again')?.focus();
-    await press('Check again');
+    find('Refresh')?.focus();
+    await press('Refresh');
     await vi.waitFor(() => expect(called('pc_setup_connections')).toHaveLength(2));
     // While it looks the button cannot be pressed, and the keyboard is nowhere.
-    expect(find('Check again')?.disabled).toBe(true);
+    expect(find('Refresh')?.disabled).toBe(true);
     answer(scan);
-    await vi.waitFor(() => expect(find('Check again')?.disabled).toBe(false));
-    expect(document.activeElement).toBe(find('Check again'));
+    await vi.waitFor(() => expect(find('Refresh')?.disabled).toBe(false));
+    expect(document.activeElement).toBe(find('Refresh'));
   });
 
   it('does not pull the keyboard back from where the person put it meanwhile', async () => {
@@ -487,14 +487,14 @@ describe('PC setup, when a later look fails or a save takes the keyboard away', 
     });
     await vi.waitFor(() => expect(find('Use recommended setup')?.disabled).toBe(false));
     held = true;
-    find('Check again')?.focus();
-    await press('Check again');
+    find('Refresh')?.focus();
+    await press('Refresh');
     await vi.waitFor(() => expect(called('pc_setup_connections')).toHaveLength(2));
     const elsewhere = document.createElement('button');
     document.body.append(elsewhere);
     elsewhere.focus();
     answer(scan);
-    await vi.waitFor(() => expect(find('Check again')?.disabled).toBe(false));
+    await vi.waitFor(() => expect(find('Refresh')?.disabled).toBe(false));
     expect(document.activeElement).toBe(elsewhere);
   });
 
@@ -562,12 +562,12 @@ describe('PC setup, one screen at a time', () => {
     // Looking at a screen saves nothing: only moving on does.
     expect(saves()).toEqual([]);
     await press('Continue');
-    await vi.waitFor(() => expect(el.textContent).toContain('No coding tool was found.'));
+    await vi.waitFor(() => expect(el.textContent).toContain('No coding agents found.'));
     expect(el.textContent).toContain('Step 2 of 4');
     await press('Continue');
-    await vi.waitFor(() => expect(el.textContent).toContain('No model can be chosen yet'));
+    await vi.waitFor(() => expect(el.textContent).toContain('No models are available yet.'));
     await press('Set up later');
-    await vi.waitFor(() => expect(el.textContent).toContain('No connected tool can take tasks yet.'));
+    await vi.waitFor(() => expect(el.textContent).toContain('No connected agent can run tasks yet.'));
     await press('Finish setup');
     await vi.waitFor(() => expect(el.textContent).toContain(recent.root));
     expect(saves()).toEqual([
@@ -586,10 +586,10 @@ describe('PC setup, one screen at a time', () => {
       pc_setup_connections: { connections: [codex], models: [gpt] },
     });
     await vi.waitFor(() => expect(el.textContent).toContain('Step 3 of 4'));
-    expect(title()).toBe('Choose Friday’s brain');
+    expect(title()).toBe('Choose a planning model');
     await press('Back');
     await vi.waitFor(() => expect(el.textContent).toContain('Step 2 of 4'));
-    expect(title()).toBe('Connect your tools');
+    expect(title()).toBe('Connect your agents');
     await press('Back');
     await vi.waitFor(() => expect(el.textContent).toContain('Step 1 of 4'));
     await press('Back to summary');
@@ -642,11 +642,11 @@ describe('PC setup, one screen at a time', () => {
     await vi.waitFor(() => expect(el.querySelector('[role="alert"]')?.textContent).toContain('Could not save'));
     // Still setup: a failed save never looks finished.
     expect(el.textContent).toContain('Step 4 of 4');
-    expect(el.textContent).not.toContain('Recent Projects');
+    expect(el.textContent).not.toContain('Recent projects');
     expect(find('Finish setup')?.disabled).toBe(false);
     failing = false;
     await press('Finish setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
   });
 
   it('continues without tools from the first screen when the runtime is missing', async () => {
@@ -654,11 +654,11 @@ describe('PC setup, one screen at a time', () => {
       pc_setup_preferences: { complete: false, disabled_connections: [], step: 'checks' },
       pc_setup_checks: { ...checks, node_version: null, node_supported: false },
     });
-    await vi.waitFor(() => expect(el.textContent).toContain('Get Node.js'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Install Node.js'));
     // What needs fixing comes first.
     expect(el.querySelector('.dt-home-row strong')?.textContent).toBe('Node.js');
-    await press('Continue without tools');
-    await vi.waitFor(() => expect(el.textContent).toContain('Friday cannot look for tools until'));
+    await press('Continue without agents');
+    await vi.waitFor(() => expect(el.textContent).toContain('Friday can’t look for agents until'));
     expect(calls.every(({ cmd }) => cmd !== 'pc_setup_connections')).toBe(true);
   });
 
@@ -701,7 +701,7 @@ describe('PC setup, one screen at a time', () => {
     const state = (id: string) => of(id)?.querySelector('.dt-home-status')?.textContent;
     expect(['claude-code', 'codex', 'cursor', 'antigravity', 'deepseek'].map(state)).toEqual([
       'Ready',
-      'Sign-in unverified',
+      'Sign-in not confirmed',
       'Needs setup',
       'Needs a project',
       'Detected only',
@@ -712,7 +712,7 @@ describe('PC setup, one screen at a time', () => {
     expect(el.textContent).toContain('Friday uses it only after you choose it');
     // A tool that is not installed sits under the disclosure, grouped the same way.
     const missing = el.querySelector('.dt-home-missing');
-    expect(missing?.querySelector('summary')?.textContent).toBe('Tools you can install');
+    expect(missing?.querySelector('summary')?.textContent).toBe('Agents you can install');
     expect(missing?.querySelector('.dt-setup-tool-name')?.textContent).toBe('Gemini');
     expect(found?.querySelector('[data-connection="gemini"]')).toBeNull();
     // Only a ready row can be turned off.
@@ -743,8 +743,12 @@ describe('PC setup, one screen at a time', () => {
     await vi.waitFor(() => expect(checkbox('Claude Code')?.checked).toBe(true));
     expect(checkbox('Codex')?.checked).toBe(false);
     expect(checkbox('Antigravity')).toBeNull();
-    expect(el.textContent).toContain('connects from inside a project');
-    expect(el.textContent).toContain('Antigravity’s editor joins a project from inside that project');
+    expect(el.textContent).toContain(
+      'An agent marked “Needs a project” connects from inside a project after you open it.',
+    );
+    expect(el.textContent).toContain(
+      'Antigravity’s editor connects from inside a project. Open the project first, then connect it there.',
+    );
     checkbox('Claude Code')?.click();
     await vi.waitFor(() =>
       expect(calls).toContainEqual({
@@ -786,7 +790,7 @@ describe('PC setup, one screen at a time', () => {
       pc_setup_connections: { connections: [codex], models: [gpt], recommended_brain: sol },
     });
     await vi.waitFor(() => expect(el.textContent).toContain('Recommended: GPT-6.1 Sol through Codex.'));
-    await press('Use recommended brain');
+    await press('Use recommended model');
     await vi.waitFor(() => expect(el.textContent).toContain('Step 4 of 4'));
     expect(calls).toContainEqual({ cmd: 'save_pc_brain', args: sol });
     expect(calls).toContainEqual({
@@ -811,7 +815,7 @@ describe('PC setup, one screen at a time', () => {
     });
     await vi.waitFor(() => expect(el.textContent).toContain('Recommended: GPT-6.1 Sol through Codex.'));
     expect(el.textContent).not.toContain('through Anthropic API');
-    await press('Use recommended brain');
+    await press('Use recommended model');
     await vi.waitFor(() => expect(el.textContent).toContain('Step 4 of 4'));
     expect(calls.filter((c) => c.cmd === 'save_pc_brain')).toEqual([{ cmd: 'save_pc_brain', args: sol }]);
   });
@@ -825,7 +829,7 @@ describe('PC setup, one screen at a time', () => {
     await vi.waitFor(() => expect(find('Save and continue')).toBeDefined());
     // Finding a key gives no leave to spend: nothing is recommended, and no button saves it in one press.
     expect(el.textContent).not.toContain('Recommended:');
-    expect(find('Use recommended brain')).toBeUndefined();
+    expect(find('Use recommended model')).toBeUndefined();
     // The person can still choose it themselves.
     const [model, connection] = [...el.querySelectorAll<HTMLSelectElement>('.pn-brain-picker select')];
     expect([...(model?.options ?? [])].map((o) => o.value)).toContain('claude-opus-5-5');
@@ -833,7 +837,7 @@ describe('PC setup, one screen at a time', () => {
     expect(calls.some((c) => c.cmd === 'save_pc_brain')).toBe(false);
   });
 
-  it('shows each kind of task with its pair and keeps a saved override', async () => {
+  it('shows each type of task with its pair and keeps a saved override', async () => {
     const frontend = route({ fallback: viaClaude, fallback_options: [claudeOption] });
     const { el, calls, press } = runHome({
       pc_setup_preferences: { complete: false, disabled_connections: [], step: 'workers' },
@@ -852,21 +856,21 @@ describe('PC setup, one screen at a time', () => {
     const of = (role: string) => el.querySelector(`.dt-home-row[data-role="${role}"]`);
     expect(of('frontend')?.querySelector('.dt-setup-route')?.textContent).toBe('GPT-6.1 Sol · Codex · medium effort');
     expect(of('frontend')?.querySelector('.dt-setup-fallback')?.textContent).toBe(
-      'Fallback on quota: Claude Sonnet 5.5 · Claude Code · medium effort',
+      'Fallback model: Claude Sonnet 5.5 · Claude Code · medium effort',
     );
-    expect(of('frontend')?.querySelector('.dt-home-status')?.textContent).toBe('Automatic');
+    expect(of('frontend')?.querySelector('.dt-home-status')?.textContent).toBe('Auto');
     // One route only: said so, with the reason, and setup can still finish.
     expect(of('review')?.querySelector('.dt-setup-fallback')?.textContent).toBe(
-      'Fallback on quota: No fallback available',
+      'Fallback model: No fallback available',
     );
-    expect(of('review')?.textContent).toContain('Only Codex can run this kind of task now.');
+    expect(of('review')?.textContent).toContain('Only Codex can run this type of task now.');
     const details = el.querySelector<HTMLDetailsElement>('.dt-setup-overrides');
     if (!details) throw new Error('no overrides');
     details.open = true;
     details.dispatchEvent(new Event('toggle'));
-    // Model, Effort, then Fallback on quota: the order the controls are in.
+    // Model, Effort, then Fallback model: the order the controls are in.
     const labels = [...details.querySelectorAll('.pn-worker-preference')][0]?.querySelectorAll('label');
-    expect([...(labels ?? [])].map((l) => l.textContent)).toEqual(['Model', 'Effort', 'Fallback on quota']);
+    expect([...(labels ?? [])].map((l) => l.textContent)).toEqual(['Model', 'Effort', 'Fallback model']);
     const effort = details.querySelectorAll<HTMLSelectElement>('select')[1];
     if (!effort) throw new Error('no effort control');
     effort.value = 'high';
@@ -879,7 +883,7 @@ describe('PC setup, one screen at a time', () => {
     });
     expect(el.querySelector<HTMLDetailsElement>('.dt-setup-overrides')?.open).toBe(true);
     await press('Finish setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
   });
 
   it('sends the chosen fallback on quota in the spelling the shell takes: wait, a route, automatic', async () => {
@@ -907,7 +911,7 @@ describe('PC setup, one screen at a time', () => {
       return control;
     };
     expect([...fallback().options].map((o) => [o.value, o.textContent])).toEqual([
-      ['auto', 'Automatic'],
+      ['auto', 'Auto'],
       ['wait', 'Wait for primary'],
       ['route:claude-sonnet-5-5@claude-code', 'Claude Sonnet 5.5 · Claude Code'],
     ]);
@@ -923,7 +927,7 @@ describe('PC setup, one screen at a time', () => {
       expect(fallback().value).toBe(value);
     };
     await choose('wait');
-    expect(el.querySelector('.dt-setup-fallback')?.textContent).toBe('Fallback on quota: Wait for primary');
+    expect(el.querySelector('.dt-setup-fallback')?.textContent).toBe('Fallback model: Wait for primary');
     expect(el.querySelector('.dt-home-row[data-role] .dt-home-status')?.textContent).toBe('Your choice');
     await choose('route:claude-sonnet-5-5@claude-code');
     await choose('auto');
@@ -938,7 +942,7 @@ describe('PC setup, one screen at a time', () => {
     const stale = route({
       fallback: {
         kind: 'none',
-        reason: 'Claude Sonnet 5.5 through Claude Code cannot run this kind of task now. Choose another fallback.',
+        reason: 'Claude Sonnet 5.5 through Claude Code cannot run this type of task now. Choose another fallback.',
       },
       personal: {
         model: null,
@@ -953,8 +957,8 @@ describe('PC setup, one screen at a time', () => {
       save_pc_worker: { workers: [stale] },
     });
     await vi.waitFor(() => expect(el.textContent).toContain('Highest frontend ranking'));
-    expect(el.querySelector('.dt-setup-fallback')?.textContent).toBe('Fallback on quota: No fallback available');
-    expect(el.textContent).toContain('cannot run this kind of task now');
+    expect(el.querySelector('.dt-setup-fallback')?.textContent).toBe('Fallback model: No fallback available');
+    expect(el.textContent).toContain('cannot run this type of task now');
     const control = el.querySelectorAll<HTMLSelectElement>('.dt-setup-overrides select')[2];
     expect(control?.value).toBe('route:claude-sonnet-5-5@claude-code');
     expect(control?.selectedOptions[0]?.textContent).toBe('Claude Sonnet 5.5 · Claude Code · Unavailable');
@@ -990,11 +994,9 @@ describe('PC setup, one screen at a time', () => {
       pc_setup_connections: { connections: [codex], workers: [cursor], worker_models: workerModels },
     });
     await vi.waitFor(() => expect(el.querySelector('.dt-setup-route')).not.toBeNull());
-    expect(el.querySelector('.dt-setup-route')?.textContent).toBe(
-      'cursor-default · Cursor CLI · effort: Set in editor',
-    );
+    expect(el.querySelector('.dt-setup-route')?.textContent).toBe('cursor-default · Cursor CLI · effort set in editor');
     expect(el.querySelector('.dt-setup-fallback')?.textContent).toBe(
-      'Fallback on quota: Gemini 4 Argon · Gemini CLI · effort: Set in editor · Charged per use',
+      'Fallback model: Gemini 4 Argon · Gemini CLI · effort set in editor · Charged per use',
     );
     expect(el.querySelector('.dt-setup-overrides .field-hint')?.textContent).toContain('Set in editor');
   });
@@ -1012,9 +1014,9 @@ describe('PC setup, one screen at a time', () => {
     await press('Review each step');
     for (const [heading, next] of [
       ['Check this PC', 'Continue'],
-      ['Connect your tools', 'Continue'],
-      ['Choose Friday’s brain', 'Set up later'],
-      ['Review worker routing', 'Finish setup'],
+      ['Connect your agents', 'Continue'],
+      ['Choose a planning model', 'Set up later'],
+      ['Review models and agents', 'Finish setup'],
     ] as const) {
       await vi.waitFor(() => expect(title()).toBe(heading));
       expect(main().map((b) => b.textContent)).toEqual([next]);
@@ -1023,7 +1025,7 @@ describe('PC setup, one screen at a time', () => {
       await press(next);
     }
     await vi.waitFor(() => expect(el.textContent).toContain(recent.root));
-    expect(main().map((b) => b.textContent)).toEqual(['Open Folder']);
+    expect(main().map((b) => b.textContent)).toEqual(['Open folder…']);
   });
 });
 
@@ -1042,7 +1044,7 @@ describe('a finished setup, reviewed from Home', () => {
     expect(calls.every(({ cmd }) => cmd !== 'pc_setup_checks' && cmd !== 'pc_setup_connections')).toBe(true);
     click('Review setup');
     await vi.waitFor(() => expect(el.querySelector('.dt-sum-pairs')).not.toBeNull());
-    expect(title()).toBe('Review Friday’s setup');
+    expect(title()).toBe('Review setup');
     expect(document.activeElement).toBe(el.querySelector('.dt-setup-title'));
     expect(main().map((b) => b.textContent)).toEqual(['Back to Home']);
     expect(find('Use recommended setup')).toBeUndefined();
@@ -1050,20 +1052,20 @@ describe('a finished setup, reviewed from Home', () => {
     expect(el.textContent).toContain(NO_SPENDING);
     expect(el.textContent).toContain('GPT-6.1 Sol through Codex');
     expect(el.textContent).toContain('Your saved choice.');
-    expect(el.querySelector('.dt-setup-count')?.textContent).toBe('Your setup, in four parts');
+    expect(el.querySelector('.dt-setup-count')?.textContent).toBe('Your setup in 4 parts');
     // Every part has its own way in, each with its own name.
     const ways = [...el.querySelectorAll('.dt-sum-change')].map((b) => [b.textContent, b.getAttribute('aria-label')]);
     expect(ways).toEqual([
       ['Details', 'Details of this PC’s checks'],
       ['Change', 'Change connections'],
-      ['Change', 'Change Friday’s brain'],
-      ['Change', 'Change worker routing'],
+      ['Change', 'Change planning model'],
+      ['Change', 'Change models and agents'],
     ]);
     for (const [name, heading] of [
       ['Details of this PC’s checks', 'Check this PC'],
-      ['Change connections', 'Connect your tools'],
-      ['Change Friday’s brain', 'Choose Friday’s brain'],
-      ['Change worker routing', 'Review worker routing'],
+      ['Change connections', 'Connect your agents'],
+      ['Change planning model', 'Choose a planning model'],
+      ['Change models and agents', 'Review models and agents'],
     ] as const) {
       await press(name);
       await vi.waitFor(() => expect(title()).toBe(heading));
@@ -1072,7 +1074,7 @@ describe('a finished setup, reviewed from Home', () => {
       expect(main().map((b) => b.textContent)).toEqual(['Back to summary']);
       expect(find('Back')).toBeUndefined();
       await press('Back to summary');
-      await vi.waitFor(() => expect(title()).toBe('Review Friday’s setup'));
+      await vi.waitFor(() => expect(title()).toBe('Review setup'));
     }
     await press('Back to Home');
     await vi.waitFor(() => expect(el.textContent).toContain(recent.root));
@@ -1088,19 +1090,17 @@ describe('a finished setup, reviewed from Home', () => {
       pc_setup_connections: scan,
       recent_projects: [],
     });
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     click('Review setup');
-    await vi.waitFor(() =>
-      expect(el.textContent).toContain('Recommended, and not saved yet. Choose Change to save it.'),
-    );
-    await press('Change Friday’s brain');
+    await vi.waitFor(() => expect(el.textContent).toContain('Recommended, not saved yet. Select Change to save it.'));
+    await press('Change planning model');
     // Nothing to move on to here: the save button says only what it does.
-    await vi.waitFor(() => expect(find('Save brain choice')).toBeDefined());
+    await vi.waitFor(() => expect(find('Save planning model')).toBeDefined());
     expect(find('Save and continue')).toBeUndefined();
-    await press('Use recommended brain');
-    await vi.waitFor(() => expect(el.textContent).toContain('Friday’s brain now: GPT-6.1 Sol through Codex.'));
-    expect(title()).toBe('Choose Friday’s brain');
-    expect(el.querySelector('[role="status"]')?.textContent).toBe('Friday’s brain is saved.');
+    await press('Use recommended model');
+    await vi.waitFor(() => expect(el.textContent).toContain('Current planning model: GPT-6.1 Sol through Codex.'));
+    expect(title()).toBe('Choose a planning model');
+    expect(el.querySelector('[role="status"]')?.textContent).toBe('Planning model saved.');
     expect(called('save_pc_brain')).toEqual([{ cmd: 'save_pc_brain', args: sol }]);
     // No resume point is saved for a setup that is already finished.
     expect(called('save_pc_setup_preferences')).toEqual([]);
@@ -1116,16 +1116,16 @@ describe('a finished setup, reviewed from Home', () => {
       recent_projects: [recent],
     });
     await vi.waitFor(() => expect(el.textContent).toContain(recent.root));
-    click('Rescan tools');
+    click('Rescan agents');
     await vi.waitFor(() => expect(el.querySelector('input[aria-label="Enable Codex"]')).not.toBeNull());
-    expect(title()).toBe('Connect your tools');
+    expect(title()).toBe('Connect your agents');
     expect(called('pc_setup_connections')).toHaveLength(1);
     expect(main().map((b) => b.textContent)).toEqual(['Back to Home']);
-    await press('Check again');
+    await press('Refresh');
     await vi.waitFor(() => expect(called('pc_setup_connections')).toHaveLength(2));
     // The summary is one step away, and its screens then come back to it.
-    await press('Setup summary');
-    await vi.waitFor(() => expect(title()).toBe('Review Friday’s setup'));
+    await press('View summary');
+    await vi.waitFor(() => expect(title()).toBe('Review setup'));
     await press('Change connections');
     await vi.waitFor(() => expect(find('Back to summary')).toBeDefined());
     await press('Back to summary');
@@ -1140,13 +1140,13 @@ describe('a finished setup, reviewed from Home', () => {
       pc_setup_checks: { ...checks, node_version: null, node_supported: false },
       recent_projects: [],
     });
-    await vi.waitFor(() => expect(el.textContent).toContain('Recent Projects'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Recent projects'));
     expect(calls.every(({ cmd }) => cmd !== 'pc_setup_checks')).toBe(true);
     click('Review setup');
-    await vi.waitFor(() => expect(el.textContent).toContain('Get Node.js'));
+    await vi.waitFor(() => expect(el.textContent).toContain('Install Node.js'));
     // What needs fixing comes first.
     expect(el.querySelector('.dt-home-row strong')?.textContent).toBe('Node.js');
-    click('Get Node.js');
+    click('Install Node.js');
     expect(calls).toContainEqual({ cmd: 'pc_setup_download', args: { tool: 'node' } });
     // Nothing was looked for, so there is no part to change yet.
     expect(calls.every(({ cmd }) => cmd !== 'pc_setup_connections')).toBe(true);
@@ -1155,7 +1155,7 @@ describe('a finished setup, reviewed from Home', () => {
     expect(calls.every(({ cmd }) => cmd !== 'save_pc_setup_preferences')).toBe(true);
     await press('Back to Home');
     await vi.waitFor(() => expect(el.textContent).toContain('Before you open a project'));
-    expect(el.textContent).toContain('Get Node.js');
+    expect(el.textContent).toContain('Install Node.js');
   });
 });
 
@@ -1170,7 +1170,7 @@ describe('Home', () => {
     await vi.waitFor(() => expect(el.textContent).toContain(recent.root));
     expect(el.dataset.view).toBe('home');
     expect(el.querySelector('.dt-home-bar h1')?.textContent).toBe('Friday');
-    expect(main().map((b) => b.textContent)).toEqual(['Open Folder']);
+    expect(main().map((b) => b.textContent)).toEqual(['Open folder…']);
     // The first button of the main area is the main action.
     expect(el.querySelector('.dt-home-main button')).toBe(main()[0]);
     const side = el.querySelector('nav[aria-label="Home"]');
@@ -1179,11 +1179,11 @@ describe('Home', () => {
       'Setup',
     ]);
     expect([...(side?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
-      'Recent Projects',
+      'Recent projects',
       'Review setup',
-      'Rescan tools',
+      'Rescan agents',
     ]);
-    expect(side?.querySelector('[aria-current="page"]')?.textContent).toBe('Recent Projects');
+    expect(side?.querySelector('[aria-current="page"]')?.textContent).toBe('Recent projects');
     const rows = [...el.querySelectorAll<HTMLButtonElement>('.dt-home-main .dt-home-recent')];
     expect(rows.map((r) => [r.querySelector('strong')?.textContent, r.disabled])).toEqual([
       ['Shop', false],
@@ -1192,7 +1192,7 @@ describe('Home', () => {
     ]);
     expect(rows[1]?.textContent).toContain('Running');
     // A folder that is gone is shown, said to be unavailable, and cannot be opened.
-    expect(rows[2]?.textContent).toContain('Folder unavailable');
+    expect(rows[2]?.textContent).toContain('Folder not found');
     rows[2]?.click();
     // One click reopens a project.
     rows[0]?.click();
@@ -1213,8 +1213,8 @@ describe('Home', () => {
         throw new Error('That folder cannot be opened');
       },
     });
-    await vi.waitFor(() => expect(el.textContent).toContain('Folders you open will appear here.'));
-    click('Open Folder');
+    await vi.waitFor(() => expect(el.textContent).toContain('No recent projects yet. Folders you open appear here.'));
+    click('Open folder…');
     await vi.waitFor(() => expect(alertText()).toContain('That folder cannot be opened'));
     expect(el.querySelector('.dt-home-main [role="alert"]')).not.toBeNull();
   });

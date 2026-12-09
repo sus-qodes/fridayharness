@@ -1016,8 +1016,8 @@ describe('Dispatcher (plan §7.2)', () => {
     expect(said).toEqual([
       {
         kind: 'warn',
-        text: 'claude-1 stopped on its own',
-        detail: 'Nobody asked it to stop. Open Agents to see what it printed and to start it again.',
+        text: 'claude-1 stopped unexpectedly',
+        detail: 'It wasn’t asked to stop. Open Agents to view its output and start it again.',
         // It stays until read: the person may not be looking.
         timeoutMs: 0,
         key: 'agent-exit:claude-1',
@@ -1041,8 +1041,8 @@ describe('Dispatcher (plan §7.2)', () => {
     expect(said).toEqual([
       {
         kind: 'info',
-        text: 'codex-1 stopped on its own',
-        detail: 'Friday is starting it again.',
+        text: 'codex-1 stopped unexpectedly',
+        detail: 'Friday is restarting it.',
         key: 'agent-exit:codex-1',
       },
     ]);
@@ -1050,7 +1050,7 @@ describe('Dispatcher (plan §7.2)', () => {
     d.handle(event(12, 'agent.process_exited', { ...exit, restarting: false, gave_up: why }));
     expect(said[1]).toEqual({
       kind: 'warn',
-      text: 'codex-1 stopped on its own',
+      text: 'codex-1 stopped unexpectedly',
       detail: why,
       timeoutMs: 0,
       key: 'agent-exit:codex-1',
@@ -1060,14 +1060,14 @@ describe('Dispatcher (plan §7.2)', () => {
     d.handle(event(13, 'agent.process_exited', { ...exit, restarting: false, gave_up: null, by_friday: true }));
     expect(said[2]).toEqual({
       kind: 'warn',
-      text: 'codex-1 stopped on its own',
-      detail: 'Nobody asked it to stop. Friday starts a worker again by itself when a task needs one.',
+      text: 'codex-1 stopped unexpectedly',
+      detail: 'It wasn’t asked to stop. Friday starts an agent again automatically when a task needs one.',
       timeoutMs: 0,
       key: 'agent-exit:codex-1',
     });
     // An agent a person started in Agents is theirs to start again there.
     d.handle(event(14, 'agent.process_exited', { ...exit, restarting: false, gave_up: null, by_friday: false }));
-    expect(said[3]?.detail).toBe('Nobody asked it to stop. Open Agents to see what it printed and to start it again.');
+    expect(said[3]?.detail).toBe('It wasn’t asked to stop. Open Agents to view its output and start it again.');
   });
 
   it('says when a remembered agent did not start with Friday, with why, as text', () => {
@@ -1082,7 +1082,7 @@ describe('Dispatcher (plan §7.2)', () => {
       }),
     );
     expect(said).toHaveLength(1);
-    expect(said[0]?.text).toBe('codex-1 did not start with Friday');
+    expect(said[0]?.text).toBe('codex-1 didn’t start with Friday');
     expect(said[0]?.detail).toBe(
       'Codex was not found on this computer <img src=x onerror=alert(1)> Open Agents to start it.',
     );

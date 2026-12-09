@@ -25,15 +25,15 @@ export const ONBOARDING_STEPS: readonly TourStep[] = [
   {
     id: 'welcome',
     target: null,
-    title: 'Hello, I am Friday',
-    body: 'I turn what you want into plans, tasks and checked code. I will walk you around — four stops, two minutes, and you know the whole loop.',
+    title: 'Welcome to Friday',
+    body: 'Friday turns what you want into plans, tasks and checked code. This tour has four stops, takes two minutes and shows you the whole workflow.',
     mood: 'happy',
   },
   {
     id: 'new-goal',
     target: '.dk-new-goal',
     title: 'Start with a goal',
-    body: 'This is the New goal button. Describe what you want in one line — I will draft a plan of tasks for you to approve. Try it: I will follow along.',
+    body: 'This is the New goal button. Describe what you want in one line, and Friday drafts a plan of tasks for you to approve. Try it. The tour follows along.',
     action: {
       id: 'open-new-goal',
       label: 'Open New goal',
@@ -45,18 +45,18 @@ export const ONBOARDING_STEPS: readonly TourStep[] = [
   {
     id: 'board',
     target: '.cv-stage',
-    title: 'Your board',
-    body: 'Everything I do for you shows up here. Each card is a task, and each task runs in its own copy of the project, so experiments never touch your own files.',
+    title: 'The Canvas',
+    body: 'Everything Friday does for you shows up here. Each card is a task, and each task runs in an isolated copy of the project, so experiments never touch your own files.',
     mood: 'neutral',
   },
   {
     id: 'approvals',
     target: '.sh-rail',
-    title: 'Waiting for you',
-    body: 'When an agent wants permission — a file to write, a command to run — it waits here. Allow once, for this run, or for the whole task. You are always the decider.',
+    title: 'Needs input',
+    body: 'When an agent needs your approval to change a file or run a command, the request appears here. Allow it once, for this attempt, or for the whole task. You always decide.',
     action: {
       id: 'open-agents',
-      label: 'See agents & permissions',
+      label: 'View agents and permissions',
       run: (ctx: AppContext) => openDrawer(ctx, { kind: 'agents' }),
     },
     mood: 'alert',
@@ -64,15 +64,15 @@ export const ONBOARDING_STEPS: readonly TourStep[] = [
   {
     id: 'notch',
     target: '.sh-notch-layer',
-    title: 'I live in the notch',
-    body: 'Approvals, questions and finished work pop up here, even when you are in another app. Click me any time.',
+    title: 'The Notch',
+    body: 'Approvals, questions and finished tasks appear here, even when you’re in another app. Select it any time.',
     mood: 'happy',
   },
   {
     id: 'finale',
     target: null,
-    title: 'That is the loop',
-    body: 'Goal, plan, tasks, checks, ready to land. Create your first goal and I will take it from there — I will ask when I need you.',
+    title: 'That’s the workflow',
+    body: 'Goal, plan, tasks, checks, ready to merge. Create your first goal and Friday takes it from there. It asks when it needs your input.',
     nextLabel: 'Done',
     mood: 'happy',
   },
@@ -82,8 +82,8 @@ export const ONBOARDING_STEPS: readonly TourStep[] = [
 export const NOTCH_ELSEWHERE: TourStep = {
   id: 'notch',
   target: null,
-  title: 'I am at the top of your screen too',
-  body: 'The small Friday at the top edge of your screen shows approvals, questions and finished work, even when you are in another app. Click it any time.',
+  title: 'The Notch is at the top of your screen',
+  body: 'The Notch, the small Friday at the top edge of your screen, shows approvals, questions and finished tasks, even when you’re in another app. Select it any time.',
   mood: 'happy',
 };
 

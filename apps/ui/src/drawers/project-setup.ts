@@ -4,6 +4,7 @@ import { field, plain, textarea } from '../panels/common.js';
 import { errorDetail } from '../shell/act.js';
 import { type AppContext, type Component, closeDrawer, openDrawer } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
+import { plural } from '../ui/format.js';
 
 const POLL_MS = 1_200;
 
@@ -17,11 +18,11 @@ function indexStatus(view: ProjectSetupView): string {
     case 'pending':
       return 'Code indexing is queued';
     case 'running':
-      return plain(view.graph?.lines.at(-1), 240) || 'Indexing the codebase';
+      return plain(view.graph?.lines.at(-1), 240) || 'Indexing…';
     case 'done':
       return view.graph?.stats ? `${view.graph.stats.files.toLocaleString()} source files indexed` : 'Code graph ready';
     case 'failed':
-      return 'Code indexing needs attention';
+      return 'Code indexing failed';
     case 'skipped':
       return view.indexing_enabled ? 'Code indexing is waiting for Git' : 'Background indexing is off';
   }
@@ -112,7 +113,7 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
   const intent = h('section', { class: 'dr-setup-section' });
   const agents = h('section', { class: 'dr-setup-section' });
   const el = h('div', { class: 'dr-project-setup' }, workspace, graph, memory, intent, agents);
-  workspace.append(h('p', { role: 'status' }, 'Reading project setup…'));
+  workspace.append(h('p', { role: 'status' }, 'Loading project setup…'));
   const desktop = ctx.platform.desktop;
   let view: ProjectSetupView | null = null;
   let approved: ProjectIntentView | null = null;
@@ -125,7 +126,8 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
   let editing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  function action(label: string, run: () => Promise<unknown>): HTMLButtonElement {
+  /** A button that runs an action: `failed` is what its error says ("Couldn’t …"). */
+  function action(label: string, failed: string, run: () => Promise<unknown>): HTMLButtonElement {
     return button(
       label,
       async (event) => {
@@ -134,7 +136,7 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
         busy = true;
         trigger.disabled = true;
         try {
-          await ctx.act(label, run);
+          await ctx.act(failed, run);
           await refresh(true);
         } finally {
           busy = false;
@@ -151,36 +153,44 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
     const board = ctx.store.select('board');
     replace(
       workspace,
-      h('h3', null, 'Workspace'),
+      h('h3', null, 'Project folder'),
       h(
         'p',
         null,
         info.has_git
-          ? `${info.branch ?? 'Detached HEAD'} · ${info.has_commit ? 'Git history found' : 'No first commit yet'}`
-          : 'This folder has no Git repository yet',
+          ? `${info.branch ?? 'Detached HEAD'} · ${info.has_commit ? 'Git history found' : 'No commits yet'}`
+          : 'This folder isn’t a Git repository.',
       ),
       h(
         'p',
         null,
         info.worktrees_mode === 'per_task'
           ? 'Task worktrees are available.'
-          : 'Task worktrees are off for this session.',
+          : info.restart_for_worktrees && desktop
+            ? 'Task worktrees are off for this session. Restart Friday to turn them on.'
+            : 'Task worktrees are off for this session.',
       ),
       info.restart_for_worktrees && desktop
-        ? action('Restart Friday to enable worktrees', () => desktop.restart())
+        ? action('Restart Friday', 'Couldn’t restart Friday', () => desktop.restart())
         : null,
       !info.has_commit
         ? desktop?.saveFirstVersion
-          ? action('Save a first Git version', async () => {
+          ? action('Initialize Git repository', 'Couldn’t initialize the Git repository', async () => {
               if ((await desktop.saveFirstVersion?.()) && view?.indexing_enabled) await ctx.api.retryProjectIndex();
             })
-          : h('p', null, 'To save a first Git version, run ', h('code', null, 'friday git-start'), ' in this folder.')
+          : h(
+              'p',
+              null,
+              'To initialize a Git repository, run ',
+              h('code', null, 'friday git-start'),
+              ' in this folder.',
+            )
         : null,
       h(
         'p',
         null,
         info.checks.length
-          ? `Checks configured: ${info.checks.join(', ')}`
+          ? `Project checks: ${info.checks.join(', ')}`
           : info.suggested_checks.length
             ? `Suggested checks: ${info.suggested_checks.join(', ')}`
             : 'No project checks configured.',
@@ -188,18 +198,18 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
       h(
         'div',
         { class: 'pn-actions pn-actions-start' },
-        button('Checks', () => openDrawer(ctx, { kind: 'settings', tab: 'checks' })),
+        button('Configure checks', () => openDrawer(ctx, { kind: 'settings', tab: 'checks' })),
         board?.policy_untrusted
           ? button('Review project permissions', () => openDrawer(ctx, { kind: 'settings', tab: 'policy' }))
           : null,
-        button('Check again', () => void refresh(true)),
+        button('Refresh', () => void refresh(true)),
       ),
     );
     replace(
       memory,
       h('h3', null, 'Memory'),
-      h('p', null, info.has_memory ? 'Saved project memory is available.' : 'No saved memory yet.'),
-      info.has_memory ? button('Project memory', () => openDrawer(ctx, { kind: 'memory' })) : null,
+      h('p', null, info.has_memory ? 'Saved memory is available.' : 'No saved memory yet.'),
+      info.has_memory ? button('Open memory', () => openDrawer(ctx, { kind: 'memory' })) : null,
     );
   }
 
@@ -220,7 +230,7 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
         { class: 'muted' },
         'Symbol coverage includes JavaScript and TypeScript. Other files remain available as project context.',
       ),
-      info.graph?.stats?.skipped ? h('p', null, `${info.graph.stats.skipped} files skipped.`) : null,
+      info.graph?.stats?.skipped ? h('p', null, `${plural(info.graph.stats.skipped, 'file')} skipped.`) : null,
       info.graph?.lines.length
         ? h(
             'details',
@@ -235,7 +245,7 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
         : null,
       info.graph?.reason && info.state === 'failed' ? h('p', { role: 'alert' }, plain(info.graph.reason)) : null,
       info.indexing_enabled && (info.state === 'failed' || info.state === 'skipped')
-        ? action('Retry indexing', () => ctx.api.retryProjectIndex())
+        ? action('Retry indexing', 'Couldn’t retry indexing', () => ctx.api.retryProjectIndex())
         : info.state === 'done'
           ? button('Open code graph', () => openDrawer(ctx, { kind: 'graph' }))
           : null,
@@ -250,7 +260,7 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
       intent,
       h('h3', null, 'Project intent'),
       approved ? showIntent(approved, 'In use') : h('p', null, 'No approved project intent yet.'),
-      proposed ? showIntent(proposed, 'Awaiting approval') : null,
+      proposed ? showIntent(proposed, 'Waiting for approval') : null,
       drafting
         ? h(
             'p',
@@ -270,16 +280,24 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
       h(
         'div',
         { class: 'pn-actions pn-actions-start' },
-        proposed ? action('Approve intent', () => ctx.api.decideProjectIntent(proposed?.version ?? 0, true)) : null,
-        proposed ? action('Reject proposal', () => ctx.api.decideProjectIntent(proposed?.version ?? 0, false)) : null,
+        proposed
+          ? action('Approve intent', 'Couldn’t approve the intent', () =>
+              ctx.api.decideProjectIntent(proposed?.version ?? 0, true),
+            )
+          : null,
+        proposed
+          ? action('Reject intent', 'Couldn’t reject the intent', () =>
+              ctx.api.decideProjectIntent(proposed?.version ?? 0, false),
+            )
+          : null,
         !proposed && !drafting && info.intent.planner_available
-          ? action('Draft from project docs', () => ctx.api.draftProjectIntent())
+          ? action('Draft from docs', 'Couldn’t draft the project intent', () => ctx.api.draftProjectIntent())
           : null,
         !proposed && !drafting && !info.intent.planner_available
-          ? button('Connect a planner', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }))
+          ? button('Turn on planning', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }))
           : null,
-        !drafting ? button('Write it myself', showEditor) : null,
-        !approved ? button('Do this later', () => closeDrawer(ctx)) : null,
+        !drafting ? button('Write intent', showEditor) : null,
+        !approved ? button('Skip for now', () => closeDrawer(ctx)) : null,
       ),
     );
   }
@@ -297,12 +315,12 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
       intent,
       h('h3', null, 'Write project intent'),
       field('What is this project for?', objective).el,
-      h('p', { class: 'muted' }, 'For the optional fields, put one item on each line.'),
+      h('p', { class: 'muted' }, 'For the optional fields, enter one item per line.'),
       fields.map((item) => item.el),
       h(
         'div',
         { class: 'pn-actions pn-actions-start' },
-        action('Save proposal', async () => {
+        action('Save proposal', 'Couldn’t save the proposal', async () => {
           const values = Object.fromEntries(
             fields.map(({ key, el }) => [
               key,
@@ -349,23 +367,27 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
         (agent) => !agent.shadow && AGENT_AT_WORK.has(agent.status) && !!agent.harness_id && live.has(agent.harness_id),
       ).length ?? 0;
     const workers = ready
-      ? 'Ask and Do have a ready worker.'
+      ? 'An agent is ready for Ask and Do.'
       : worker
-        ? `${worker.state === 'starting' ? 'A task is waiting for a worker.' : 'A task has no worker yet.'} ${worker.text}`
+        ? `${worker.state === 'starting' ? 'A task is waiting for an agent.' : 'A task has no agent yet.'} ${worker.text}`
         : busy > 1
-          ? 'The workers for Ask and Do are busy with their tasks.'
+          ? 'The agents for Ask and Do are busy with their tasks.'
           : busy
-            ? 'The worker for Ask and Do is busy with a task.'
-            : `No worker is running for Ask and Do now. ${WORKER_BY_ITSELF}`;
+            ? 'The agent for Ask and Do is busy with a task.'
+            : `No agent is running for Ask and Do right now. ${WORKER_BY_ITSELF}`;
     const state = ready ? 'ready' : (worker?.state ?? (busy ? 'busy' : 'idle'));
     if (!changed(agents, [workers, info.intent.planner_available])) return;
     replace(
       agents,
       h('h3', null, 'Connections'),
       h('p', { dataset: { role: 'workers', state } }, workers),
-      h('p', null, info.intent.planner_available ? 'Plan has a ready brain.' : 'Plan is available manually.'),
+      h(
+        'p',
+        null,
+        info.intent.planner_available ? 'A planning model is ready for Plan.' : 'Plan is available manually.',
+      ),
       // A detail, not a step: what is connected, and connecting an editor yourself.
-      button('See connected agents', () => openDrawer(ctx, { kind: 'agents' }), { class: 'btn btn-ghost' }),
+      button('View agents', () => openDrawer(ctx, { kind: 'agents' }), { class: 'btn btn-ghost' }),
     );
   }
 
@@ -403,7 +425,7 @@ export function createProjectSetup(ctx: AppContext): Component & { title: string
         replace(
           workspace,
           h('p', { role: 'alert' }, errorDetail(e)),
-          button('Try again', () => void refresh(true)),
+          button('Retry', () => void refresh(true)),
         );
     } finally {
       loading = false;

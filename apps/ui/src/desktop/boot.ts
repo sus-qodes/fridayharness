@@ -81,14 +81,14 @@ export function updateNotice(
     return {
       kind: 'info',
       key: 'friday-updated',
-      text: 'Friday was updated',
+      text: 'Friday was updated.',
       detail:
-        'Agents are at work, so Friday still runs the version from before. It restarts with the new one by itself once they are done.',
+        'Agents are still running, so Friday is using the previous version. It restarts on the new version automatically when they finish.',
       timeoutMs: 0,
       ...(restart ? { action: { label: 'Restart now', run: restart } } : {}),
     };
   }
-  return was ? { kind: 'success', key: 'friday-updated', text: 'Friday now runs the new version' } : null;
+  return was ? { kind: 'success', key: 'friday-updated', text: 'Friday is now running the new version.' } : null;
 }
 
 /** The shell, as the page sees it; injectable for tests. */
@@ -178,17 +178,17 @@ async function loadEnv(): Promise<DesktopEnv> {
 // Waiting for Friday
 
 const STATE_TEXT: Record<DaemonState, { title: string; message: string }> = {
-  starting: { title: 'Friday is starting', message: 'The Studio opens as soon as Friday is ready.' },
+  starting: { title: 'Friday is starting', message: 'Your project opens as soon as Friday is ready.' },
   ready: { title: 'Friday is ready', message: '' },
-  stopping: { title: 'Friday is stopping', message: 'The work in the task folders is kept.' },
+  stopping: { title: 'Friday is stopping', message: 'Changes in task worktrees are kept.' },
   stopped: {
-    title: 'Friday is not running',
-    message: 'Start it for this project; the work in the task folders is kept.',
+    title: 'Friday isn’t running',
+    message: 'Start Friday for this project. Changes in task worktrees are kept.',
   },
-  failed: { title: 'Friday could not start', message: 'What stopped it is below.' },
+  failed: { title: 'Friday couldn’t start', message: 'The reason is shown below.' },
   no_project: {
-    title: 'No project is open',
-    message: 'Choose the folder of the project Friday should work on.',
+    title: 'No project open',
+    message: 'Choose the project folder Friday should work on.',
   },
 };
 
@@ -211,13 +211,13 @@ export function statusScreen(
   const { onChoose, onOpen } = actions;
   const more = [
     status.state === 'no_project' && onChoose
-      ? button('Choose a project folder…', () => onChoose(), { class: 'btn btn-primary sh-login-action' })
+      ? button('Open folder…', () => onChoose(), { class: 'btn btn-primary sh-login-action' })
       : null,
     status.state === 'failed' && onOpen
       ? button('Open config.yaml', () => onOpen('config'), { class: 'btn sh-login-action' })
       : null,
     status.state === 'failed' && onOpen
-      ? button('Open the log', () => onOpen('log'), { class: 'btn sh-login-action' })
+      ? button('Open log', () => onOpen('log'), { class: 'btn sh-login-action' })
       : null,
   ];
   return h(
@@ -328,7 +328,7 @@ function makeContext(env: DesktopEnv, info: ProjectInfo, root: HTMLElement): Run
     keys,
     // A file that cannot be opened (no VS Code) says so, instead of a button that does nothing.
     platform: desktopPlatform(env.core, undefined, (e) =>
-      services.toasts.show({ kind: 'error', text: 'Open in VS Code', detail: errorDetail(e) }),
+      services.toasts.show({ kind: 'error', text: 'Couldn’t open in VS Code', detail: errorDetail(e) }),
     ),
     toast: (t) => services.toasts.show(t),
     confirm: (o) => services.confirms.confirm(o),
@@ -366,7 +366,7 @@ function safeStorage(): Storage | null {
 
 /** What the strip says in the desktop app once Friday stopped: the app itself starts it again. */
 export const STOPPED_HERE =
-  'Friday has stopped for this project. The work in the task folders is kept; start it again here.';
+  'Friday has stopped for this project. Changes in task worktrees are kept. Start Friday again here.';
 
 /**
  * Follows the shell's word about the daemon: a restart on another port is read again at once, and
@@ -377,7 +377,7 @@ async function followDaemon(env: DesktopEnv, run: Running): Promise<() => void> 
   let outdated = false;
   const restart = () => {
     const shell = run.ctx.platform.desktop;
-    if (shell) void run.ctx.act('Restart Friday', () => shell.restart());
+    if (shell) void run.ctx.act('Couldn’t restart Friday', () => shell.restart());
   };
   const tell = (s: DaemonStatus) => {
     const notice = updateNotice(s, outdated, restart);
@@ -447,7 +447,7 @@ export async function bootDesktopStudio(root: HTMLElement, injected?: DesktopEnv
         const status = await env.core.invoke<DaemonStatus>('daemon_status').catch(() => null);
         const shell = run.ctx.platform.desktop;
         if (shell && status && (status.state === 'stopped' || status.state === 'failed')) {
-          await run.ctx.act('Start Friday', () => shell.restart());
+          await run.ctx.act('Couldn’t start Friday', () => shell.restart());
         }
         void run.engine.retry();
       })();
@@ -479,7 +479,7 @@ export function trayState(
   now: number,
 ): { state: 'idle' | 'working' | 'waiting' | 'error'; countsLine: string; paused: boolean } {
   if (!board || connection === 'stopped' || connection === 'signed-out') {
-    return { state: 'error', countsLine: 'Friday is not reachable', paused: false };
+    return { state: 'error', countsLine: 'Friday isn’t running', paused: false };
   }
   const waiting = waitingCount(board, now);
   const running = runningCount(board);

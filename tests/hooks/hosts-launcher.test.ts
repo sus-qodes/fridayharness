@@ -868,7 +868,7 @@ describe('/friday in Antigravity, before the model is called', () => {
     const hookClient = td.bootstrap.withToken(token, 'harness');
     await expect(hookClient.rpc('task.claim', { next: true })).rejects.toMatchObject({
       errorName: 'harness_unavailable',
-      message: expect.stringContaining('Friday’s tools have not connected'),
+      message: expect.stringContaining('Friday’s tools haven’t connected'),
     });
 
     clock.advance(59_999);
@@ -881,7 +881,7 @@ describe('/friday in Antigravity, before the model is called', () => {
     // After the 60s model fallback, the claim gate still refuses an unready session.
     await expect(hookClient.rpc('task.claim', { next: true })).rejects.toMatchObject({
       errorName: 'harness_unavailable',
-      message: expect.stringContaining('Friday’s tools have not connected'),
+      message: expect.stringContaining('Friday’s tools haven’t connected'),
     });
 
     const pid = td.project.project_id;

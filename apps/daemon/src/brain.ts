@@ -151,7 +151,7 @@ class LocalPlannerModel implements PlannerModel {
 }
 
 /** What a person does when a key service or a local server has no model named yet. */
-export const MODEL_UNSET = 'no model is chosen for it yet: choose one in Settings, under Planner';
+export const MODEL_UNSET = 'no model is chosen for it yet. Choose one in Settings > Planning';
 
 /** The address of the model server on this machine: one set on this machine, else the project's. */
 export function localBaseUrl(project: ProjectRef, env: NodeJS.ProcessEnv): string {
@@ -240,7 +240,7 @@ export async function listPlannerModels(
       throw new FridayError('invalid_request', (e as Error).message);
     }
   } else {
-    throw new FridayError('invalid_request', `Friday cannot list the models of "${provider}"`);
+    throw new FridayError('invalid_request', `Friday can’t list the models of "${provider}".`);
   }
   const who = service?.label ?? 'the model server on this computer';
   let res: Response;
@@ -254,8 +254,8 @@ export async function listPlannerModels(
     throw new FridayError(
       'invalid_request',
       service
-        ? `${who} could not be reached: ${(e as Error).message}`
-        : `no model server answers at ${base.origin}: start it (Ollama, LM Studio), then look again`,
+        ? `${who} couldn’t be reached (${(e as Error).message}).`
+        : `No model server answers at ${base.origin}. Start it (Ollama, LM Studio), then refresh.`,
     );
   }
   if (res.status === 401 || res.status === 403) {
@@ -266,11 +266,11 @@ export async function listPlannerModels(
   if (res.status === 400 && service) {
     const said = await res.text().catch(() => '');
     if (keyRefused(said)) throw new FridayError('invalid_request', `${who} rejected the key (400)`);
-    throw new FridayError('invalid_request', `${who} did not list its models (400)`);
+    throw new FridayError('invalid_request', `${who} didn’t list its models (400).`);
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
-    throw new FridayError('invalid_request', `${who} did not list its models (${res.status})`);
+    throw new FridayError('invalid_request', `${who} didn’t list its models (${res.status}).`);
   }
   const body = (await res.json().catch(() => null)) as { data?: unknown; models?: unknown } | null;
   const rows = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
@@ -603,7 +603,7 @@ export function createMasterBrain(input: {
     return (
       reason ??
       (active.pair && !pairedWireModel()
-        ? `${active.pair.model} is unavailable through ${active.pair.provider}. Choose another brain or write the plan yourself.`
+        ? `${active.pair.model} is unavailable through ${active.pair.provider}. Choose another planning model or write the plan yourself.`
         : null) ??
       (remote && !consent.allowRemote
         ? (consent.refusal ?? 'remote calls are off')
@@ -677,7 +677,7 @@ export function createMasterBrain(input: {
     chooseBrain: (choice) => {
       const record = choice && catalogModels().find((model) => model.id === choice.model);
       if (choice && (!record || !brainModelFor(record, choice.provider))) {
-        throw new FridayError('invalid_request', `${choice.model} cannot plan through ${choice.provider}`);
+        throw new FridayError('invalid_request', `${choice.model} can’t plan through ${choice.provider}.`);
       }
       setProjectBrainChoice(project, choice, env);
     },
@@ -703,7 +703,7 @@ export function createMasterBrain(input: {
       if (claude && chosen !== null && !priceEntry(chosen, provider.prices)) {
         throw new FridayError(
           'invalid_request',
-          `Friday has no price for ${chosen}, so it could not count a plan against the spending limit; choose a model it knows, or add its price under providers.${target}.prices`,
+          `Friday has no price for ${chosen}, so it couldn’t count a plan against the spending limit. Choose a model it knows, or add its price under providers.${target}.prices.`,
         );
       }
       choosePlannerModel(project, chosen, env, target);
@@ -904,10 +904,7 @@ export async function planningCopy(
   try {
     await git('worktree', 'add', '--detach', dir, 'HEAD');
   } catch (e) {
-    throw new FridayError(
-      'internal_error',
-      `Friday could not make a copy of the project to plan in: ${(e as Error).message}`,
-    );
+    throw new FridayError('internal_error', `Friday couldn’t create a worktree to plan in (${(e as Error).message}).`);
   }
   return {
     dir,

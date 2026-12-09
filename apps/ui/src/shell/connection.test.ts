@@ -72,10 +72,10 @@ describe('connection strip (review R2)', () => {
     expect(button.textContent).toBe('Start Friday');
     button.click();
     expect(retry).toHaveBeenCalledOnce();
-    // A failed read while connected is still "Try again".
+    // A failed read while connected is still "Retry".
     store.setState({ system: sys({ lastError: 'COS-5000: database is locked' }) });
-    expect(button.textContent).toBe('Try again');
-    expect(strip.el.textContent).toContain('the last read of the board failed');
+    expect(button.textContent).toBe('Retry');
+    expect(strip.el.textContent).toContain('the last refresh failed');
   });
 
   it('reads the board again from the strip while the engine runs, and hides once the read succeeds', async () => {

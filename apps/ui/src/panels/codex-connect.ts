@@ -13,7 +13,7 @@ import type { AppContext, Component, ModalRequest } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
 import { applyWarning, changeView } from './claude-setup.js';
-import { actWithError, copyLine, field, input, note, panel, plain, section, Teardown } from './common.js';
+import { actWithError, copyLine, field, input, note, panel, refusalText, section, Teardown } from './common.js';
 import { AGENT_KEY_RE } from './start-agent.js';
 
 /** The name a Codex its person opens works under: never `codex-1`, which a Codex Friday starts uses. */
@@ -24,7 +24,7 @@ export const CODEX_FIRST_PROMPT = 'take your Friday task';
 
 /** What Friday cannot see in a Codex its person opens, said before anything is written. */
 export const CODEX_LIMITS_NOTE =
-  "Friday's hooks refuse what Friday's rules forbid and leave everything else to Codex's own approvals. Codex cannot ask you from a hook, so what you must decide is refused there and asked in Friday instead; it passes once you approve. Codex's own web search runs no hook, so Friday cannot judge it, and if Friday's hook itself breaks (it crashes or takes too long), Codex goes ahead with the step.";
+  'Friday’s hooks deny what Friday’s permissions forbid and leave everything else to Codex’s own approvals. Codex can’t ask you from a hook, so anything that needs your approval is denied there and asked in Friday instead. It passes once you approve. Codex’s own web search runs no hook, so Friday can’t check it. If Friday’s hook itself fails (it crashes or takes too long), Codex goes ahead with the step.';
 
 /** The names other agents already work under: a Codex under one of them could take no task. */
 export function codexNamesTaken(board: UiSnapshot | null): Set<string> {
@@ -51,7 +51,7 @@ export function codexConnectModal(
 
   const key = input({ class: 'input mono', value: CODEX_CONNECT_KEY, maxLength: 64 });
   const keyField = field('Agent key', key, {
-    hint: 'the name this Codex works under in Friday; a Codex Friday starts has its own',
+    hint: 'The name this Codex uses in Friday. A Codex that Friday starts has its own.',
   });
   const previewBtn = button([icon('eye', 14), 'Preview'], () => void preview(), { class: 'btn' });
   const applyBtn = button([icon('check', 14), 'Apply'], () => void apply(), {
@@ -76,10 +76,10 @@ export function codexConnectModal(
     const ok = shaped && !taken;
     keyField.setError(
       taken
-        ? `${visible(agentKey())} is the name another agent works under; choose another, or the two cannot both take tasks`
+        ? `${visible(agentKey())} is already used by another agent. Choose another name, or the two can’t both take tasks.`
         : shaped || !agentKey()
           ? null
-          : 'use lowercase letters, digits and dashes, starting with a letter or digit',
+          : 'Use lowercase letters, digits and dashes, starting with a letter or digit.',
     );
     previewBtn.disabled = busy || !ok;
     applyBtn.disabled = busy || !ok || !plan;
@@ -96,13 +96,12 @@ export function codexConnectModal(
       planBox,
       p.applied ? note('This setup is applied.') : null,
       changes.length === 0
-        ? h('div', { class: 'muted' }, 'Nothing to change: everything is already in place.')
+        ? h('div', { class: 'muted' }, 'Nothing to change. Everything is already in place.')
         : h('ul', { class: 'pn-list pn-changes-files' }, changes.map(changeView)),
     );
   }
 
-  const failed = (e: { code: string | null; message: string }) =>
-    showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`);
+  const failed = (e: { code: string | null; message: string }) => showServer(refusalText(e));
 
   async function preview() {
     if (busy) return;
@@ -110,7 +109,7 @@ export function codexConnectModal(
     showServer(null);
     update();
     const k = agentKey();
-    const r = await actWithError(ctx, 'Preview the setup', () => ctx.api.codexConnectPlan(k), failed);
+    const r = await actWithError(ctx, 'Couldn’t preview the setup', () => ctx.api.codexConnectPlan(k), failed);
     busy = false;
     if (td.done) return;
     plan = r ?? null;
@@ -130,7 +129,13 @@ export function codexConnectModal(
     showServer(null);
     update();
     const k = agentKey();
-    const r = await actWithError(ctx, 'Apply the setup', () => ctx.api.codexConnectApply(k), failed, 'Codex is set up');
+    const r = await actWithError(
+      ctx,
+      'Couldn’t apply the setup',
+      () => ctx.api.codexConnectApply(k),
+      failed,
+      'Codex is set up',
+    );
     busy = false;
     if (td.done) return;
     update();
@@ -145,25 +150,25 @@ export function codexConnectModal(
     replace(
       resultBox,
       section(
-        'Then, in Codex',
+        'Next, in Codex',
         h(
           'ol',
           { class: 'pn-steps' },
           h(
             'li',
             null,
-            `Open this project's own folder in Codex (the VS Code extension, the Codex app, or codex in a terminal started there), not a folder inside it${root ? ':' : '.'}`,
+            `Open this project’s own folder in Codex (the VS Code extension, the Codex app, or codex in a terminal started there), not a folder inside it${root ? ':' : '.'}`,
             root ? copyLine(ctx, root, 'folder path') : null,
           ),
           h(
             'li',
             null,
-            'Trust the folder when Codex asks: Codex reads a project’s settings and hooks only in a trusted folder.',
+            'Trust the folder when Codex asks. Codex reads a project’s settings and hooks only in a trusted folder.',
           ),
           h(
             'li',
             null,
-            'Approve Friday’s hooks: type /hooks in Codex and trust the friday hooks. Codex asks again only if they change; Friday keeps them the same across updates.',
+            'Approve Friday’s hooks. Type /hooks in Codex and trust the friday hooks. Codex asks again only if they change, and Friday keeps them the same across updates.',
           ),
           h(
             'li',
@@ -173,7 +178,7 @@ export function codexConnectModal(
           ),
         ),
         note(
-          `Look for ${visible(agentKey())} on the Codex card. “Friday sees what it does” turns to yes with the first thing it does; until then Friday gives it no task. If Codex is already open, start a new conversation to load the setup.`,
+          `Look for ${visible(agentKey())} on the Codex card. “Monitored by Friday” turns to Yes after its first action. Until then, Friday assigns it no tasks. If Codex is already open, start a new chat to load the setup.`,
         ),
       ),
     );
@@ -182,7 +187,7 @@ export function codexConnectModal(
   const el = panel(
     'pn-codex-connect',
     note(
-      'Friday writes Codex’s project files (its hooks in .codex/hooks.json, Friday’s tools in .codex/config.toml, and Friday’s guidance in AGENTS.md) so a Codex you open on this folder works through Friday. Preview first: nothing changes until you apply.',
+      'Friday writes Codex’s project files (its hooks in .codex/hooks.json, Friday’s tools in .codex/config.toml, and Friday’s guidance in AGENTS.md) so a Codex you open on this folder works through Friday. Preview first. Nothing changes until you apply.',
     ),
     note(CODEX_LIMITS_NOTE),
     keyField.el,
@@ -199,7 +204,7 @@ export function codexConnectModal(
   update();
 
   return {
-    title: 'Connect a Codex you open',
+    title: 'Connect your Codex',
     size: 'md',
     el,
     destroy() {

@@ -98,22 +98,22 @@ describe('what planning may spend (2026-11-17)', () => {
       brain({ provider: 'claude-code', spending: spending({ provider: 'claude-code', yours_usd: 20 }) }),
     );
     expect(cc.el.textContent).toContain('Up to $5.00 a day through your Claude Code sign-in');
-    expect(cc.el.textContent).toContain('You allowed $20.00; the project’s own limit of $5.00 holds.');
+    expect(cc.el.textContent).toContain('You allowed $20.00, but the project’s limit of $5.00 applies.');
     cc.td.run();
   });
 
   it('changes the limit through the desktop’s own dialog, for the planner that spends', async () => {
     const { el, ctx, shell, td } = mount(brain());
     // Nothing to change while the amount is the one allowed.
-    expect(buttonBy(el, 'Change the limit').disabled).toBe(true);
+    expect(buttonBy(el, 'Change limit').disabled).toBe(true);
     type(el.querySelector('input') as HTMLInputElement, '4');
-    expect(buttonBy(el, 'Change the limit').disabled).toBe(false);
-    buttonBy(el, 'Change the limit').click();
+    expect(buttonBy(el, 'Change limit').disabled).toBe(false);
+    buttonBy(el, 'Change limit').click();
     await flush();
     expect(shell?.allowSpending).toHaveBeenCalledWith(4, 'anthropic');
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'Planning may spend up to $4.00 a day on this computer',
+      text: 'Planning can spend up to $4.00 a day on this computer.',
     });
     expect(ctx.refreshes).toBe(1);
     // Nothing of it goes through the daemon: allowing is this computer's own act.
@@ -124,7 +124,7 @@ describe('what planning may spend (2026-11-17)', () => {
   it('says nothing when the dialog is cancelled', async () => {
     const { el, ctx, td } = mount(brain(), true, { allowSpending: vi.fn(async () => false) });
     type(el.querySelector('input') as HTMLInputElement, '4');
-    buttonBy(el, 'Change the limit').click();
+    buttonBy(el, 'Change limit').click();
     await flush();
     expect(ctx.toasts).toEqual([]);
     expect(ctx.refreshes).toBe(0);
@@ -136,12 +136,12 @@ describe('what planning may spend (2026-11-17)', () => {
     expect(el.querySelector('[data-role="project-limit"]')).toBeNull();
     type(el.querySelector('input') as HTMLInputElement, '20');
     const over = el.querySelector('[data-role="project-limit"]') as HTMLElement;
-    expect(over.textContent).toContain('The project’s own limit is $5.00 a day: Friday holds planning to that');
-    buttonBy(el, 'Change the limit').click();
+    expect(over.textContent).toContain('The project’s limit is $5.00 a day. Friday keeps planning within it');
+    buttonBy(el, 'Change limit').click();
     await flush();
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'You allow $20.00 a day; the project’s limit of $5.00 holds',
+      text: 'You allow $20.00 a day, but the project’s limit of $5.00 applies.',
     });
     expect(sent(ctx, '/config/settings')).toEqual([]);
     // Raising the project's is the team's setting: asked, written, and read at a restart.
@@ -169,27 +169,27 @@ describe('what planning may spend (2026-11-17)', () => {
     const b = brain({ provider: 'claude-code', spending: spending({ provider: 'claude-code' }) });
     const { el, ctx, td } = mount(b);
     ctx.confirmAnswer = false;
-    buttonBy(el, 'Turn spending off').click();
+    buttonBy(el, 'Turn off spending').click();
     await flush();
     expect(sent(ctx, '/brain/deny-remote')).toEqual([]);
     ctx.confirmAnswer = true;
-    buttonBy(el, 'Turn spending off').click();
+    buttonBy(el, 'Turn off spending').click();
     await flush();
     expect(ctx.confirms.at(-1)?.body[0]).toContain('Friday stops planning through your Claude Code sign-in');
     expect(sent(ctx, '/brain/deny-remote')).toEqual([{ provider: 'claude-code' }]);
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Planning may no longer spend on this computer' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Planning can no longer spend on this computer.' });
     expect(ctx.refreshes).toBe(1);
     td.run();
   });
 
   it('in a browser gives the command for a new limit, and still turns spending off', async () => {
     const { el, ctx, td } = mount(brain(), false);
-    expect(buttonBy(el, 'Change the limit').hidden).toBe(true);
+    expect(buttonBy(el, 'Change limit').hidden).toBe(true);
     type(el.querySelector('input') as HTMLInputElement, '3');
     expect(el.querySelector('.pn-spend-terminal')?.textContent).toContain(
       'friday brain allow-remote --provider anthropic --budget 3',
     );
-    buttonBy(el, 'Turn spending off').click();
+    buttonBy(el, 'Turn off spending').click();
     await flush();
     expect(sent(ctx, '/brain/deny-remote')).toEqual([{ provider: 'anthropic' }]);
     td.run();

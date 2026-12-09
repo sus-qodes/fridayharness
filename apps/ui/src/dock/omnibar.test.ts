@@ -83,7 +83,7 @@ describe('palette', () => {
     expect(palette?.el.querySelector('.dk-pal-hit')).not.toBeNull();
     type('qqqqzzzz');
     expect(items()).toHaveLength(0);
-    expect(palette?.el.textContent).toContain('Nothing matches.');
+    expect(palette?.el.textContent).toContain('No matching results.');
   });
 
   it('moves with the arrows (wrapping) and keeps the active option announced', () => {
@@ -179,7 +179,7 @@ describe('palette', () => {
       items()
         .find((i) => i.dataset.entry === id)
         ?.querySelector('.dk-pal-label')?.textContent;
-    expect(label('cmd:memory')).toBe('Project memory');
+    expect(label('cmd:memory')).toBe('Memory');
     expect(label('cmd:inbox')).toBe('Messages');
     type('mute');
     expect(items()[0]?.dataset.entry).toBe('cmd:mute');
@@ -248,7 +248,7 @@ describe('palette', () => {
     type('boom now');
     ctx.keys.handle(key('Enter'));
     await flush();
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'error', text: 'Boom now', detail: 'it broke' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'error', text: 'Couldn’t run “Boom now”', detail: 'it broke' });
   });
 
   it('keeps the highlighted entry when the board is read again', () => {

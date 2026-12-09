@@ -4,7 +4,7 @@
  * as a plain list; checks "passed of run"; reservations and a conflict badge; duration, tool calls,
  * changed files and `+N −M`, which opens the diff once the task has an attempt; a status bar
  * coloured by status with the waiting reason, and the agent's note while it is blocked. Hover (or
- * focus) reveals the actions that apply to the task's state, *Changes* among them.
+ * focus) reveals the actions that apply to the task's state, *View changes* among them.
  */
 
 import type {
@@ -15,6 +15,7 @@ import type {
   SnapshotTask,
   VerificationView,
 } from '@friday/protocol';
+import { agentLabel, agentName } from '../model/agent-names.js';
 import {
   assignableAgents,
   CRITERIA_SHOWN,
@@ -39,10 +40,11 @@ import { visible } from '../model/text.js';
 import { cancelTask } from '../shell/cancel-task.js';
 import { type AppContext, openDrawer, openModal } from '../shell/context.js';
 import { button, h, replace, setVar, toggleClass } from '../ui/dom.js';
-import { cleanText, duration, plural, truncate } from '../ui/format.js';
+import { cleanText, duration, humanize, plural, truncate } from '../ui/format.js';
 import type { IconName } from '../ui/svg.js';
 import {
   actionButton,
+  agentSpan,
   badge,
   fingerprint,
   fromControl,
@@ -140,10 +142,19 @@ const STATUS_ICON: Record<string, IconName | LocalIcon> = {
 };
 
 /** What the card's tool count is (`tool_calls` in the snapshot, counted from the event log). */
-const TOOL_CALLS_TITLE = 'Actions the agent finished for this task, over every try (actions Friday stopped never ran)';
+const TOOL_CALLS_TITLE =
+  'Actions the agent completed for this task, across all attempts. Actions Friday denied never ran.';
 
 const PRIORITY_TONE: Record<string, Tone> = { urgent: 'danger', high: 'warn', normal: 'muted', low: 'muted' };
 const RISK_TONE: Record<string, Tone> = { low: 'good', medium: 'warn', high: 'danger' };
+
+/** A note of the board's as a sentence of its own: first letter raised, one full stop. */
+function sentence(note: string): string {
+  const text = note.trim();
+  if (!text) return '';
+  const first = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
 
 /** The card's status colour: model/status.ts, except HARNESS_LOST, which plan §7.3 makes amber. */
 export function statusColor(status: string): string {
@@ -208,22 +219,27 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       return;
     }
     const t = model.task;
-    const agents = assignableAgents(ctx.store.select('board'), t);
+    const board = ctx.store.select('board');
+    const agents = assignableAgents(board, t);
     const items: HTMLElement[] = agents.map((a) =>
       button(
         [
-          h('span', { class: 'mono' }, visible(a.agent_key)),
+          agentSpan(board, a.agent_key),
           h('span', { class: 'muted' }, ` ${visible(a.role)}`),
-          a.host === 'antigravity' ? h('span', { class: 'muted' }, ' · Antigravity') : null,
-          a.connected ? null : h('span', { class: 'muted' }, ' · waits'),
+          // The name says which app it is; only a key needs it said.
+          a.host === 'antigravity' && !a.named ? h('span', { class: 'muted' }, ' · Antigravity') : null,
+          a.connected ? null : h('span', { class: 'muted' }, ' · not connected'),
         ],
         () => {
           closeMenu();
           void ctx
             .act(
-              'Assign the task',
+              'Couldn’t assign the task',
               () => ctx.api.assign(t.task_id, a.agent_key),
-              (r) => (r.mode === 'reserved' ? `Reserved for ${a.agent_key}: ${a.note}` : `Given to ${a.agent_key}`),
+              (r) =>
+                r.mode === 'reserved'
+                  ? `Assigned to ${visible(a.name)}. ${sentence(a.note)}`.trim()
+                  : `Assigned to ${visible(a.name)}`,
             )
             .then(() => ctx.refresh());
         },
@@ -235,15 +251,19 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
         },
       ),
     );
-    if (!agents.length) items.push(h('div', { class: 'nd-menu-empty' }, 'Friday knows no other agent yet'));
+    if (!agents.length) items.push(h('div', { class: 'nd-menu-empty' }, 'No other agents yet'));
     if (t.status === 'ASSIGNED') {
       items.push(
         button(
-          'Release to the queue',
+          'Unassign',
           () => {
             closeMenu();
             void ctx
-              .act('Release the task', () => ctx.api.taskAction(t.task_id, 'release'), 'Released to the queue')
+              .act(
+                'Couldn’t unassign the task',
+                () => ctx.api.taskAction(t.task_id, 'release'),
+                'Task unassigned and queued again',
+              )
               .then(() => ctx.refresh());
           },
           { class: 'nd-menu-item', role: 'menuitem', dataset: { action: 'release' } },
@@ -253,11 +273,11 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
     if (t.status === 'READY' && t.reserved_for_agent_key) {
       items.push(
         button(
-          `Remove the reservation for ${visible(t.reserved_for_agent_key)}`,
+          `Unassign from ${agentLabel(board, t.reserved_for_agent_key, 'the agent')}`,
           () => {
             closeMenu();
             void ctx
-              .act('Remove the reservation', () => ctx.api.taskAction(t.task_id, 'unreserve'), 'Reservation removed')
+              .act('Couldn’t unassign the task', () => ctx.api.taskAction(t.task_id, 'unreserve'), 'Task unassigned')
               .then(() => ctx.refresh());
           },
           { class: 'nd-menu-item', role: 'menuitem', dataset: { action: 'unreserve' } },
@@ -269,7 +289,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       {
         class: 'nd-menu',
         role: 'menu',
-        aria: { label: 'Give the task to' },
+        aria: { label: 'Assign task to' },
         on: {
           keydown: (e) => {
             const list = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -289,7 +309,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
           },
         },
       },
-      h('div', { class: 'nd-menu-title' }, 'Give to'),
+      h('div', { class: 'nd-menu-title' }, 'Assign to'),
       items,
     );
     el.append(menu);
@@ -308,21 +328,21 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
     for (const a of list) {
       switch (a) {
         case 'inspect':
-          buttons.push(actionButton('Inspect', 'eye', inspect, { action: a, title: 'Open the task inspector' }));
+          buttons.push(actionButton('Inspect', 'eye', inspect, { action: a, title: 'View task details' }));
           break;
         case 'changes':
           buttons.push(
-            actionButton('Changes', 'file', openChanges, {
+            actionButton('View changes', 'file', openChanges, {
               action: a,
-              title: 'Open the diff of what the agent changed',
+              title: 'View the diff of the agent’s changes',
             }),
           );
           break;
         case 'verify':
           buttons.push(
-            actionButton('Check', 'check', () => openModal(ctx, { kind: 'verify', id: t.task_id }), {
+            actionButton('Review changes', 'check', () => openModal(ctx, { kind: 'verify', id: t.task_id }), {
               action: a,
-              title: 'Run the checks on what the agent did',
+              title: 'Review the changes and run checks',
             }),
           );
           break;
@@ -334,30 +354,26 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
               () =>
                 ctx
                   .act(
-                    'Continue the task',
+                    'Couldn’t continue the task',
                     () => ctx.api.continueTask(t.task_id),
                     (r) =>
                       r.continued
-                        ? 'The agent continues in the same session'
-                        : (r.reason ?? 'The agent was not continued'),
+                        ? 'The agent is continuing in the same session'
+                        : (r.reason ?? 'The agent wasn’t continued'),
                   )
                   .then(() => ctx.refresh()),
-              { action: a, busyLabel: 'Continuing…', title: 'The agent goes on in the same session' },
+              { action: a, busyLabel: 'Continuing…', title: 'Continue the agent in the same session' },
             ),
           );
           break;
         case 'rework':
           buttons.push(
             actionButton(
-              'Redo',
+              'Request changes',
               'rework',
               () =>
                 ctx
-                  .act(
-                    'Send the task back to be redone',
-                    () => ctx.api.taskAction(t.task_id, 'rework'),
-                    'Sent back to be redone',
-                  )
+                  .act('Couldn’t request changes', () => ctx.api.taskAction(t.task_id, 'rework'), 'Changes requested')
                   .then(() => ctx.refresh()),
               { action: a, busyLabel: 'Sending…' },
             ),
@@ -368,7 +384,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
           const held = Boolean(t.agent_key || t.reserved_for_agent_key);
           const b = actionButton(held ? 'Reassign' : 'Assign', 'swap', () => openMenu(b), {
             action: a,
-            title: held ? 'Give the task to another agent' : 'Give the task to an agent',
+            title: held ? 'Reassign the task to another agent' : 'Assign the task to an agent',
           });
           b.setAttribute('aria-haspopup', 'menu');
           buttons.push(b);
@@ -378,7 +394,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
           buttons.push(
             actionButton('Recover', 'rework', () => openModal(ctx, { kind: 'recover', id: t.task_id }), {
               action: a,
-              title: 'Give it to another agent, or start it again; the work so far is kept',
+              title: 'Reassign the task or start it again. The work so far is kept.',
             }),
           );
           break;
@@ -390,24 +406,24 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
               () =>
                 ctx
                   .act(
-                    'Merge the task into its goal',
+                    'Couldn’t merge the task into the goal branch',
                     () => ctx.api.integrate(t.task_id),
                     (r) => wordsFor(MERGE_WORDS, r.integration?.status ?? 'integrated'),
                   )
                   .then(() => ctx.refresh()),
-              { action: a, busyLabel: 'Merging…', title: 'Merge the checked work into its goal again' },
+              { action: a, busyLabel: 'Merging…', title: 'Merge the checked changes into the goal branch again' },
             ),
           );
           break;
         case 'cancel':
           buttons.push(
             actionButton(
-              'Cancel',
+              'Cancel task',
               'cross',
               async () => {
                 await cancelTask(ctx, t);
               },
-              { action: a, cls: 'nd-act-danger', busyLabel: 'Cancelling…' },
+              { action: a, cls: 'nd-act-danger', busyLabel: 'Canceling…' },
             ),
           );
           break;
@@ -420,9 +436,10 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
   function renderBody(): void {
     const m = model;
     const t = m.task;
-    const kind = TASK_KIND[t.kind] ?? { label: t.kind, color: 'var(--color-slate-400)' };
-    const priority = PRIORITY[t.priority]?.label ?? t.priority;
-    const risk = RISK[t.risk_level]?.label ?? t.risk_level;
+    // A value the central tables do not know is shown in sentence case, never with underscores.
+    const kind = TASK_KIND[t.kind] ?? { label: humanize(t.kind), color: 'var(--color-slate-400)' };
+    const priority = PRIORITY[t.priority]?.label ?? humanize(t.priority);
+    const risk = RISK[t.risk_level]?.label ?? humanize(t.risk_level);
 
     const head = h(
       'div',
@@ -444,17 +461,18 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       truncate(cleanText(t.summary), 240),
     );
 
+    const board = ctx.store.select('board');
     const agent = t.agent_key
-      ? h('span', { class: 'nd-agent' }, nodeIcon('robot', 12), h('span', { class: 'mono' }, visible(t.agent_key)))
+      ? h('span', { class: 'nd-agent' }, nodeIcon('robot', 12), agentSpan(board, t.agent_key))
       : t.reserved_for_agent_key
         ? h(
             'span',
             { class: 'nd-agent muted' },
             nodeIcon('robot', 12),
-            'for ',
-            h('span', { class: 'mono' }, visible(t.reserved_for_agent_key)),
+            'For ',
+            agentSpan(board, t.reserved_for_agent_key),
           )
-        : h('span', { class: 'nd-agent muted' }, 'unassigned');
+        : h('span', { class: 'nd-agent muted' }, 'Unassigned');
     const meta = h('div', { class: 'nd-meta' }, agent);
 
     const write = t.scope?.write ?? [];
@@ -462,7 +480,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       ? h(
           'div',
           { class: 'nd-scope' },
-          h('span', { class: 'nd-label' }, 'writes'),
+          h('span', { class: 'nd-label' }, 'Files it can change'),
           pills(write, 3, (g) => pill(visible(g), 'mono', visible(g))),
         )
       : null;
@@ -498,7 +516,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       note = h(
         'div',
         { class: 'nd-note', role: 'note' },
-        h('span', { class: 'nd-note-label' }, t.waiting_reason === 'blocked' ? 'The agent needs you' : 'Waiting'),
+        h('span', { class: 'nd-note-label' }, t.waiting_reason === 'blocked' ? 'Needs input' : 'Waiting'),
         h('span', { class: 'nd-note-text' }, truncate(cleanText(t.waiting_note ?? ''), 400)),
       );
     }
@@ -509,7 +527,11 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       const failed = m.verification?.status === 'FAILED';
       const tone: Tone = failed ? 'danger' : checks.run > 0 && checks.passed === checks.run ? 'good' : 'warn';
       badgeRow.push(
-        badge(`Checks ${checks.passed} of ${checks.run} passed`, tone, m.verification?.summary ?? undefined),
+        badge(
+          `${checks.passed} of ${checks.run} ${checks.run === 1 ? 'check' : 'checks'} passed`,
+          tone,
+          m.verification?.summary ?? undefined,
+        ),
       );
     }
     for (const r of m.reservations.slice(0, 2)) {
@@ -522,7 +544,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
     if (conflict) {
       badgeRow.push(
         badge(
-          conflict === 'conflicted' ? `Conflict (${m.integration?.conflicts.length ?? 0})` : 'Integration failed',
+          conflict === 'conflicted' ? `Merge conflict (${m.integration?.conflicts.length ?? 0})` : 'Merge failed',
           'danger',
           m.integration?.conflicts.map(visible).join('\n') || (m.integration?.summary ?? undefined),
         ),
@@ -537,19 +559,24 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
     const stats = h(
       'div',
       { class: 'nd-stats' },
-      h('span', { title: 'Started → completed' }, nodeIcon('hourglass', 11), ms === null ? '—' : duration(ms)),
+      h(
+        'span',
+        { title: 'Time from start to completion' },
+        nodeIcon('hourglass', 11),
+        ms === null ? '—' : duration(ms),
+      ),
       h(
         'span',
         { class: 'nd-tools', title: TOOL_CALLS_TITLE },
         nodeIcon('terminal', 11),
         typeof t.tool_calls === 'number' ? plural(t.tool_calls, 'action') : '—',
       ),
-      h('span', { title: 'Changed files' }, nodeIcon('file', 11), m.files === null ? '—' : plural(m.files, 'file')),
+      h('span', { title: 'Files changed' }, nodeIcon('file', 11), m.files === null ? '—' : plural(m.files, 'file')),
       // The figure is the card's door to the diff (review M9k); without an attempt there is none.
       m.run
         ? button(statText(m.stats), openChanges, {
             class: 'nd-lines nd-lines-door mono',
-            title: 'Lines added and removed; press to see the changes',
+            title: 'Lines added and removed. Select to view changes.',
             dataset: { action: 'changes-figure' },
           })
         : h('span', { class: 'nd-lines mono', title: 'Lines added and removed' }, statText(m.stats)),
@@ -575,6 +602,8 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
     const ms = taskDuration(m.task, m.now);
     const print = fingerprint([
       m.task,
+      // The name the card gives its agent changes when a second one of its product joins.
+      agentName(ctx.store.select('board'), m.task.agent_key ?? m.task.reserved_for_agent_key),
       m.run?.run_id,
       m.run?.status,
       m.harness?.attach_mode,

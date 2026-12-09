@@ -69,34 +69,34 @@ export function toolsUsable(c: PcChecks): boolean {
 }
 
 /** The one sentence about money, said wherever setup is accepted or reviewed. */
-export const NO_SPENDING = 'Setup authorizes no spending. Friday asks inside the project before any paid call.';
+export const NO_SPENDING = 'Setup doesn’t authorize any spending. Friday asks in the project before any paid call.';
 
 const SCREENS: Record<SetupStep, { title: string; purpose: string }> = {
   checks: {
     title: 'Check this PC',
     purpose:
-      'Friday needs Node.js to open projects and find your tools, and Git to index code and give each task its own copy of the project.',
+      'Friday needs Node.js to open projects and find your agents. It needs Git to index code and run each task in its own worktree.',
   },
   connections: {
-    title: 'Connect your tools',
+    title: 'Connect your agents',
     purpose:
-      'The coding tools Friday found here, signed in as they already are. Ready ones are on, so Friday can use them for later work. Project permissions and spending consent still apply.',
+      'Friday found these coding agents on this PC and uses their existing sign-ins. Agents that are ready are turned on, so Friday can use them in your projects. Project permissions and spending approval still apply.',
   },
   brain: {
-    title: 'Choose Friday’s brain',
+    title: 'Choose a planning model',
     purpose:
-      'The brain writes and revises plans, and drafts a project’s intent when you ask. Pick a model, then the connection Friday reaches it through.',
+      'The planning model writes and revises plans, and drafts a project’s intent when you ask. Choose a model, then the connection Friday uses to reach it.',
   },
   workers: {
-    title: 'Review worker routing',
+    title: 'Review models and agents',
     purpose:
-      'Which model does each kind of task when you leave it on Automatic, and what continues the task when that model’s tool reaches its quota.',
+      'The model that runs each type of task when it’s set to Auto, and the fallback model that continues the task when that model’s agent reaches its usage limit.',
   },
 };
 
 const CONNECTION_STATUS = {
   ready: 'Ready',
-  unverified: 'Sign-in unverified',
+  unverified: 'Sign-in not confirmed',
   setup: 'Needs setup',
   project: 'Needs a project',
   detected: 'Detected only',
@@ -163,7 +163,7 @@ interface Inventory {
 
 type WorkerPreference = NonNullable<WorkerRoutingPreview['personal']>;
 
-/** "Get Node.js" / "Get Git": opens the download page in the browser. */
+/** "Install Node.js" / "Install Git": opens the download page in the browser. */
 export function downloadButton(
   core: TauriCore,
   tool: 'git' | 'node',
@@ -178,7 +178,7 @@ export function downloadButton(
 export interface SetupOptions {
   /** The preferences as saved. A finished setup (`complete`) is being reviewed. */
   prefs: PcPreferences;
-  /** Where to open: the summary, or one screen (a resumed setup, "Rescan tools" on Home). */
+  /** Where to open: the summary, or one screen (a resumed setup, "Rescan agents" on Home). */
   start: SetupStart;
   /** The preferences were saved. */
   onPrefs: (prefs: PcPreferences) => void;
@@ -255,7 +255,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
       const result = await core.invoke<PcChecks | null>('pc_setup_checks');
       if (!alive || run !== checkRun) return;
       // A shell that answers nothing has not checked: say so, with a way to try again and a way on.
-      if (!result) throw new Error('Friday could not check this PC.');
+      if (!result) throw new Error('Friday couldn’t check this PC.');
       checks = result;
       opts.onChecks(result);
     } catch (e) {
@@ -366,7 +366,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     if (!(await writeBrain(choice))) return;
     // A first setup moves on to the workers; a reviewed one stays, with the new choice shown.
     if (!prefs.complete) return forward();
-    notice = 'Friday’s brain is saved.';
+    notice = 'Planning model saved.';
     render();
   }
 
@@ -380,7 +380,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
         choice?.mode === 'route' ? `route:${choice.model}@${choice.connection}` : (choice?.mode ?? 'auto');
       const result = await write(() => core.invoke<Inventory>('save_pc_worker', { role, ...primary, fallback }));
       if (result?.workers) inventory = { ...inventory, workers: result.workers };
-      notice = 'Worker preference saved.';
+      notice = 'Model preference saved.';
     } catch (e) {
       error = errorDetail(e);
     }
@@ -479,14 +479,14 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
         ok: nodeOk,
         detail: nodeOk
           ? (c.node_version ?? '')
-          : `${c.node_version ? `Node.js ${c.node_version} is not supported here. ` : ''}Install a supported Node.js release (22.18 through 26) to open projects and find tools.`,
-        action: nodeOk ? null : downloadButton(core, 'node', 'Get Node.js', failed),
+          : `${c.node_version ? `Node.js ${c.node_version} isn’t supported. ` : ''}Install a supported Node.js release (22.18 through 26) to open projects and find agents.`,
+        action: nodeOk ? null : downloadButton(core, 'node', 'Install Node.js', failed),
       },
       {
         label: 'Git',
         ok: !!c.git_version,
         detail: c.git_version ?? 'Install Git for code indexing and task worktrees.',
-        action: c.git_version ? null : downloadButton(core, 'git', 'Get Git', failed),
+        action: c.git_version ? null : downloadButton(core, 'git', 'Install Git', failed),
       },
       {
         label: 'Local storage',
@@ -494,9 +494,9 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
         detail:
           (c.storage_writable
             ? free === 0
-              ? 'Free space for Friday’s local data.'
+              ? 'Free up disk space for Friday’s local data.'
               : 'Friday can save local data.'
-            : 'Make Friday’s local data folder writable, then check again.') + (space ? ` ${space}.` : ''),
+            : 'Make Friday’s local data folder writable, then select Refresh.') + (space ? ` ${space}.` : ''),
       },
     ];
   }
@@ -522,18 +522,18 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
   }
 
   const CANNOT_LOOK =
-    'Until this is fixed, Friday cannot look for your tools or open a project. You can continue and fix it later: Home keeps the same fix.';
+    'Until this is fixed, Friday can’t find your agents or open a project. You can continue and fix it later from Home.';
 
   function checksScreen(): Child[] {
     if (!checks) {
-      return checkError ? [alert(checkError), retry('Check again', () => void runChecks(), checking)] : [];
+      return checkError ? [alert(checkError), retry('Refresh', () => void runChecks(), checking)] : [];
     }
     const rows = checkRows(checks);
     return [
       // What needs fixing comes first.
       checkList([...rows.filter((r) => !r.ok), ...rows.filter((r) => r.ok)]),
       toolsUsable(checks) ? null : h('p', { class: 'dt-setup-note' }, CANNOT_LOOK),
-      retry('Check again', () => void runChecks(), checking),
+      retry('Refresh', () => void runChecks(), checking),
     ];
   }
 
@@ -595,7 +595,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
   /** Why there is nothing to show yet on the screens that need the tool scan, or null. */
   function scanBlocked(): Child[] | null {
     if (discovery === 'failed') {
-      return [alert(discoveryError), retry('Check again', () => void discover(), false)];
+      return [alert(discoveryError), retry('Refresh', () => void discover(), false)];
     }
     if (discovery !== 'waiting') return null;
     if (checking || (!checks && !checkError)) return [];
@@ -604,10 +604,10 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
       h(
         'p',
         { class: 'dt-setup-note' },
-        'Friday cannot look for tools until this PC’s checks pass. You can continue and connect tools later from Review setup on Home.',
+        'Friday can’t look for agents until this PC passes its checks. You can continue and connect agents later from Review setup on Home.',
       ),
-      nodeMissing ? downloadButton(core, 'node', 'Get Node.js', failed) : null,
-      retry('Check again', () => void runChecks(), checking),
+      nodeMissing ? downloadButton(core, 'node', 'Install Node.js', failed) : null,
+      retry('Refresh', () => void runChecks(), checking),
     ];
   }
 
@@ -620,32 +620,32 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     return [
       found.length
         ? toolGroups(found)
-        : h('p', null, 'No coding tool was found. You can continue, open a project, and connect one later.'),
+        : h('p', null, 'No coding agents found. You can continue, open a project, and connect one later.'),
       found.some((c) => c.metered)
         ? h(
             'p',
             { class: 'dt-setup-note' },
-            `A connection marked “${CHARGED_PER_USE}” costs money each time it is used. Friday uses it only after you choose it, and asks inside the project before any paid call.`,
+            `A connection marked “${CHARGED_PER_USE}” costs money each time it’s used. Friday uses it only after you choose it, and asks in the project before any paid call.`,
           )
         : null,
       found.some((c) => c.status === 'project')
         ? h(
             'p',
             { class: 'dt-setup-note' },
-            'A tool marked “Needs a project” connects from inside a project, once you open it.',
+            'An agent marked “Needs a project” connects from inside a project after you open it.',
           )
         : null,
       found.some((c) => c.id === 'antigravity')
         ? h(
             'p',
             { class: 'dt-setup-note' },
-            'Antigravity’s editor joins a project from inside that project: open the project first, then connect it there.',
+            'Antigravity’s editor connects from inside a project. Open the project first, then connect it there.',
           )
         : null,
       missing.length
-        ? h('details', { class: 'dt-home-missing' }, h('summary', null, 'Tools you can install'), toolGroups(missing))
+        ? h('details', { class: 'dt-home-missing' }, h('summary', null, 'Agents you can install'), toolGroups(missing))
         : null,
-      retry('Check again', () => void discover(), discovery === 'running' || writing > 0),
+      retry('Refresh', () => void discover(), discovery === 'running' || writing > 0),
     ];
   }
 
@@ -668,25 +668,29 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
             h(
               'p',
               null,
-              'No model can be chosen yet: Friday reaches models through the tools you connect. Choose Set up later, then pick the brain from Review setup on Home once a tool is connected.',
+              'No models are available yet. Friday reaches models through your connections. Select Set up later, then choose a planning model from Review setup on Home after you connect an agent.',
             ),
           ];
     }
     const saved = inventory.brain;
-    // The pair "Use recommended brain" saves, as the scan worked it out: said before it is pressed.
+    // The pair "Use recommended model" saves, as the scan worked it out: said before it is pressed.
     const recommended = recommendedBrain();
     if (picker?.for !== inventory) {
       picker = {
         for: inventory,
         el: brainPicker(models, saved ?? null, saveBrain, {
-          saveLabel: prefs.complete ? 'Save brain choice' : 'Save and continue',
+          saveLabel: prefs.complete ? 'Save planning model' : 'Save and continue',
           recommended,
         }),
       };
     }
     return [
       saved
-        ? h('p', { class: 'dt-setup-note' }, `Friday’s brain now: ${modelName(saved.model)} through ${through(saved)}.`)
+        ? h(
+            'p',
+            { class: 'dt-setup-note' },
+            `Current planning model: ${modelName(saved.model)} through ${through(saved)}.`,
+          )
         : null,
       recommended
         ? h(
@@ -699,13 +703,13 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     ];
   }
 
-  /** The pair of one kind of task: what does it, and what continues it on a quota. */
+  /** The pair of one type of task: what does it, and what continues it on a quota. */
   function pair(route: WorkerRoutingPreview): HTMLElement {
     return h(
       'span',
       { class: 'dt-setup-pair' },
       h('span', { class: 'dt-setup-route' }, routeLine(route)),
-      h('span', { class: 'dt-setup-fallback' }, `Fallback on quota: ${fallbackLine(route)}`),
+      h('span', { class: 'dt-setup-fallback' }, `Fallback model: ${fallbackLine(route)}`),
     );
   }
 
@@ -720,7 +724,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
             h(
               'p',
               null,
-              'No connected tool can take tasks yet. You can finish now: once a coding tool is connected, Review setup on Home shows which model does each kind of task.',
+              'No connected agent can run tasks yet. You can finish setup now. After you connect an agent, Review setup on Home shows which model runs each type of task.',
             ),
           ];
     }
@@ -730,7 +734,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     const details = h(
       'details',
       { class: 'dt-setup-overrides', on: { toggle: () => (overridesOpen = details.open) } },
-      h('summary', null, 'Change a worker’s model, effort or fallback'),
+      h('summary', null, 'Change the model, effort or fallback for a task type'),
       overrides.el,
     );
     details.open = overridesOpen;
@@ -751,14 +755,14 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
               h('p', null, route.reason),
               why ? h('p', null, why) : null,
             ),
-            h('span', { class: 'dt-home-status' }, isPersonal(route) ? 'Your choice' : 'Automatic'),
+            h('span', { class: 'dt-home-status' }, isPersonal(route) ? 'Your choice' : 'Auto'),
           );
         }),
       ),
       h(
         'p',
         { class: 'dt-setup-note' },
-        'Automatic follows Friday’s recommendation as model rankings change. A model, effort or fallback you set stays until you change it. A project’s own rules can narrow these choices.',
+        'Auto follows Friday’s recommendation as model rankings change. A model, effort or fallback you set stays until you change it. A project’s own rules can narrow these choices.',
       ),
       details,
     ];
@@ -832,7 +836,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
         'dl',
         { class: 'dt-sum-facts' },
         fact(
-          'Friday may start',
+          'Friday can start',
           started.length
             ? h(
                 'ul',
@@ -848,13 +852,13 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
                   ),
                 ),
               )
-            : 'Nothing yet. Friday starts a tool by itself only once one is connected and ready.',
+            : 'None yet. Friday starts an agent automatically only after one is connected and ready.',
         ),
         fact(
           'May receive project context',
           companies.length
-            ? `${listed(companies)}, when work in a project goes through ${companies.length === 1 ? 'its' : 'their'} tools.`
-            : 'No company. Nothing leaves this PC through Friday until a tool is connected.',
+            ? `${listed(companies)}, when work in a project goes through ${companies.length === 1 ? 'its' : 'their'} connections.`
+            : 'No company. Nothing leaves this PC through Friday until an agent is connected.',
         ),
       ),
     );
@@ -874,32 +878,32 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
               'p',
               null,
               prefs.complete
-                ? 'Recommended, and not saved yet. Choose Change to save it.'
-                : 'Recommended. Saved when you accept.',
+                ? 'Recommended, not saved yet. Select Change to save it.'
+                : 'Recommended. Saved when you use the recommended setup.',
             ),
           ]
         : keys.length
           ? [
-              h('p', null, 'Not chosen.'),
+              h('p', null, 'Not selected.'),
               h(
                 'p',
                 null,
-                `Friday found ${listed(keys.map((c) => c.label))}, and will not use ${keys.length === 1 ? 'the key' : 'a key'} until you choose it, because calls cost money.`,
+                `Friday found ${listed(keys.map((c) => c.label))}, but won’t use ${keys.length === 1 ? 'the key' : 'a key'} until you choose it, because calls cost money.`,
               ),
             ]
           : [
-              h('p', null, 'Not chosen yet.'),
-              h('p', null, 'Friday reaches models through the tools you connect. You can choose one later.'),
+              h('p', null, 'Not selected yet.'),
+              h('p', null, 'Friday reaches models through your connections. You can choose one later.'),
             ];
-    return part('brain', 'Friday’s brain', 'Change Friday’s brain', ...lines);
+    return part('brain', 'Planning model', 'Change planning model', ...lines);
   }
 
   function workersPart(): HTMLElement {
     const routes = inventory.workers ?? [];
     return part(
       'workers',
-      'Workers',
-      'Change worker routing',
+      'Models and agents',
+      'Change models and agents',
       routes.length
         ? h(
             'ul',
@@ -908,7 +912,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
               h('li', { dataset: { role: route.role } }, h('strong', null, route.label), pair(route)),
             ),
           )
-        : h('p', null, 'No connected tool can take tasks yet. Friday shows the choices here once one is connected.'),
+        : h('p', null, 'No connected agent can run tasks yet. Friday shows the choices here after you connect one.'),
       routes.length ? h('p', null, 'A project’s own rules can narrow these choices.') : null,
     );
   }
@@ -920,10 +924,10 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
       pcPart(),
       discovery === 'failed' ? alert(discoveryError) : null,
       stuck && !(checks && !toolsUsable(checks))
-        ? h('p', { class: 'dt-setup-note' }, 'Friday could not check this PC, so it has not looked for tools.')
+        ? h('p', { class: 'dt-setup-note' }, 'Friday couldn’t check this PC, so it hasn’t looked for agents.')
         : null,
       ...(looked ? [connectionsPart(), brainPart(), workersPart()] : []),
-      retry('Check again', () => void runChecks(true), checking || discovery === 'running' || writing > 0),
+      retry('Refresh', () => void runChecks(true), checking || discovery === 'running' || writing > 0),
     ];
   }
 
@@ -934,12 +938,12 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     if (notice) return notice;
     if (checking) return 'Checking this PC…';
     if (view === 'checks') return '';
-    if (discovery === 'running') return 'Looking for tools and existing sign-ins…';
+    if (discovery === 'running') return 'Looking for agents and existing sign-ins…';
     if (view === 'summary' && discovery === 'done') {
       const ready = usable().length;
       return ready
         ? `Friday found ${ready} ready connection${ready === 1 ? '' : 's'}.`
-        : 'Friday found no ready connection.';
+        : 'Friday found no ready connections.';
     }
     return '';
   }
@@ -948,23 +952,23 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     if (view !== 'summary') return SCREENS[view];
     if (prefs.complete)
       return {
-        title: 'Review Friday’s setup',
+        title: 'Review setup',
         purpose: 'What Friday uses on this PC. Change any part, then go back to Home.',
       };
     return {
       title: 'Set up Friday on this PC',
       purpose: settling()
-        ? 'Friday is looking at this PC and the coding tools already on it. Nothing is changed while it looks.'
-        : 'This is what the recommended setup turns on. Accept it as it is, or review each step first.',
+        ? 'Friday is checking this PC and the coding agents already installed on it. Nothing changes during the check.'
+        : 'This is what the recommended setup turns on. Use it as is, or review each step first.',
     };
   }
 
   function forwardLabel(): string {
     if (view === 'checks')
       return checks && !toolsUsable(checks)
-        ? 'Continue without tools'
+        ? 'Continue without agents'
         : checkError
-          ? 'Continue without tools'
+          ? 'Continue without agents'
           : 'Continue';
     if (view === 'brain') return inventory.brain ? 'Continue' : 'Set up later';
     if (view === 'workers') return 'Finish setup';
@@ -994,7 +998,7 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
       // A finished setup: each screen saves its own changes, and goes back where it was opened from.
       actions =
         from === 'home'
-          ? [main('Back to Home', () => opts.onDone()), button('Setup summary', toSummary, { disabled: busy })]
+          ? [main('Back to Home', () => opts.onDone()), button('View summary', toSummary, { disabled: busy })]
           : [main('Back to summary', () => go('summary'))];
     } else {
       const previous = SETUP_STEPS[SETUP_STEPS.indexOf(view) - 1];
@@ -1023,8 +1027,8 @@ export function desktopSetup(core: TauriCore, opts: SetupOptions): SetupView {
     const count =
       view === 'summary'
         ? prefs.complete
-          ? 'Your setup, in four parts'
-          : 'Recommended setup, in four steps'
+          ? 'Your setup in 4 parts'
+          : 'Recommended setup in 4 steps'
         : `Step ${at + 1} of ${SETUP_STEPS.length}`;
     return h(
       'nav',

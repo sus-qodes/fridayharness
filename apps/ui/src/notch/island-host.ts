@@ -230,7 +230,11 @@ export function mountNotchWith(
     later: () => fsm.later(),
     release: (taskId) => {
       void ctx
-        .act('Free the task', () => ctx.api.taskAction(taskId, 'unreserve'), 'Free for another agent')
+        .act(
+          'Couldn’t unassign the task',
+          () => ctx.api.taskAction(taskId, 'unreserve'),
+          'Task unassigned. Another agent can take it.',
+        )
         .then(() => ctx.refresh());
     },
     settings: () => {

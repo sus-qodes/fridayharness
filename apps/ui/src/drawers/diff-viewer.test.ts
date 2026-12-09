@@ -98,10 +98,10 @@ describe('renderFileDiff', () => {
 
   it('labels files', () => {
     expect(fileLabels(file({ change: 'added', protected: true, link: true })).map((l) => l.text)).toEqual([
-      'added',
-      'protected',
-      'link',
-      'uncommitted',
+      'Added',
+      'Protected',
+      'Link',
+      'Uncommitted',
     ]);
   });
 
@@ -111,7 +111,7 @@ describe('renderFileDiff', () => {
     holder.append(renderFileDiff(file({ before: null, after, change: 'added' }), { mode: 'unified', maxRows: 100 }));
     expect(holder.querySelectorAll('.dr-row')).toHaveLength(100);
     const more = holder.querySelector<HTMLButtonElement>('.dr-more');
-    expect(more?.textContent).toBe('Show the remaining 200 lines');
+    expect(more?.textContent).toBe('Show 200 more lines');
     more?.click();
     expect(holder.querySelectorAll('.dr-row:not(.dr-eof)')).toHaveLength(300);
     // The text has no final newline: git's mark follows its last line.
@@ -217,8 +217,8 @@ describe('the diff drawer', () => {
     expect(items).toHaveLength(3);
     expect(drawer.el.querySelector('img')).toBeNull();
     expect(items[0]?.textContent).toContain('⟨U+202E⟩⟨U+200B⟩');
-    expect(items[1]?.textContent).toContain('protected');
-    expect(items[2]?.textContent).toContain('binary');
+    expect(items[1]?.textContent).toContain('Protected');
+    expect(items[2]?.textContent).toContain('Binary');
     expect(drawer.el.querySelector('.dr-item-on')?.textContent).toContain('⟨U+202E⟩');
     expect(drawer.el.querySelectorAll('.dr-diff-main .dr-row.dr-add').length).toBeGreaterThan(0);
     expect(drawer.el.querySelector('.dr-notes')?.textContent).toContain(IMG);
@@ -272,8 +272,8 @@ describe('the diff drawer', () => {
     });
     await settle();
     const banner = drawer.el.querySelector('.dr-banner-warn');
-    expect(banner?.textContent).toContain('Claimed by the agent but not seen changing by Friday: src/ghost.ts');
-    expect(banner?.textContent).toContain('Changed but not in the agent’s claim: src/⟨U+202E⟩b.ts');
+    expect(banner?.textContent).toContain('Reported by the agent, but Friday saw no change: src/ghost.ts');
+    expect(banner?.textContent).toContain('Changed, but not in the agent’s report: src/⟨U+202E⟩b.ts');
     drawer.destroy();
   });
 
@@ -294,9 +294,9 @@ describe('the diff drawer', () => {
     });
     const drawer = createDiffViewer(ctx, { kind: 'diff', id: TID });
     await settle();
-    expect(drawer.el.querySelector('.dr-error')?.textContent).toContain('git is not available');
+    expect(drawer.el.querySelector('.dr-error')?.textContent).toBe('Couldn’t load the diff. Git is not available.');
     ctx.transport.answers[`GET /tasks/${TID}/diff`] = taskDiff([file()]);
-    [...drawer.el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Try again')?.click();
+    [...drawer.el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Retry')?.click();
     await settle();
     expect(drawer.el.querySelector('.dr-error')).toBeNull();
     expect(drawer.el.querySelectorAll('.dr-filelist li')).toHaveLength(1);

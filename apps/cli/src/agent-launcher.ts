@@ -188,6 +188,20 @@ export function detectHostsInChild(entry = cliEntry()): Promise<AgentHost[]> {
   });
 }
 
+/** A reason written to follow other words, as a sentence of its own: a plain first word is raised, one full stop. */
+function asSentence(reason: string): string {
+  const text = reason.trim();
+  if (!text) return '';
+  const first = /^[a-z]+(?=[\s,])/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
+/** The same, to follow a sentence that has ended: with the space before it, or nothing when there is no reason. */
+const andWhy = (reason: string | null | undefined): string => {
+  const said = asSentence(reason ?? '');
+  return said ? ` ${said}` : '';
+};
+
 /** Whether a process of this id is still there (asking needs no right to stop it). */
 function alive(processId: number): boolean {
   try {
@@ -391,7 +405,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         return {
           ...h,
           supported: false,
-          reason: `${h.path} is inside the project; Friday never runs a host from there`,
+          reason: `${h.path} is inside the project, and Friday never runs an agent from there`,
         };
       }
       return h;
@@ -421,7 +435,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (mine && mine.proc.status !== 'exited') {
         throw new FridayError(
           'invalid_state_transition',
-          `${req.agent_key} is already running from here (pid ${mine.proc.pid})`,
+          `${req.agent_key} is already running from here (pid ${mine.proc.pid}).`,
         );
       }
       const live = (status: string) => !['DISCONNECTED', 'TERMINATED'].includes(status);
@@ -434,7 +448,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (held && live(held.status) && !gone) {
         throw new FridayError(
           'invalid_state_transition',
-          `a ${held.vendor} session already works as ${req.agent_key} (${held.harness_id}); stop it first`,
+          `${req.agent_key} is already used by a live ${connectionLabel(held.vendor)} session (${held.harness_id}). Stop it first.`,
         );
       }
       const agent = state.q.agentByKey(pid, req.agent_key);
@@ -442,18 +456,18 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (bound && live(bound.status) && bound.harness_key !== harnessKeyOf(req.host, pid, req.agent_key)) {
         throw new FridayError(
           'invalid_state_transition',
-          `${req.agent_key} is bound to another live session (${bound.vendor}, ${bound.harness_id}); pick another key`,
+          `${req.agent_key} is bound to another live session (${bound.vendor}, ${bound.harness_id}). Choose another key.`,
         );
       }
       const running = [...entries.values()].filter((e) => e.proc.status !== 'exited');
-      if (running.length >= max) throw new FridayError('agent_unavailable', `at most ${max} agents run at once`);
+      if (running.length >= max) throw new FridayError('agent_unavailable', `At most ${max} agents run at once.`);
       // Every Antigravity session Friday starts uses the same plan's limits as the person's own
       // Antigravity, so one such agent runs at a time (the owner's choice, 2026-12-02).
       const agy = running.find((e) => e.proc.host === 'antigravity' && e.proc.agent_key !== req.agent_key);
       if (req.host === 'antigravity' && agy) {
         throw new FridayError(
           'agent_unavailable',
-          `${agy.proc.agent_key} already runs Antigravity for Friday, and every session uses your Antigravity plan's limits, so Friday runs one at a time; stop ${agy.proc.agent_key} first`,
+          `${agy.proc.agent_key} already runs Antigravity for Friday, and every session uses your Antigravity plan’s usage limits, so Friday runs one at a time. Stop ${agy.proc.agent_key} first.`,
         );
       }
     };
@@ -526,7 +540,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       // The key is held from here until its entry is recorded: a second start of it while hosts
       // are detected would start a second child the first could no longer be told apart from.
       if (starting.has(req.agent_key)) {
-        throw new FridayError('invalid_state_transition', `${req.agent_key} is starting already`);
+        throw new FridayError('invalid_state_transition', `${req.agent_key} is already starting.`);
       }
       starting.add(req.agent_key);
       let list: AgentHost[];
@@ -553,7 +567,10 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       assertFree(req);
       const host = list.find((h) => h.host === req.host);
       if (!opts.child && (!host?.found || !host.supported)) {
-        throw new FridayError('invalid_request', `${req.host} cannot be started here: ${host?.reason ?? 'not found'}`);
+        throw new FridayError(
+          'invalid_request',
+          `${connectionLabel(req.host)} can’t be started here.${andWhy(host?.reason ?? 'It wasn’t found')}`,
+        );
       }
       // The options the agent runs with: a cap nobody set is decided now, from how the host is
       // signed in at this moment (none for a subscription, which is not charged per attempt).
@@ -700,7 +717,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
     const lastLine = (entry: Entry): string | null => entry.proc.log_tail.at(-1)?.slice(0, 160) ?? null;
     const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const said = (last: string | null) => (last ? ` (it last printed: ${last})` : '');
-    const ELSE = 'choose another tool for this kind of task under Settings, Worker routing';
+    const ELSE = 'choose another agent for this type of task in Settings > Models';
 
     /** The session of a worker started from here, when this process of it is connected now. */
     const sessionOf = (entry: Entry, nowIso: string) => {
@@ -771,24 +788,24 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (!(host in ON_DEMAND)) {
         return {
           code: 'not_startable',
-          text: `${name} is not a tool Friday starts by itself. Open it and connect it to this project, or ${ELSE}`,
-          short: `${name} is not one Friday starts by itself`,
+          text: `${name} isn’t an agent Friday starts by itself. Open it and connect it to this project, or ${ELSE}`,
+          short: `${name} isn’t one Friday starts by itself`,
           stage: 'configured',
         };
       }
       if (pcSetupGrants(pcEnv).disabled.includes(host)) {
         return {
           code: 'setup_disabled',
-          text: `${name} is turned off in Friday's setup on this computer. Turn it on again there, or ${ELSE}`,
-          short: `${name} is turned off in Friday's setup on this computer`,
+          text: `${name} is turned off in Friday’s setup on this computer. Turn it on again there, or ${ELSE}`,
+          short: `${name} is turned off in Friday’s setup on this computer`,
           stage: 'configured',
         };
       }
       if (lookFailed(list)) {
         return {
           code: 'not_checked',
-          text: `Friday could not check which tools are on this computer just now. It looks again in a moment, and the task starts by itself when ${name} is found`,
-          short: `Friday could not check for ${name} just now`,
+          text: `Friday couldn’t check which agents are on this computer just now. It checks again in a moment, and the task starts by itself when ${name} is found`,
+          short: `Friday couldn’t check for ${name} just now`,
           stage: 'detected',
         };
       }
@@ -802,11 +819,12 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         };
       }
       if (!found.supported) {
-        const why = found.reason ? `: ${found.reason}` : '';
+        // Its reason is a sentence of its own; the few words keep the shape of a line that goes on.
+        const why = andWhy(found.reason);
         return {
           code: 'not_supported',
-          text: `Friday cannot start the ${name} on this computer${why}. Update ${name}, or ${ELSE}`,
-          short: `the ${name} on this computer cannot be started by Friday${why}`,
+          text: `Friday can’t start the ${name} on this computer.${why} Update ${name}, or ${ELSE}`,
+          short: `the ${name} on this computer can’t be started by Friday${why ? `.${why.replace(/[.\s]+$/, '')}` : ''}`,
           stage: 'configured',
         };
       }
@@ -827,8 +845,8 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (standing === 'not_signed_in') {
         return {
           code: 'not_signed_in',
-          text: `${name} is not signed in on this computer. Sign in to ${name} and the task starts by itself, or ${ELSE}`,
-          short: `${name} is not signed in on this computer`,
+          text: `${name} isn’t signed in on this computer. Sign in to ${name} and the task starts by itself, or ${ELSE}`,
+          short: `${name} isn’t signed in on this computer`,
           stage: 'configured',
         };
       }
@@ -837,8 +855,8 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       if (standing === 'unverified' && signIn) {
         return {
           code: 'sign_in_unverified',
-          text: `Friday could not see that ${name} is signed in on this computer. Open ${name} once and sign in; Friday looks again by itself and the task starts then, or ${ELSE}`,
-          short: `Friday could not see that ${name} is signed in`,
+          text: `Friday couldn’t confirm that ${name} is signed in on this computer. Open ${name} once and sign in. Friday checks again by itself, and the task starts then. Or ${ELSE}`,
+          short: `Friday couldn’t confirm that ${name} is signed in`,
           stage: 'configured',
         };
       }
@@ -847,7 +865,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         if (Date.now() < failed.until) {
           return {
             code: 'start_failed',
-            text: `${name} stopped right after Friday started it, ${failed.count} times in a row${said(failed.last)}. Open ${name} yourself once to see that it works and is signed in. Friday tries it again at ${clockTime(failed.until)}`,
+            text: `${name} stopped right after Friday started it, ${failed.count} times in a row${said(failed.last)}. Open ${name} yourself once to see that it works and is signed in. Friday retries it at ${clockTime(failed.until)}`,
             short: `${name} stopped each time Friday started it`,
             stage: 'handshake',
             retry: clockTime(failed.until),
@@ -885,7 +903,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
               status: i < until ? ('passed' as const) : ('failed' as const),
               model: null,
               detail: (i < until
-                ? 'found on this computer; Friday starts it when a task needs it'
+                ? 'found on this computer, and Friday starts it when a task needs it'
                 : (no?.short ?? '')
               ).slice(0, 300),
             })),
@@ -962,7 +980,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       // Not one Friday starts by itself (an editor's agent its person started): theirs to start again.
       if (!(host in ON_DEMAND)) return { restarting: false, gave_up: null };
       if (no) {
-        const text = `${key} held a task when it stopped, and Friday does not start it again by itself. ${no.text}`;
+        const text = `${key} held a task when it stopped, and Friday doesn’t start it again by itself. ${no.text}`;
         for (const id of work) board.note(id, { code: 'worker_blocked', text });
         return { restarting: false, gave_up: text };
       }
@@ -1004,7 +1022,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
     };
 
     const gaveUp = (key: string, host: string, rec: { exits: number; last: string | null }): string =>
-      `${key} stopped ${rec.exits} times in a row with this task in hand${said(rec.last)}, so Friday no longer starts it again. Friday gives the task to another worker when it can, or asks you. Open ${label(host)} yourself once to see that it works and is signed in`;
+      `${key} stopped ${rec.exits} times in a row with this task in hand${said(rec.last)}, so Friday no longer starts it again. Friday assigns the task to another agent when it can, or asks you. Open ${label(host)} yourself once to see that it works and is signed in`;
 
     /** A remembered agent of the host that does not run, else a new one named as the Start dialog would. */
     const pickProfile = (host: Host, busy: ReadonlySet<string>): LaunchRequest => {
@@ -1057,12 +1075,12 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       const task = state.q.findTask(pid, taskId);
       if (!task) return blocked('task_not_found', `there is no task ${taskId} in this project`, false);
       if (state.q.control(pid).paused) {
-        return blocked('paused', 'Friday is paused: nothing new starts until you resume it', false);
+        return blocked('paused', 'Friday is paused. Nothing new starts until you resume it.', false);
       }
       const asked = state.q
         .escalations(pid, 'pending')
         .some((e) => (e.kind === 'recovery_needed' || e.kind === 'routing_violated') && e.task_id === taskId);
-      if (asked) return blocked('question', 'it waits for your answer under “Waiting for you”', false);
+      if (asked) return blocked('question', 'it needs your answer under “Needs input”', false);
       const held = HELD.includes(task.status);
       if (task.status !== 'READY' && !held) return idle();
       // A task that cannot start for want of a folder of its own is not helped by a worker.
@@ -1106,7 +1124,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
           } catch (e) {
             // Its last session still holds the key (a lease not yet run out): tried at the next look.
             if (isFridayError(e, 'invalid_state_transition')) return idle(ownerKey, again(ownerKey));
-            return blocked('start_failed', `Friday could not start ${ownerKey} again: ${(e as Error).message}`);
+            return blocked('start_failed', `Friday couldn’t start ${ownerKey} again.${andWhy((e as Error).message)}`);
           }
           board.note(taskId, again(ownerKey));
           return { started: true, agent_key: ownerKey, blocked: null };
@@ -1173,7 +1191,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
                       : [],
                   ),
                 )
-              : `none of the tools Friday can start here is set to run this kind of task. Choose one for it under Settings, Worker routing`,
+              : `none of the agents Friday can start here is set to run this type of task. Choose one for it in Settings > Models`,
           );
         }
       }
@@ -1211,14 +1229,14 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         if (soon) return idle(soon, again(soon));
         return blocked(
           'restart_limit',
-          `${back.join(' and ')} stopped again and again with the work ${back.length > 1 ? 'they hold' : 'it holds'}, so Friday starts no ${name} for this task yet. It starts when that work has gone to another worker, or ${ELSE}`,
+          `${back.join(' and ')} stopped repeatedly with the work ${back.length > 1 ? 'they hold' : 'it holds'}, so Friday starts no ${name} for this task yet. It starts when that work has gone to another agent, or ${ELSE}`,
         );
       }
       const running = [...entries.values()].filter((e) => e.proc.status !== 'exited').length;
       if (running >= max) {
         return blocked(
           'worker_limit',
-          `Friday already runs ${max} workers in this project, the most at once. This task starts when one of them is free`,
+          `Friday already runs ${max} agents in this project, the most at once. This task starts when one of them is free`,
           false,
         );
       }
@@ -1226,11 +1244,12 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
       try {
         await start(req, `on demand for ${taskId}`);
       } catch (e) {
-        hostFailed(kind, (e as Error).message.slice(0, 160));
+        // Kept without its full stop: it is said in brackets, inside a sentence that goes on.
+        hostFailed(kind, (e as Error).message.replace(/\.$/, '').slice(0, 160));
         recordEvidence(list);
         return blocked(
           'start_failed',
-          `Friday could not start ${name}: ${(e as Error).message}. Open ${name} yourself once to see that it works, or ${ELSE}`,
+          `Friday couldn’t start ${name}.${andWhy((e as Error).message)} Open ${name} yourself once to see that it works, or ${ELSE}`,
         );
       }
       remember(req);
@@ -1265,7 +1284,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
             task_id: input.taskId,
             message: (e as Error).message,
           });
-          const text = `Friday could not start a worker: ${(e as Error).message}`;
+          const text = `Friday couldn’t start an agent (${(e as Error).message})`;
           return { started: false, agent_key: null, blocked: { code: 'start_failed', text } };
         });
       queue = answer.then(
@@ -1493,7 +1512,7 @@ export function createAgentLauncher(opts: LauncherOptions = {}) {
         const begin = turnedOff
           ? Promise.reject(
               new Error(
-                `${label(p.host)} is turned off in Friday's setup on this computer. Turn it on there and it starts with Friday again.`,
+                `${label(p.host)} is turned off in Friday’s setup on this computer. Turn it on there and it starts with Friday again.`,
               ),
             )
           : start(p, 'remembered, with Friday');

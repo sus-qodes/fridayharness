@@ -1,6 +1,7 @@
+import type { UiSnapshot } from '@friday/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeInboxItem, makeSnapshot } from '../test/fixtures.js';
+import { makeAgent, makeHarness, makeInboxItem, makeSnapshot } from '../test/fixtures.js';
 import { inboxDrawer, replyTarget } from './inbox.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -23,9 +24,10 @@ describe('inbox drawer', () => {
 
   function open(
     items = [makeInboxItem({ subject: `Contract ${HOSTILE}`, preview: `${HOSTILE} ${'p'.repeat(5000)}` })],
+    board: Partial<UiSnapshot> = {},
   ) {
     ctx = makeContext({
-      snapshot: makeSnapshot({ inbox: items }),
+      snapshot: makeSnapshot({ inbox: items, ...board }),
       answers: {
         [`GET /messages/${MSG}`]: {
           message_id: MSG,
@@ -57,7 +59,7 @@ describe('inbox drawer', () => {
 
   it('says when nothing waits', () => {
     const d = open([]);
-    expect(d.el.textContent).toContain('No messages for you.');
+    expect(d.el.textContent).toContain('No messages.');
     d.destroy();
   });
 
@@ -97,6 +99,25 @@ describe('inbox drawer', () => {
     d.destroy();
   });
 
+  it('names a sender the board knows by its product, keeps its key in the tooltip, and still replies to the key', async () => {
+    const d = open(undefined, { agents: [makeAgent()], harnesses: [makeHarness()] });
+    const from = d.el.querySelector('.gv-inbox-from') as HTMLElement;
+    expect(from.textContent).toBe('Claude Code');
+    expect(from.title).toBe('Agent key: claude-1');
+    expect(from.classList.contains('mono')).toBe(false);
+    (d.el.querySelector('.gv-inbox-row') as HTMLButtonElement).click();
+    await flush();
+    expect(d.el.querySelector('.gv-from strong')?.textContent).toBe('Claude Code');
+    const reply = d.el.querySelector('.gv-inbox-actions textarea') as HTMLTextAreaElement;
+    expect(d.el.querySelector(`label[for="${reply.id}"]`)?.textContent).toBe('Reply to Claude Code');
+    reply.value = 'Thanks, noted';
+    buttonNamed(d.el, 'Reply').click();
+    await flush();
+    expect(ctx.transport.to('POST', '/messages')[0]?.body).toMatchObject({ to: 'claude-1' });
+    expect(ctx.toasts.at(-1)?.text).toBe('Reply sent to Claude Code');
+    d.destroy();
+  });
+
   it('replies go to the agent or the Master Brain, never to Friday itself', () => {
     expect(replyTarget(makeInboxItem())).toBe('claude-1');
     expect(
@@ -114,7 +135,7 @@ describe('inbox drawer', () => {
     if (same) ctx.board({ ...same });
     expect(d.el.querySelector('.gv-inbox-row')).toBe(row);
     ctx.board(makeSnapshot({ inbox: [] }));
-    expect(d.el.textContent).toContain('No messages for you.');
+    expect(d.el.textContent).toContain('No messages.');
     d.destroy();
   });
 });

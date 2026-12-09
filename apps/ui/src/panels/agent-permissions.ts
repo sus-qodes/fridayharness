@@ -5,8 +5,8 @@
  * something from the internet, or one Friday does not recognise, waits for a person's approval,
  * each time. Whether it should was `autonomy` in config.yaml (command classes and levels) and a
  * terminal command to trust it. The levels decide commands (the hooks judge each command by its own
- * class); a file changed outside the task's scope and an agent's web tools ask whatever they say. This card says each of those in words with a choice of **Ask me** or
- * **Allow**. Allowing is a loosening: it is written to config.yaml and applies on this computer
+ * class); a file changed outside the task's scope and an agent's web tools ask whatever they say. This card says each of those in words with a choice of **Ask every time** or
+ * **Always allow**. Allowing is a loosening: it is written to config.yaml and applies on this computer
  * once the list is trusted, through the same confirmation as every other loosening.
  *
  * What always asks (pushing, force-pushing, publishing) and what is never allowed (reading stored
@@ -14,7 +14,7 @@
  */
 import type { AppContext } from '../shell/context.js';
 import { h, replace } from '../ui/dom.js';
-import { badge, errorOf, note, plain, segmented, type Teardown } from './common.js';
+import { badge, errorOf, failureText, note, plain, segmented, type Teardown } from './common.js';
 import { type Loosening, readLoosening } from './settings.js';
 import { trustLoosening, trustWhatStays } from './trust.js';
 
@@ -38,15 +38,15 @@ export const PERMISSIONS: readonly Permission[] = [
   },
   {
     cls: 'file.write',
-    title: 'Change files with a command that does not name them',
+    title: 'Change files with a command that doesn’t name them',
     examples:
-      'sed -i on a pattern (src/*.ts), a script that writes files. A command that names its files is judged by them: inside the task’s own files it runs, outside them it asks',
-    allowed: 'Agents run commands that change files Friday cannot name without asking',
+      'sed -i on a pattern (src/*.ts), a script that writes files. A command that names its files is checked against them. Inside the task’s own files it runs, and outside them it asks for approval.',
+    allowed: 'Agents run commands that change files Friday can’t identify without asking',
   },
   {
     cls: 'git.mutate',
     title: 'Commit and change branches',
-    examples: 'git commit, git checkout, git merge, in the task’s own folder',
+    examples: 'git commit, git checkout, git merge, in the task’s worktree',
     allowed: 'Agents commit and change branches without asking',
   },
   {
@@ -69,9 +69,9 @@ export const PERMISSIONS: readonly Permission[] = [
   },
   {
     cls: 'unknown',
-    title: 'Run commands Friday does not recognise',
-    examples: 'anything that is none of the above, nor reading, testing, building or linting',
-    allowed: 'Agents run unrecognised commands without asking',
+    title: 'Run commands Friday doesn’t recognize',
+    examples: 'Anything not listed above that isn’t reading, testing, building or linting',
+    allowed: 'Agents run unrecognized commands without asking',
   },
 ];
 
@@ -93,13 +93,13 @@ export function permissionState(items: readonly Loosening[], trusted: boolean, c
 }
 
 export function agentPermissionsCard(ctx: AppContext, td: Teardown): HTMLElement {
-  const body = h('div', { class: 'pn-perm-body' }, note('Reading what agents may do…'));
+  const body = h('div', { class: 'pn-perm-body' }, note('Loading permissions…'));
   const el = h(
     'div',
     { class: 'pn-permissions', dataset: { setup: 'permissions' } },
     h('div', { class: 'pn-qs-title' }, 'What agents may do without asking'),
     note(
-      'Commands that read, test, build or lint never ask. For the kinds below, an agent that runs one waits for your approval each time, unless you allow that kind here. Allowing is the project’s setting (in .friday/config.yaml, which your team shares) and applies on this computer once you trust it.',
+      'Commands that read, test, build or lint never need approval. For the kinds below, an agent asks for your approval each time, unless you always allow that kind here. The setting is saved in the project (.friday/config.yaml, which your team shares), and Friday asks you to allow it on this computer before it applies.',
     ),
     body,
   );
@@ -112,10 +112,7 @@ export function agentPermissionsCard(ctx: AppContext, td: Teardown): HTMLElement
       if (!td.done) render();
     } catch (e) {
       if (td.done) return;
-      replace(
-        body,
-        h('div', { class: 'field-error' }, `The settings could not be read: ${plain(errorOf(e).message, 300)}`),
-      );
+      replace(body, h('div', { class: 'field-error' }, `Couldn’t load the settings. ${failureText(errorOf(e))}`));
     }
   }
 
@@ -125,15 +122,15 @@ export function agentPermissionsCard(ctx: AppContext, td: Teardown): HTMLElement
     try {
       const setting = `autonomy.${p.cls}`;
       const done = await ctx.act(
-        level === 'allow' ? p.title : 'Ask me again',
+        `Couldn’t change the permission “${p.title}”`,
         () => ctx.api.editSettings({ [setting]: level === 'allow' ? 'auto' : 'review' }),
-        level === 'allow' ? '' : `Agents ask before they ${p.title.toLowerCase()}`,
+        level === 'allow' ? '' : `Agents ask before they ${p.title.charAt(0).toLowerCase()}${p.title.slice(1)}`,
       );
       if (done) {
         if (level === 'allow') {
           await trustLoosening(ctx, {
             expects: setting,
-            missing: `“${p.title}” is not among the settings that wait for trust`,
+            missing: `“${p.title}” isn’t among the settings waiting to be allowed.`,
             success: p.allowed,
           });
         } else {
@@ -152,10 +149,10 @@ export function agentPermissionsCard(ctx: AppContext, td: Teardown): HTMLElement
   function row(p: Permission): HTMLElement {
     const st = permissionState(policy?.items ?? [], policy?.trusted ?? false, p.cls);
     const choice = segmented(
-      `${p.title}: ask me, or allow`,
+      p.title,
       [
-        { value: 'ask', label: 'Ask me', disabled: st.elsewhere !== null },
-        { value: 'allow', label: 'Allow', disabled: st.elsewhere !== null },
+        { value: 'ask', label: 'Ask every time', disabled: st.elsewhere !== null },
+        { value: 'allow', label: 'Always allow', disabled: st.elsewhere !== null },
       ],
       st.level,
       (v) => {
@@ -171,14 +168,14 @@ export function agentPermissionsCard(ctx: AppContext, td: Teardown): HTMLElement
         h('div', { class: 'pn-perm-title' }, p.title),
         h('div', { class: 'muted pn-perm-examples' }, p.examples),
         st.elsewhere
-          ? h('div', { class: 'muted' }, `Allowed by ${plain(st.elsewhere, 120)}, which is changed in that file.`)
+          ? h('div', { class: 'muted' }, `Allowed by ${plain(st.elsewhere, 120)}. Change it in that file.`)
           : null,
       ),
       st.level === 'allow' && !st.inForce
         ? badge(
-            'waits for your trust',
+            'Waiting to be allowed',
             'warn',
-            'Allowed in the project’s settings, and not in force on this computer yet',
+            'Allowed in the project’s settings, but not applied on this computer yet',
           )
         : null,
       choice,
@@ -190,7 +187,7 @@ export function agentPermissionsCard(ctx: AppContext, td: Teardown): HTMLElement
       body,
       h('ul', { class: 'pn-list' }, PERMISSIONS.map(row)),
       note(
-        'Always asks you, whatever is set here: pushing to a remote, force-pushing, publishing a package, changing a file outside the task’s scope, and an agent’s own web tools. Never allowed: reading stored secrets.',
+        'These always need your approval, whatever is set here: pushing to a remote, force-pushing, publishing a package, changing a file outside the task’s scope, and an agent’s own web tools. Reading stored secrets is never allowed.',
       ),
     );
   }

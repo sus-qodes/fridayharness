@@ -85,6 +85,14 @@ function said(text: string): string {
     .slice(0, MAX_REASON);
 }
 
+/** A plan's reason, which is written to follow other words, as a sentence of its own. */
+function sentence(reason: string | null): string {
+  const text = (reason ?? '').trim();
+  if (!text) return '';
+  const first = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
 /**
  * Where a goal's completed tasks worked. A run without a branch worked in the project folder
  * itself: a session attached from an editor (Antigravity, Claude Code in VS Code), or any run with
@@ -211,7 +219,11 @@ async function inspect(state: FridayState, project: ProjectRef, goalId: string, 
   // `partial`: what the goal has so far, while it is still worked on (landing each task).
   if (goal.status !== 'COMPLETED' && !(partial && goal.status === 'ACTIVE')) {
     return {
-      plan: { ...base, state: 'not_completed', reason: `the goal is ${goal.status}; only a completed goal lands` },
+      plan: {
+        ...base,
+        state: 'not_completed',
+        reason: `the goal is ${goal.status}, and only a completed goal can be merged`,
+      },
       ...none,
     };
   }
@@ -227,7 +239,7 @@ async function inspect(state: FridayState, project: ProjectRef, goalId: string, 
         state: 'in_folder',
         work: 'folder',
         reason:
-          "this goal's work was made in the project folder itself, so it is already there: review the changes and commit them; there is no branch to land",
+          'this goal’s changes were made in the project folder itself, so they are already there. Review the changes and commit them. There is no branch to merge',
         files: status.map((e) => e.path).slice(0, MAX_FILES),
       },
       ...none,
@@ -244,10 +256,10 @@ async function inspect(state: FridayState, project: ProjectRef, goalId: string, 
     touched: [],
     status: [],
   });
-  if (!before) return blocked('the project folder has no commit yet: make a first commit, then land the goal');
+  if (!before) return blocked('the project folder has no commit yet. Make a first commit, then merge the goal');
   if (!into) {
     return blocked(
-      'the project folder is not on a branch (a detached HEAD): check out your branch first, then land the goal',
+      'the project folder isn’t on a branch (a detached HEAD). Check out your branch first, then merge the goal',
     );
   }
   const landed = await runGit(root, ['merge-base', '--is-ancestor', tip, before], { okCodes: [1] });
@@ -259,14 +271,14 @@ async function inspect(state: FridayState, project: ProjectRef, goalId: string, 
   const midway = await inProgress(root);
   if (midway) {
     return blocked(
-      `the project folder is in the middle of ${midway}: finish it or abort it first; Friday does not touch it`,
+      `the project folder is in the middle of ${midway}. Finish it or abort it first. Friday doesn’t touch it`,
     );
   }
   const status = await folderStatus(root);
   const staged = status.filter((e) => e.staged).map((e) => e.path);
   if (staged.length) {
     return blocked(
-      'the project folder has staged changes that are not committed: commit them or unstage them first',
+      'the project folder has staged changes that aren’t committed. Commit them or unstage them first',
       staged,
     );
   }
@@ -297,7 +309,7 @@ async function inspect(state: FridayState, project: ProjectRef, goalId: string, 
   if (inTheWay.length) {
     return canSetAside(
       blocked(
-        'these files have changes that are not committed, and the goal changes them too: commit them or set them aside first',
+        'these files have uncommitted changes, and the goal changes them too. Commit them or set them aside first',
         inTheWay,
       ),
       inTheWay,
@@ -311,7 +323,7 @@ async function inspect(state: FridayState, project: ProjectRef, goalId: string, 
       // writes the same content back, as a commit.
       return canSetAside(
         blocked(
-          `these files already hold the goal's work without being committed, and ${into} has commits the goal does not have: commit them first, then land the goal`,
+          `these files already hold the goal’s changes without being committed, and ${into} has commits the goal doesn’t have. Commit them first, then merge the goal`,
           already,
         ),
         already,
@@ -438,40 +450,40 @@ function explain(text: string, branch: string, into: string, hooked: boolean): {
   if (/CONFLICT/.test(text)) {
     return {
       kind: 'conflict',
-      message: `the goal's changes and ${into} change the same lines, so git cannot merge them by itself. ${nothing} Merge ${branch} yourself (VS Code shows the conflicts).${tail}`,
+      message: `The goal’s changes and ${into} change the same lines, so Git can’t merge them by itself. ${nothing} Merge ${branch} yourself (VS Code shows the conflicts).${tail}`,
     };
   }
   if (/tell me who you are|unable to auto-detect email|empty ident name|no email was given/i.test(text)) {
     return {
       kind: 'identity',
-      message: `git does not know your name and email yet, and a merge commit needs them. ${nothing} Set them once (git config --global user.name, and user.email), then land the goal again.${tail}`,
+      message: `Git doesn’t know your name and email yet, and a merge commit needs them. ${nothing} Set them once (git config --global user.name, and user.email), then merge the goal again.${tail}`,
     };
   }
   if (/not possible to fast-forward/i.test(text)) {
     return {
       kind: 'ff_only',
-      message: `this repository only takes fast-forward merges, and ${into} has commits the goal does not have. ${nothing} Merge or rebase ${branch} yourself.${tail}`,
+      message: `This repository only takes fast-forward merges, and ${into} has commits the goal doesn’t have. ${nothing} Merge or rebase ${branch} yourself.${tail}`,
     };
   }
   if (/unrelated histories/i.test(text)) {
     return {
       kind: 'unrelated',
-      message: `${branch} and ${into} share no history, so git does not merge them. ${nothing}${tail}`,
+      message: `${branch} and ${into} share no history, so Git doesn’t merge them. ${nothing}${tail}`,
     };
   }
   if (/unable to unlink|permission denied|index\.lock|cannot lock|resource busy|used by another process/i.test(text)) {
     return {
       kind: 'locked',
-      message: `a file is open or locked by another program (an editor, a running app, another git command). ${nothing} Close it, then land the goal again.${tail}`,
+      message: `A file is open or locked by another program (an editor, a running app, another Git command). ${nothing} Close it, then merge the goal again.${tail}`,
     };
   }
   if (hooked) {
     return {
       kind: 'hook',
-      message: `a commit hook of this repository refused the merge commit (a commit-message rule, for example). ${nothing} Merge ${branch} yourself, or change the hook.${tail}`,
+      message: `A commit hook of this repository refused the merge commit (a commit-message rule, for example). ${nothing} Merge ${branch} yourself, or change the hook.${tail}`,
     };
   }
-  return { kind: 'git', message: `git did not merge ${branch} into ${into}. ${nothing}${tail}` };
+  return { kind: 'git', message: `Git didn’t merge ${branch} into ${into}. ${nothing}${tail}` };
 }
 
 /**
@@ -526,7 +538,10 @@ export async function landGoal(
 ): Promise<LandResult> {
   const pid = project.project_id;
   if (landing.has(pid)) {
-    throw new FridayError('invalid_state_transition', 'a goal is being landed in this project right now: wait for it');
+    throw new FridayError(
+      'invalid_state_transition',
+      'A goal is being merged in this project right now. Wait for it to finish.',
+    );
   }
   landing.add(pid);
   const root = project.root;
@@ -538,7 +553,7 @@ export async function landGoal(
       if (working.length) {
         throw new FridayError(
           'invalid_request',
-          `${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} working on some of these files in the project folder right now: land the goal when that work is done`,
+          `${working.join(', ')} ${working.length === 1 ? 'is' : 'are'} working on some of these files in the project folder right now. Merge the goal when that work is done.`,
           { state: 'blocked', files: i.plan.files, working },
         );
       }
@@ -547,7 +562,7 @@ export async function landGoal(
       } catch (e) {
         throw new FridayError(
           'invalid_request',
-          `the files in the way could not be set aside (${said(e instanceof Error ? e.message : String(e))}). Nothing was changed. A file may be open in another program: close it, then try again`,
+          `The files in the way couldn’t be set aside (${said(e instanceof Error ? e.message : String(e))}). Nothing was changed. A file may be open in another program. Close it, then try again.`,
           { state: 'blocked', files: i.plan.files, kind: 'set_aside' },
         );
       }
@@ -560,11 +575,11 @@ export async function landGoal(
       if (whole) state.recordObservation(pid, actor, 'goal.landed', { ...result, before }, []);
     };
     if (plan.state === 'not_completed')
-      throw new FridayError('invalid_state_transition', `goal ${goalId}: ${plan.reason}`);
+      throw new FridayError('invalid_state_transition', `Couldn’t merge goal ${goalId}. ${sentence(plan.reason)}`);
     if (plan.state === 'in_folder' || plan.state === 'blocked') {
       throw new FridayError(
         'invalid_request',
-        `${plan.reason}${plan.files.length ? `: ${plan.files.join(', ')}` : ''}`,
+        `${sentence(plan.reason)}${plan.files.length ? ` Files: ${plan.files.join(', ')}.` : ''}`,
         {
           state: plan.state,
           files: plan.files,
@@ -576,7 +591,7 @@ export async function landGoal(
     if (actor.kind === 'system' && plan.state === 'ready' && plan.busy?.length) {
       throw new FridayError(
         'invalid_request',
-        `${plan.busy.join(' and ')} ${plan.busy.length === 1 ? 'is' : 'are'} working in the project folder right now: the goal lands when that work is done, or when you press Land`,
+        `${plan.busy.join(' and ')} ${plan.busy.length === 1 ? 'is' : 'are'} working in the project folder right now. The goal is merged when that work is done, or when you select Merge.`,
         { state: 'busy', working: plan.busy },
       );
     }
@@ -634,7 +649,7 @@ export async function landGoal(
       const why = e instanceof Error ? e.message : String(e);
       throw new FridayError(
         'invalid_request',
-        `the merge did not finish (${said(why)}); it was stopped and the folder put back${left.length ? `, except: ${left.join(', ')}` : ''}`,
+        `The merge didn’t finish (${said(why)}). It was stopped and the folder put back${left.length ? `, except ${left.join(', ')}` : ''}.`,
         { branch: plan.branch, into, kind: 'stopped', left },
       );
     }
@@ -647,7 +662,7 @@ export async function landGoal(
       const { kind, message } = explain(text, plan.branch, into, hooked && !/CONFLICT/.test(text));
       throw new FridayError(
         'invalid_request',
-        left.length ? `${message} These files could not be put back, check them: ${left.join(', ')}` : message,
+        left.length ? `${message} These files couldn’t be put back, so check them: ${left.join(', ')}` : message,
         { branch: plan.branch, into, kind, conflict: kind === 'conflict', left },
       );
     }
@@ -730,7 +745,7 @@ async function undoAside(
     [],
   );
   if (failure instanceof FridayError) {
-    failure.message = `${failure.message} ${back.failed.length === 1 ? 'One file' : `${back.failed.length} files`} that had been set aside could not be written back (${back.failed.slice(0, 5).join(', ')}): Friday keeps the copy, and "Put them back" in the goal's landing writes it again.`;
+    failure.message = `${failure.message} ${back.failed.length === 1 ? 'One file' : `${back.failed.length} files`} that had been set aside couldn’t be written back (${back.failed.slice(0, 5).join(', ')}). Friday keeps the copy, and "Restore files" in the Merge panel writes it again.`;
   }
 }
 
@@ -758,10 +773,13 @@ export async function putSetAsideBack(
   const pid = project.project_id;
   if (!state.q.findGoal(pid, goalId)) throw new FridayError('goal_not_found', `no goal ${goalId}`);
   if (landing.has(pid)) {
-    throw new FridayError('invalid_state_transition', 'a goal is being landed in this project right now: wait for it');
+    throw new FridayError(
+      'invalid_state_transition',
+      'A goal is being merged in this project right now. Wait for it to finish.',
+    );
   }
   const kept = setAsides(state, pid, goalId);
-  if (!kept.length) throw new FridayError('invalid_request', 'nothing of this goal is set aside');
+  if (!kept.length) throw new FridayError('invalid_request', 'Nothing of this goal is set aside.');
   landing.add(pid);
   try {
     const out: PutBackResult = { goal_id: goalId, restored: [], skipped: [], failed: [] };
@@ -770,7 +788,7 @@ export async function putSetAsideBack(
       if (there.code !== 0) {
         throw new FridayError(
           'invalid_request',
-          `the copy Friday kept (${k.ref}) is no longer in this repository, so the files cannot be put back from it`,
+          `The copy Friday kept (${k.ref}) is no longer in this repository, so the files can’t be put back from it.`,
         );
       }
       const back = await bringBack(project.root, k.commit, { onlyUnchanged: true });

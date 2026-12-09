@@ -5,11 +5,11 @@
  */
 import { DIALOG_CANCELLED } from '../platform/desktop-platform.js';
 import { ApiError, OfflineError } from '../platform/transport.js';
-import { cleanText, truncate } from '../ui/format.js';
+import { cleanText, truncate, withoutFullStop } from '../ui/format.js';
 import type { AppContext, Toast } from './context.js';
 
 /** What a failed action says when the daemon could not be reached at all. */
-export const OFFLINE_DETAIL = 'Friday is not reachable';
+export const OFFLINE_DETAIL = 'Friday isn’t running.';
 
 const DETAIL_MAX = 400;
 
@@ -39,11 +39,14 @@ export function withoutCommands(text: string): string {
 export function errorDetail(e: unknown): string {
   if (e instanceof ApiError) {
     const code = e.code ? ` (${cleanText(e.code)})` : '';
-    return `${truncate(withoutCommands(cleanText(e.message)), DETAIL_MAX - Array.from(code).length)}${code}`;
+    const said = withoutCommands(cleanText(e.message));
+    // A message that is a whole sentence gives up its full stop to the code: no ". (DESKTOP-1003)".
+    const message = code ? withoutFullStop(said) : said;
+    return `${truncate(message, DETAIL_MAX - Array.from(code).length)}${code}`;
   }
   if (e instanceof OfflineError) return OFFLINE_DETAIL;
   if (e instanceof Error && e.message) return truncate(cleanText(e.message), DETAIL_MAX);
-  return 'something went wrong';
+  return 'Something went wrong.';
 }
 
 export function makeAct(toast: (t: Toast) => void): AppContext['act'] {

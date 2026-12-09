@@ -9,38 +9,38 @@ import { truncate } from '../ui/format.js';
 import { visible } from './text.js';
 
 const NAMES: Record<string, string> = {
-  'master_brain.provider': 'who writes the plans',
-  'master_brain.model': 'the planner’s model',
+  'master_brain.provider': 'the planning model’s provider',
+  'master_brain.model': 'the planning model',
   'master_brain.auto_approve': 'starting plans without your approval',
-  'providers.anthropic.allow_remote': 'planning with an Anthropic key',
-  'providers.anthropic.daily_budget_usd': 'the project’s spending limit for planning with a key',
+  'providers.anthropic.allow_remote': 'planning with an Anthropic API key',
+  'providers.anthropic.daily_budget_usd': 'the project’s spending limit for planning with an API key',
   'providers.claude-code.allow_remote': 'planning through Claude Code',
   'providers.claude-code.daily_budget_usd': 'the project’s spending limit for planning through Claude Code',
-  'verification.auto_on_completion': 'checking finished work automatically',
-  'landing.mode': 'putting finished work into your project without asking',
-  'daemon.port': 'the port Friday answers on',
-  'worktrees.mode': 'whether each task gets its own folder',
+  'verification.auto_on_completion': 'running checks automatically',
+  'landing.mode': 'auto-merge',
+  'daemon.port': 'the port Friday listens on',
+  'worktrees.mode': 'whether each task gets its own worktree',
   sandbox: 'treating this folder as disposable',
 };
 
 /** A section of the file, for a key inside it that has no name of its own. */
 const SECTIONS: readonly (readonly [string, string])[] = [
-  ['verification.checks', 'the project’s checks'],
-  ['verification', 'how work is verified'],
-  ['autonomy', 'what agents may do without asking'],
-  ['risk', 'how risky each kind of action counts'],
-  ['providers', 'the planner’s provider settings'],
-  ['master_brain', 'the planner’s settings'],
-  ['worktrees', 'how task folders are set up'],
-  ['leases', 'how long Friday waits for an agent that went quiet'],
+  ['verification.checks', 'the project checks'],
+  ['verification', 'how checks run'],
+  ['autonomy', 'permissions'],
+  ['risk', 'the risk level of each type of action'],
+  ['providers', 'the planning provider settings'],
+  ['master_brain', 'the planning settings'],
+  ['worktrees', 'how worktrees are set up'],
+  ['leases', 'the timeout for an agent that stopped responding'],
   ['daemon', 'how Friday listens'],
-  ['project', 'the project’s name and id'],
+  ['project', 'the project’s name and ID'],
   ['operations', 'the operations Friday runs for agents'],
-  ['execution', 'what checks and operations may run'],
+  ['execution', 'what checks and operations can run'],
   ['mcp', 'the connected tool servers'],
-  ['routing', 'which model does the work'],
+  ['routing', 'which model runs each task'],
   ['scopes', 'the named scopes'],
-  ['reservations', 'keeping agents off the same files'],
+  ['reservations', 'preventing agents from changing the same files'],
 ];
 
 /** The setting as a person would name it; the key as written when Friday has no name for it. */

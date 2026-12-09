@@ -114,7 +114,7 @@ export function startGit(root: string, limits = LIMITS): GitStart {
     return {
       ...base,
       status: 'no_git',
-      message: 'Git is not installed on this computer. Install Git for Windows (git-scm.com), then try again.',
+      message: 'Git isn’t installed on this computer. Install Git for Windows (git-scm.com), then retry.',
     };
   }
   const top = tryGit(root, ['rev-parse', '--show-toplevel'])?.trim() ?? null;
@@ -122,11 +122,11 @@ export function startGit(root: string, limits = LIMITS): GitStart {
     return {
       ...base,
       status: 'inside_another',
-      message: `This folder is inside another git project, ${top}: open that folder instead.`,
+      message: `This folder is inside another Git repository (${top}). Open that folder instead.`,
     };
   }
   if (top && tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']) !== null) {
-    return { ...base, status: 'already', message: 'This folder already has a saved version in git.' };
+    return { ...base, status: 'already', message: 'This folder is already a Git repository with a commit.' };
   }
   const created = !top;
   const ignoreFile = path.join(root, '.gitignore');
@@ -173,7 +173,7 @@ export function startGit(root: string, limits = LIMITS): GitStart {
           .sort((a, b) => b[1] - a[1])
           .slice(0, 5)
           .map(([p, b]) => ({ path: p, bytes: b })),
-        message: `${kept.length} files, ${Math.round(bytes / 1024 / 1024)} MB: that is more than a project's own files, so folders that tools make are in it. Add them to .gitignore, then try again. Nothing was changed.`,
+        message: `${kept.length} files, ${Math.round(bytes / 1024 / 1024)} MB. That’s more than a project’s own files, so it includes generated folders. Add them to .gitignore, then retry. Nothing was changed.`,
       };
     }
     // Secrets stay on disk and out of git: git's own exclude file, which is never shared.
@@ -209,14 +209,14 @@ export function startGit(root: string, limits = LIMITS): GitStart {
       bytes,
       secrets,
       identity,
-      message: `${kept.length} ${kept.length === 1 ? 'file' : 'files'} saved as the first version.`,
+      message: `${kept.length} ${kept.length === 1 ? 'file' : 'files'} added in the initial commit.`,
     };
   } catch (e) {
     undo();
     return {
       ...base,
       ignore_written: false,
-      message: `Git could not save the first version: ${said(e)}. Nothing was changed.`,
+      message: `Git couldn’t create the initial commit. ${said(e)}. Nothing was changed.`,
     };
   }
 }

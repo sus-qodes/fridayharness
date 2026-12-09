@@ -406,7 +406,7 @@ describe('an agent that ends, or does not start, without anyone asking (2026-11-
     expect(failed()).toHaveLength(1);
     expect(failed()[0]).toMatchObject({ agent_key: 'codex-7', host: 'codex' });
     expect(failed()[0]?.message.length).toBeGreaterThan(5);
-    expect(failed()[0]?.message).toContain('not installed (test)');
+    expect(failed()[0]?.message).toContain('Codex can’t be started here. Not installed (test).');
     // Nothing was started for it.
     expect((await processes(again)).processes.filter((p) => p.status !== 'exited')).toEqual([]);
   }, 60_000);
@@ -600,7 +600,7 @@ describe('a worker Friday starts by itself', () => {
     const b = await boardOf(td, taskId);
     expect(b).toMatchObject({ status: 'READY', code: 'worker_blocked' });
     expect(b.why).toBe(
-      "Friday has no tool it may start for this: Claude Code, Codex and Antigravity are turned off in Friday's setup on this computer. Turn one on in Friday's setup and the task starts by itself.",
+      'Friday has no agent it can start for this task. Claude Code, Codex and Antigravity are turned off in Friday’s setup on this computer. Turn one on in Friday’s setup and the task starts by itself.',
     );
     expect(started).toEqual([]);
     // Its conversation does not say "working": nothing of it is at work, and nothing will be by itself.
@@ -628,13 +628,13 @@ describe('a worker Friday starts by itself', () => {
     const taskId = await ask(td, 'Where are the tests?');
     const direct = await ensure(td, taskId, 'codex');
     expect(direct).toMatchObject({ started: false, agent_key: null, blocked: { code: 'setup_disabled' } });
-    expect(direct.blocked?.text).toContain("Codex is turned off in Friday's setup on this computer. Turn it on again");
+    expect(direct.blocked?.text).toContain('Codex is turned off in Friday’s setup on this computer. Turn it on again');
     // By itself: routing names no host Friday may start, and the task says why instead of sending
     // the person to Agents.
     await until(async () => (await ensure(td, taskId)).blocked?.code === 'no_route');
     const b = await boardOf(td, taskId);
     expect(b).toMatchObject({ status: 'READY', code: 'worker_blocked' });
-    expect(b.why).toContain("Codex is turned off in Friday's setup on this computer");
+    expect(b.why).toContain('Codex is turned off in Friday’s setup on this computer');
     expect(b.why).not.toMatch(/Agents/);
     expect(assess(td, 'codex').dispatchable).toBe(false);
     await pause(500);
@@ -885,7 +885,7 @@ describe('a worker Friday starts by itself', () => {
     const r = await ensure(td, taskId, 'codex');
     expect(r.blocked?.text).toContain('Codex stopped right after Friday started it, 3 times in a row');
     expect(r.blocked?.text).toContain('not signed in (scripted)');
-    expect(r.blocked?.text).toContain('Friday tries it again at');
+    expect(r.blocked?.text).toContain('Friday retries it at');
     // Routing no longer names it, and the task says why.
     await until(async () => !assess(td, 'codex').dispatchable);
     await until(async () => (await ensure(td, taskId)).blocked?.code === 'no_route');
@@ -893,7 +893,7 @@ describe('a worker Friday starts by itself', () => {
     expect(b).toMatchObject({ status: 'READY', code: 'worker_blocked' });
     expect(b.why).toContain('Codex stopped each time Friday started it');
     // Opening Codex does not start the task before Friday tries it again: the time is said instead.
-    expect(b.why).toContain('Friday tries Codex again at');
+    expect(b.why).toContain('Friday retries Codex at');
     expect(b.why).not.toMatch(/Open Codex[^.]*and the task starts by itself/);
     await pause(700);
     expect(started).toHaveLength(3);
@@ -1027,7 +1027,7 @@ describe('a worker Friday starts by itself', () => {
     const two = await ask(td, 'Second question?');
     const r = await ensure(td, two, 'codex');
     expect(r).toMatchObject({ started: false, blocked: { code: 'start_failed' } });
-    expect(r.blocked?.text).toContain('Friday tries it again at');
+    expect(r.blocked?.text).toContain('Friday retries it at');
     expect(['start_failed', 'no_route']).toContain((await ensure(td, two)).blocked?.code);
     await pause(1500);
     expect(started).toHaveLength(4);
@@ -1049,7 +1049,7 @@ describe('a worker Friday starts by itself', () => {
     await until(async () => observed<Ended>(td, 'agent.process_exited').length > 0, 20_000);
     const [end] = observed<Ended>(td, 'agent.process_exited');
     expect(end).toMatchObject({ agent_key: 'codex-7', requested: false, restarting: false, by_friday: false });
-    expect(end?.gave_up).toContain('codex-7 held a task when it stopped, and Friday does not start it again by itself');
+    expect(end?.gave_up).toContain('codex-7 held a task when it stopped, and Friday doesn’t start it again by itself');
     expect(end?.gave_up).toContain('Codex is signed in with an API key, which is charged per use');
     expect(td.daemon.workers.noteFor(taskId)).toMatchObject({ code: 'worker_blocked' });
     await pause(1200);
@@ -1080,7 +1080,7 @@ describe('a worker Friday starts by itself', () => {
     // The first look failed: nothing says a tool is missing, and nothing is recorded for routing.
     const first = await ensure(td, taskId, 'codex');
     expect(first).toMatchObject({ started: false, blocked: { code: 'not_checked' } });
-    expect(first.blocked?.text).toContain('Friday could not check which tools are on this computer just now');
+    expect(first.blocked?.text).toContain('Friday couldn’t check which agents are on this computer just now');
     expect(first.blocked?.text).not.toContain('was not found');
     expect(looks).toBe(1);
     expect(observed(td, 'readiness.recorded')).toEqual([]);
@@ -1109,7 +1109,7 @@ describe('a worker Friday starts by itself', () => {
       observed<{ agent_key: string; message: string; code?: string }>(again, 'agent.autostart_failed');
     await until(async () => failed().length > 0);
     expect(failed()[0]).toMatchObject({ agent_key: 'codex-7', code: 'setup_disabled' });
-    expect(failed()[0]?.message).toContain("Codex is turned off in Friday's setup on this computer");
+    expect(failed()[0]?.message).toContain('Codex is turned off in Friday’s setup on this computer');
     // It says where to turn it on, not to start it from Agents (which would run the tool turned off).
     expect(failed()[0]?.message).toContain('Turn it on there');
     expect(failed()[0]?.message).not.toMatch(/Agents/);
@@ -1124,19 +1124,19 @@ describe('a worker Friday starts by itself', () => {
     const direct = await ensure(td, taskId, 'codex');
     expect(direct).toMatchObject({ started: false, agent_key: null, blocked: { code: 'not_signed_in' } });
     expect(direct.blocked?.text).toContain(
-      'Codex is not signed in on this computer. Sign in to Codex and the task starts by itself',
+      'Codex isn’t signed in on this computer. Sign in to Codex and the task starts by itself',
     );
     // Routing does not name it either: no preview and no fallback on quota shows a tool that cannot work.
     await until(async () => (await ensure(td, taskId)).blocked?.code === 'no_route');
-    expect((await ensure(td, taskId)).blocked?.text).toContain('Codex is not signed in on this computer');
+    expect((await ensure(td, taskId)).blocked?.text).toContain('Codex isn’t signed in on this computer');
     expect(assess(td, 'codex').dispatchable).toBe(false);
-    expect(assess(td, 'codex').reason).toContain('Codex is not signed in on this computer');
+    expect(assess(td, 'codex').reason).toContain('Codex isn’t signed in on this computer');
     expect(td.daemon.routing.explain(taskId).blocked).toBe(true);
     const b = await boardOf(td, taskId);
     expect(b).toMatchObject({ status: 'READY', code: 'worker_blocked' });
     // Each reason once, the tools that share one named together, and every sentence ended.
     expect(b.why).toBe(
-      'Friday has no tool it may start for this. Claude Code and Antigravity were not found on this computer. Codex is not signed in on this computer. Install Claude Code or Antigravity and sign in to it, or sign in to Codex, and the task starts by itself.',
+      'Friday has no agent it can start for this task. Claude Code and Antigravity were not found on this computer. Codex isn’t signed in on this computer. Install Claude Code or Antigravity and sign in to it, or sign in to Codex, and the task starts by itself.',
     );
     await pause(500);
     expect(started).toEqual([]);
@@ -1175,7 +1175,7 @@ describe('a worker Friday starts by itself', () => {
     const taskId = await ask(td, 'Where are the tests?');
     const direct = await ensure(td, taskId, 'antigravity');
     expect(direct).toMatchObject({ started: false, agent_key: null, blocked: { code: 'sign_in_unverified' } });
-    expect(direct.blocked?.text).toContain('Friday could not see that Antigravity is signed in on this computer');
+    expect(direct.blocked?.text).toContain('Friday couldn’t confirm that Antigravity is signed in on this computer');
     expect(assess(td, 'antigravity').dispatchable).toBe(false);
     expect(started).toEqual([]);
     // "Check again" sees it signed in: it may be started now.
@@ -1218,8 +1218,8 @@ describe('a worker Friday starts by itself', () => {
     expect(first.started).toEqual([]);
     const waits = await boardOf(td, leftover);
     expect(waits).toMatchObject({ status: 'READY', code: 'worker_blocked' });
-    expect(waits.why).toContain('left from before Friday started workers by itself');
-    expect(waits.why).toContain('Give it to an agent');
+    expect(waits.why).toContain('left from before Friday started agents by itself');
+    expect(waits.why).toContain('Assign it to an agent');
     // A new request gets its one worker, and that worker is not given the old task first.
     const fresh = await ask(td, 'Where are the tests?');
     await runs(td, fresh);

@@ -79,7 +79,7 @@ describe('toasts (plan §7.1)', () => {
   it('closes from its button', () => {
     host.show({ kind: 'warn', text: 'Careful', timeoutMs: 0 });
     const close = host.el.querySelector<HTMLButtonElement>('.sh-toast-close');
-    expect(close?.getAttribute('aria-label')).toBe('Dismiss this message');
+    expect(close?.getAttribute('aria-label')).toBe('Dismiss notification');
     expect(close?.type).toBe('button');
     close?.click();
     expect(host.count()).toBe(0);

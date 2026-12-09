@@ -1,7 +1,7 @@
 /**
  * The project menu (2026-11-18): the project's name in the header opens it. It lists the projects
- * opened lately, newest first, with what each is doing ("open now", "Friday running", "folder not
- * found"), and "Open another folder…". Choosing one switches to it in this window. Before, the name
+ * opened lately, newest first, with what each is doing ("Open", "Running", "Folder not
+ * found"), and "Open another project…". Choosing one switches to it in this window. Before, the name
  * only opened the folder picker, and the switch looked like the app restarting.
  *
  * A small list of buttons under the name: arrows move between them, `Esc` closes and gives focus
@@ -20,9 +20,9 @@ export interface ProjectMenu extends Component {
 
 /** What a project of the list is doing, in a word or two; null for one that is simply there. */
 export function projectState(p: RecentProject): string | null {
-  if (p.current) return 'open now';
-  if (p.missing) return 'folder not found';
-  if (p.running) return 'Friday running';
+  if (p.current) return 'Open';
+  if (p.missing) return 'Folder not found';
+  if (p.running) return 'Running';
   return null;
 }
 
@@ -56,10 +56,10 @@ export function mountProjectMenu(ctx: AppContext, shell: DesktopCommands, trigge
 
   const another = () =>
     button(
-      'Open another folder…',
+      'Open another project…',
       () => {
         close(false);
-        void ctx.act('Open another project', () => shell.openProject());
+        void ctx.act('Couldn’t open another project', () => shell.openProject());
       },
       { class: 'sh-menu-item', role: 'menuitem', dataset: { item: 'another' } },
     );
@@ -76,7 +76,7 @@ export function mountProjectMenu(ctx: AppContext, shell: DesktopCommands, trigge
           close(false);
           if (p.current) return;
           ctx.toast({ kind: 'info', text: `Opening ${truncate(visible(p.name), 60)} in this window…` });
-          void ctx.act('Open the project', () => shell.openRecent?.(p.root) ?? shell.openProject());
+          void ctx.act('Couldn’t open the project', () => shell.openRecent?.(p.root) ?? shell.openProject());
         },
         {
           class: ['sh-menu-item', 'sh-pm-item', p.current && 'sh-pm-current'],
@@ -89,8 +89,8 @@ export function mountProjectMenu(ctx: AppContext, shell: DesktopCommands, trigge
     });
     replace(
       list,
-      projects === null && !failed ? h('div', { class: 'sh-pm-note muted' }, 'Reading your projects…') : null,
-      failed ? h('div', { class: 'sh-pm-note muted' }, 'Your recent projects could not be read.') : null,
+      projects === null && !failed ? h('div', { class: 'sh-pm-note muted' }, 'Loading recent projects…') : null,
+      failed ? h('div', { class: 'sh-pm-note muted' }, 'Couldn’t load recent projects.') : null,
       ...rows,
       rows.length ? h('div', { class: 'sh-pm-sep', role: 'separator' }) : null,
       another(),

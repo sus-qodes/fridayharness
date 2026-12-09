@@ -60,7 +60,7 @@ describe('the task diff', () => {
     writeFileSync(path.join(dir, 'mine.txt'), 'the person was here\n');
     const d = await td.operator.get<TaskDiff>(td.operator.projectPath(`/tasks/${task.task_id}/diff?stat=1`));
     expect(d.files.map((f) => f.path)).toEqual(['eslint.config.js']);
-    expect(d.notes.join(' ')).toMatch(/3 other change\(s\) in the project folder are not this task's/);
+    expect(d.notes.join(' ')).toMatch(/3 other change\(s\) in the project folder aren’t this task’s/);
   });
 
   it('never reads through a link in any component, and never shows protected files', async () => {

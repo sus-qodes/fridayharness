@@ -139,7 +139,7 @@ describe('the static role registry', () => {
       expect(ag, role).toHaveLength(1);
       expect(definition.candidates.at(-1), role).toMatchObject({
         harness: 'antigravity',
-        // "Antigravity's own choice" (2026-12-03): Google renames Antigravity's models.
+        // 'Antigravity default' (2026-12-03): Google renames Antigravity's models.
         model: 'antigravity-default',
         rank: definition.candidates.length,
         declared_dispatchable: true,

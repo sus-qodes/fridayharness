@@ -80,10 +80,10 @@ describe('the Settings Hub, Planner', () => {
     const budget = el.querySelector('input[type="number"]:not(.pn-qs-budget)') as HTMLInputElement;
     type(budget, '7');
     expect(el.textContent).toContain('friday brain allow-remote --budget 7');
-    buttonBy(el, 'Store the key…').click();
+    buttonBy(el, 'Store key…').click();
     await flush();
     expect(shell.storeKey).toHaveBeenCalledWith('anthropic');
-    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'The key is stored' });
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Key stored' });
     buttonBy(el, 'Allow spending up to $7.00 a day…').click();
     await flush();
     // Anthropic is the provider the shell approves when none is named.
@@ -96,7 +96,7 @@ describe('the Settings Hub, Planner', () => {
   it('offers a planner on this machine no key, no spending and no budget', () => {
     const { ctx } = desktopContext({ provider: 'local', model: 'qwen2.5:7b', remote: false, key: 'not needed' });
     const hub = hubAt(ctx, 'planner');
-    expect(() => buttonBy(hub.el, 'Store the key…')).toThrow();
+    expect(() => buttonBy(hub.el, 'Store key…')).toThrow();
     expect(hub.el.querySelector('input[type="number"]:not(.pn-qs-budget)')).toBeNull();
     expect(hub.el.textContent).toContain('friday doctor');
     expect(hub.el.textContent).not.toContain('Allow spending');
@@ -110,7 +110,7 @@ describe('the Settings Hub, Planner', () => {
     const { ctx } = desktopContext({ choice: wanted, claude_code: found });
     const hub = hubAt(ctx, 'planner');
     expect(hub.el.textContent).toContain('Plan with your Claude Code sign-in');
-    expect(hub.el.textContent).not.toContain('Store the key…');
+    expect(hub.el.textContent).not.toContain('Store key…');
     expect(hub.el.textContent).not.toContain('friday secrets set anthropic');
     hub.destroy();
     // Running through it: the switch stays, where a person turns it off again.
@@ -123,7 +123,7 @@ describe('the Settings Hub, Planner', () => {
     });
     const ready = hubAt(on.ctx, 'planner');
     expect(ready.el.textContent).toContain('Friday plans through Claude Code.');
-    expect(ready.el.textContent).toContain('I’ll write plans myself instead');
+    expect(ready.el.textContent).toContain('Turn off planning');
     ready.destroy();
   });
 
@@ -172,11 +172,11 @@ describe('the Settings Hub, Planner', () => {
   it("follows the planner's state: once it can plan, the steps go", () => {
     const { ctx } = desktopContext();
     const hub = hubAt(ctx, 'planner');
-    expect(hub.el.textContent).toContain('Store the key…');
+    expect(hub.el.textContent).toContain('Store key…');
     const board = ctx.store.select('board');
     ctx.store.setState({ board: board && { ...board, brain: brain({ key: 'stored', planner_available: true }) } });
-    expect(hub.el.textContent).not.toContain('Store the key…');
-    expect(hub.el.textContent).toContain('ready');
+    expect(hub.el.textContent).not.toContain('Store key…');
+    expect(hub.el.textContent).toContain('Ready');
     hub.destroy();
   });
 });
@@ -200,15 +200,15 @@ describe('the Settings Hub, Desktop', () => {
     );
     const hub = hubAt(ctx, 'desktop');
     await flush();
-    expect(hub.el.textContent).toContain('Show the Studio');
-    expect(hub.el.textContent).toContain('Not active: in use');
-    expect(hub.el.textContent).not.toContain('Not active: registered');
-    const keys = hub.el.querySelector('input[aria-label="Keys for: Show the Studio"]') as HTMLInputElement;
+    expect(hub.el.textContent).toContain('Show Friday');
+    expect(hub.el.textContent).toContain('Not active. In use.');
+    expect(hub.el.textContent).not.toContain('Not active. Registered.');
+    const keys = hub.el.querySelector('input[aria-label="Keys for: Show Friday"]') as HTMLInputElement;
     type(keys, 'Ctrl+Alt+Shift+B');
     buttonBy(hub.el, 'Set').click();
     await flush();
     expect(setShortcut).toHaveBeenCalledWith('studio', 'Ctrl+Alt+Shift+B');
-    expect(hub.el.textContent).toContain('Not active: skipped. the keyboard layout types a letter');
+    expect(hub.el.textContent).toContain('Not active. Skipped. The keyboard layout types a letter.');
     hub.destroy();
   });
 
@@ -233,7 +233,7 @@ describe('the Settings Hub, Desktop', () => {
     box.dispatchEvent(new Event('change'));
     await flush();
     expect(box.checked).toBe(true);
-    expect(ctx.toasts.at(-1)?.text).toBe('Friday starts when you sign in to Windows');
+    expect(ctx.toasts.at(-1)?.text).toBe('Friday starts when you sign in to Windows.');
     answer = new Error('refused');
     box.checked = false;
     box.dispatchEvent(new Event('change'));
@@ -253,7 +253,7 @@ describe('the Settings Hub, Desktop', () => {
     );
     const hub = hubAt(ctx, 'desktop');
     await flush();
-    expect(hub.el.textContent).toContain('The desktop app did not say whether it starts when you sign in.');
+    expect(hub.el.textContent).toContain('The desktop app didn’t report whether it starts when you sign in.');
     hub.destroy();
   });
 });
@@ -274,11 +274,11 @@ describe('the Settings Hub, Policy and Friday', () => {
     ctx.confirmAnswer = true;
     const hub = hubAt(ctx, 'policy');
     await flush();
-    buttonBy(hub.el, 'Trust this list').click();
+    buttonBy(hub.el, 'Allow all settings').click();
     await flush();
     expect(ctx.confirms.at(-1)?.body).toEqual([
-      'Agents may push to a remote without asking (autonomy.git.push: manual → auto, .friday/policy.yaml)',
-      expect.stringContaining('records trust in exactly this'),
+      'Agents can push to a remote without asking (autonomy.git.push: manual → auto, .friday/policy.yaml)',
+      expect.stringContaining('Friday allows exactly this'),
     ]);
     // A daemon that names no setting by itself is asked for the whole list, as it always was.
     expect(ctx.transport.to('POST', '/policy/trust').map((c) => c.body)).toEqual([
@@ -324,25 +324,25 @@ describe('the Settings Hub, Policy and Friday', () => {
     ctx.confirmAnswer = true;
     const hub = hubAt(ctx, 'policy');
     await flush();
-    expect(hub.el.textContent).toContain('2 of 3 wait for your trust');
+    expect(hub.el.textContent).toContain('2 of 3 waiting to be allowed');
     // The rows of what the project's files ask for (each names the file it is set in).
     const asked = (root: Element) =>
       [...root.querySelectorAll('.pn-list .pn-item')].filter((li) => li.querySelector('.pn-loosening-source'));
     const rows = asked(hub.el);
     expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toContain('in force');
+    expect(rows[0]?.textContent).toContain('Allowed');
     expect(rows[0]?.querySelector('button')).toBeNull();
     // One click, one setting: the question names it alone, and only its id is sent.
     const trustButton = rows[1]?.querySelector('button');
     if (!trustButton) throw new Error('Expected a trust button for the second setting');
     trustButton.click();
     await flush();
-    expect(ctx.confirms.at(-1)?.title).toBe('Trust this setting on this computer?');
+    expect(ctx.confirms.at(-1)?.title).toBe('Allow this setting on this computer?');
     expect(ctx.confirms.at(-1)?.body).toHaveLength(2);
     expect(String(ctx.confirms.at(-1)?.body?.[0])).toContain('landing.mode');
     expect(ctx.transport.to('POST', '/policy/trust').map((c) => c.body)).toEqual([{ items: ['id_land'] }]);
     await flush();
-    expect(hub.el.textContent).toContain('1 of 3 wait for your trust');
+    expect(hub.el.textContent).toContain('1 of 3 waiting to be allowed');
     hub.destroy();
 
     // On the desktop the shell asks, in its own window: the page asks nothing first.
@@ -361,11 +361,11 @@ describe('the Settings Hub, Policy and Friday', () => {
     const ctx = makeContext();
     ctx.confirmAnswer = false;
     const hub = hubAt(ctx, 'friday');
-    expect(hub.el.textContent).toContain('Task folders in use: 0');
+    expect(hub.el.textContent).toContain('Worktrees in use: 0');
     buttonBy(hub.el, 'Stop Friday').click();
     await flush();
     expect(ctx.confirms.at(-1)?.body).toContain(
-      'The work in the task folders is kept. Start Friday again from its shortcut or the desktop app.',
+      'The changes in the worktrees are kept. Start Friday again from its shortcut or the desktop app.',
     );
     const board = ctx.store.select('board');
     ctx.store.setState({
@@ -374,7 +374,7 @@ describe('the Settings Hub, Policy and Friday', () => {
         runs: { r1: makeRun({ run_id: 'r1', status: 'ACTIVE', workspace: 'ready', execution_root: 'C:/wt/a' }) },
       },
     });
-    expect(hub.el.textContent).toContain('Task folders in use: 1');
+    expect(hub.el.textContent).toContain('Worktrees in use: 1');
     hub.destroy();
   });
 });
@@ -403,7 +403,7 @@ describe('the Settings Hub, what was added on 2026-11-17', () => {
     const hub = hubAt(ctx, 'checks');
     await flush();
     expect(hub.el.querySelector('[data-setup="checks"]')?.textContent).toContain('npm run test');
-    expect(hub.el.querySelector('[data-setup="verify"]')?.textContent).toContain('Check the work automatically');
+    expect(hub.el.querySelector('[data-setup="verify"]')?.textContent).toContain('Run checks automatically');
     // The switch moved here from the page of permissions.
     ctx.store.patch('ui', { settingsTab: 'policy' });
     await flush();
@@ -411,7 +411,7 @@ describe('the Settings Hub, what was added on 2026-11-17', () => {
     expect(hub.el.querySelector('[data-setup="permissions"]')?.textContent).toContain(
       'What agents may do without asking',
     );
-    expect(hub.el.textContent).toContain('What this computer trusts');
+    expect(hub.el.textContent).toContain('Allowed project settings');
     hub.destroy();
   });
 
@@ -429,7 +429,7 @@ describe('the Settings Hub, what was added on 2026-11-17', () => {
     });
     const hub = hubAt(ctx, 'planner');
     expect(hub.el.querySelector('[data-setup="spending"]')?.textContent).toContain('Up to $3.00 a day');
-    expect(hub.el.querySelector('[data-setup="auto-approve"]')?.textContent).toContain('Start plans without asking me');
+    expect(hub.el.querySelector('[data-setup="auto-approve"]')?.textContent).toContain('Auto-approve plans');
     hub.destroy();
     // Not allowed here yet: the steps that allow it are shown, and no card to change a limit.
     const before = desktopContext({
@@ -446,11 +446,11 @@ describe('the Settings Hub, what was added on 2026-11-17', () => {
     const { ctx } = desktopContext({ allow_remote: false }, { restart });
     const hub = hubAt(ctx, 'planner');
     ctx.confirmAnswer = false;
-    buttonBy(hub.el, 'Allow it for this project').click();
+    buttonBy(hub.el, 'Allow for this project').click();
     await flush();
     expect(ctx.transport.to('POST', '/config/settings')).toHaveLength(0);
     ctx.confirmAnswer = true;
-    buttonBy(hub.el, 'Allow it for this project').click();
+    buttonBy(hub.el, 'Allow for this project').click();
     await flush();
     expect([ctx.confirms.at(-1)?.body].flat().join(' ')).toContain('which your team shares');
     expect(ctx.transport.to('POST', '/config/settings').map((c) => c.body)).toEqual([
@@ -461,7 +461,7 @@ describe('the Settings Hub, what was added on 2026-11-17', () => {
     // A project that allows it already is not asked.
     const allowed = desktopContext({ allow_remote: true });
     const hub2 = hubAt(allowed.ctx, 'planner');
-    expect(buttonBy(hub2.el, 'Allow it for this project').hidden).toBe(true);
+    expect(buttonBy(hub2.el, 'Allow for this project').hidden).toBe(true);
     hub2.destroy();
   });
 });
@@ -491,7 +491,7 @@ describe("the Settings Hub, Friday's brain and the workers (2026-12-05)", () => 
     const ctx = withBrain({ model: 'openai/gpt-6.1-sol', provider: 'codex' });
     const hub = hubAt(ctx, 'planner');
     await flush();
-    buttonBy(hub.el, 'Use recommended brain').click();
+    buttonBy(hub.el, 'Use recommended model').click();
     await flush();
     expect(ctx.transport.to('POST', '/brain/choice').map((c) => c.body)).toEqual([
       { choice: { model: 'openai/gpt-6.1-sol', provider: 'codex' } },
@@ -505,28 +505,28 @@ describe("the Settings Hub, Friday's brain and the workers (2026-12-05)", () => 
       const hub = hubAt(ctx, 'planner');
       await flush();
       const labels = [...hub.el.querySelectorAll('button')].map((b) => b.textContent);
-      expect(labels).toContain('Save brain choice');
-      expect(labels).not.toContain('Use recommended brain');
+      expect(labels).toContain('Save planning model');
+      expect(labels).not.toContain('Use recommended model');
       hub.destroy();
     }
   });
 
-  it('names the card of what runs each kind of task "Worker routing"', () => {
+  it('names the card of what runs each type of task "Worker routing"', () => {
     const hub = hubAt(makeContext(), 'routing');
     const titles = [...hub.el.querySelectorAll('.hub-card-title')].map((t) => t.textContent);
-    expect(titles).toContain('Worker routing');
+    expect(titles).toContain('Models and agents');
     hub.destroy();
   });
 });
 
 describe('the Settings Hub, the way back to a dialog (2026-12-05)', () => {
-  const back = { modal: { kind: 'start-agent' as const }, label: 'Back to Start an agent' };
+  const back = { modal: { kind: 'start-agent' as const }, label: 'Back to Start agent' };
 
   it('goes back over the view Settings was opened from: the Chat stays the Chat', () => {
     const ctx = makeContext();
     ctx.store.patch('ui', { activeView: 'settings', workView: 'chat', settingsBack: back });
     const hub = hubAt(ctx, 'look');
-    buttonBy(hub.el, 'Back to Start an agent').click();
+    buttonBy(hub.el, 'Back to Start agent').click();
     expect(ctx.store.select('ui')).toMatchObject({
       activeView: 'chat',
       settingsBack: null,
@@ -540,7 +540,7 @@ describe('the Settings Hub, the way back to a dialog (2026-12-05)', () => {
       const ctx = makeContext();
       ctx.store.patch('ui', { activeView: 'settings', settingsBack: back, ...(workView ? { workView } : {}) });
       const hub = hubAt(ctx, 'look');
-      buttonBy(hub.el, 'Back to Start an agent').click();
+      buttonBy(hub.el, 'Back to Start agent').click();
       expect(ctx.store.select('ui').activeView).toBe('canvas');
       hub.destroy();
     }
@@ -598,7 +598,7 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
       effort: 'low',
       effort_host_controlled: false,
       reason: 'Highest docs ranking among ready connections.',
-      fallback: { kind: 'none', reason: 'Only Codex can run this kind of task now.' },
+      fallback: { kind: 'none', reason: 'Only Codex can run this type of task now.' },
       fallback_options: [],
       personal: null,
     },
@@ -613,7 +613,7 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
   };
   const routingCard = (el: HTMLElement) =>
     [...el.querySelectorAll<HTMLElement>('.hub-card')].find(
-      (card) => card.querySelector('.hub-card-title')?.textContent === 'Worker routing',
+      (card) => card.querySelector('.hub-card-title')?.textContent === 'Models and agents',
     ) as HTMLElement;
   const rows = (section: Element | undefined) =>
     [...(section?.querySelectorAll('.pn-worker-pair > div') ?? [])].map((row) =>
@@ -624,7 +624,7 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
     return section.querySelector(`#${l?.getAttribute('for')}`) as HTMLSelectElement;
   };
 
-  it('shows the pair of each kind of task: primary, and Fallback on quota with model, connection and effort', async () => {
+  it('shows the pair of each type of task: primary, and Fallback on quota with model, connection and effort', async () => {
     const ctx = makeContext({ answers: { 'GET /routing/preferences': { workers }, 'GET /models': catalog } });
     const hub = hubAt(ctx, 'routing');
     await flush();
@@ -634,17 +634,17 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
     expect(frontend?.querySelector('h4')?.textContent).toBe('Frontend');
     expect(rows(frontend)).toEqual([
       ['Primary', 'GPT-6.1 Sol · Codex · medium effort'],
-      ['Fallback on quota', 'Claude Sonnet 5.5 · Claude Code · high effort'],
+      ['Fallback model', 'Claude Sonnet 5.5 · Claude Code · high effort'],
     ]);
     // "Set in editor" where the tool controls the effort, and "Charged per use" as a chip.
-    expect(rows(review)[0]).toEqual(['Primary', 'GPT-6.1 Sol · Cursor CLI · effort: Set in editor']);
+    expect(rows(review)[0]).toEqual(['Primary', 'GPT-6.1 Sol · Cursor CLI · effort set in editor']);
     expect(review?.querySelector('.pn-worker-fallback .pn-charged')?.textContent).toBe('Charged per use');
     expect(frontend?.querySelector('.pn-charged')).toBeNull();
     // "No fallback available" comes with its reason.
     expect(rows(docs)[1]).toEqual([
-      'Fallback on quota',
+      'Fallback model',
       'No fallback available',
-      'Only Codex can run this kind of task now.',
+      'Only Codex can run this type of task now.',
     ]);
     hub.destroy();
   });
@@ -661,9 +661,9 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
     const hub = hubAt(ctx, 'routing');
     await flush();
     const frontend = routingCard(hub.el).querySelector('.pn-worker-preference') as HTMLElement;
-    const fallback = select(frontend, 'Fallback on quota');
+    const fallback = select(frontend, 'Fallback model');
     expect([...fallback.options].map((o) => o.textContent)).toEqual([
-      'Automatic',
+      'Auto',
       'Wait for primary',
       'Claude Sonnet 5.5 · Claude Code',
       'Claude Opus 5.5 · Anthropic API · Charged per use',
@@ -676,10 +676,10 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
       { role: 'frontend', preference: { model: null, effort: null, fallback: { mode: 'wait' } } },
     ]);
     expect(rows(routingCard(hub.el).querySelector('.pn-worker-preference') ?? undefined)[1]).toEqual([
-      'Fallback on quota',
+      'Fallback model',
       'Wait for primary',
     ]);
-    expect(ctx.toasts.map((t) => [t.kind, t.text])).toEqual([['success', 'Worker preference saved']]);
+    expect(ctx.toasts.map((t) => [t.kind, t.text])).toEqual([['success', 'Preference saved']]);
     hub.destroy();
   });
 
@@ -701,7 +701,7 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
     const hub = hubAt(ctx, 'routing');
     await flush();
     const frontend = routingCard(hub.el).querySelector('.pn-worker-preference') as HTMLElement;
-    const fallback = select(frontend, 'Fallback on quota');
+    const fallback = select(frontend, 'Fallback model');
     fallback.value = 'route:claude-sonnet-5-5@claude-code';
     fallback.dispatchEvent(new Event('change', { bubbles: true }));
     buttonBy(frontend, 'Save preference').click();
@@ -709,7 +709,7 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
     const alert = frontend.querySelector<HTMLElement>('[role="alert"].pn-worker-error');
     expect(alert?.hidden).toBe(false);
     expect(alert?.textContent).toBe(
-      'Claude Sonnet 5.5 through Claude Code cannot be the fallback: it uses the same quota as the primary. (COS-1001)',
+      'Claude Sonnet 5.5 through Claude Code cannot be the fallback: it uses the same quota as the primary (COS-1001)',
     );
     // Said where the choice was made, not in a toast that leaves; the card is as the person left it.
     expect(ctx.toasts).toEqual([]);
@@ -728,7 +728,7 @@ describe('the Settings Hub, Worker routing (2026-12-05)', () => {
     });
     const hub = hubAt(ctx, 'routing');
     await flush();
-    expect(routingCard(hub.el).textContent).toContain('Worker recommendations could not be loaded.');
+    expect(routingCard(hub.el).textContent).toContain('Friday couldn’t load the recommendations.');
     hub.destroy();
   });
 });

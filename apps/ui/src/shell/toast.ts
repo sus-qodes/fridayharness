@@ -51,7 +51,7 @@ export function createToastHost(): ToastHost {
   const el = h('div', {
     class: 'sh-toasts',
     role: 'status',
-    aria: { live: 'polite', relevant: 'additions', label: 'Messages' },
+    aria: { live: 'polite', relevant: 'additions', label: 'Notifications' },
   });
   const shown: Shown[] = [];
 
@@ -106,7 +106,7 @@ export function createToastHost(): ToastHost {
     for (const old of shown.filter((x) => x.said === `${t.kind}|${text}|${detail}`)) remove(old);
     const close = button(icon('close', 14), () => remove(s), {
       class: 'btn btn-ghost btn-icon sh-toast-close',
-      ariaLabel: 'Dismiss this message',
+      ariaLabel: 'Dismiss notification',
     });
     item.append(close);
     // Reading or reaching for a toast keeps it; it leaves a moment after the pointer and focus do.

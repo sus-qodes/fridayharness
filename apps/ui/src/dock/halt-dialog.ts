@@ -18,24 +18,24 @@ export const HALT_REASON_MAX = 500;
 let dialogs = 0;
 
 export const HALT_DOES = [
-  'Pauses Friday: nothing new is assigned, delivered or started, and every change an agent tries is refused until you resume.',
-  "Preserves each running attempt's work under refs/friday/preserved/… before it stops the attempt.",
-  'Puts each of those tasks back to Ready, so it starts again after you resume, in the same folder.',
-  'Sends the stop to the agents Friday started; each stops when its adapter takes the stop.',
+  'Pauses Friday. Nothing new is assigned, delivered or started, and every change an agent attempts is denied until you resume.',
+  'Preserves each running attempt’s changes under refs/friday/preserved/… before it stops the attempt.',
+  'Returns each of those tasks to Queued, so it starts again after you resume, in the same worktree.',
+  'Sends a stop request to the agents Friday started. Each one stops when its adapter accepts the request.',
   'Stops running operations.',
 ];
 
 export const HALT_DOES_NOT = [
-  'Stop agents you opened yourself (Claude Code in VS Code, Antigravity): they keep running, but cannot change anything while Friday is paused.',
-  'Cancel any task, remove any task folder, or interrupt a verification.',
+  'Stop agents you opened yourself (Claude Code in VS Code, Antigravity). They keep running, but can’t change anything while Friday is paused.',
+  'Cancel any task, delete any worktree, or interrupt running checks.',
 ];
 
 /** How one stopped attempt is described. */
 export function stopLabel(t: Pick<ControlTaskStop, 'host' | 'stop'>): string {
   if (t.stop === 'sent') return 'stop sent';
-  if (t.stop === 'not_possible') return 'cannot be stopped (held by the pause)';
-  if (t.host === 'none') return 'released (no agent was running it)';
-  return 'released';
+  if (t.stop === 'not_possible') return 'can’t be stopped (held by the pause)';
+  if (t.host === 'none') return 'unassigned (no agent was running it)';
+  return 'unassigned';
 }
 
 export const HOST_LABEL: Record<ControlTaskStop['host'], string> = {
@@ -67,12 +67,12 @@ export function haltSummary(result: ControlResult, board: UiSnapshot | null): Ha
   const groups = [...byKey.values()].sort((a, b) => order.indexOf(a.host) - order.indexOf(b.host));
   const summaries = new Map((board?.tasks ?? []).map((t) => [t.task_id, t.summary]));
   const notes: string[] = [];
-  if (tasks.length > 0) notes.push('Every task keeps its folder; resume Friday to start them again.');
+  if (tasks.length > 0) notes.push('Every task keeps its worktree. Resume Friday to start them again.');
   if (tasks.some((t) => t.host === 'attached') || attachedSessions(board) > 0) notes.push(ATTACHED_NOTE);
   return {
     heading: result.control?.paused
-      ? `Friday is halted and paused. ${tasks.length ? `${plural(tasks.length, 'task')} released.` : 'No task was running.'}`
-      : 'Halt finished.',
+      ? `Friday is paused. ${tasks.length ? `${plural(tasks.length, 'task')} unassigned.` : 'No task was running.'}`
+      : 'The stop request completed.',
     groups,
     tasks: tasks.map((t) => {
       const summary = summaries.get(t.task_id);
@@ -162,7 +162,7 @@ export function haltDialog(
     type: 'text',
     maxLength: HALT_REASON_MAX,
     autocomplete: 'off',
-    placeholder: 'Why you halt (optional, recorded with the halt)',
+    placeholder: 'Why you’re stopping (optional, recorded with the stop)',
   });
   const announce = h('div', { class: 'visually-hidden', role: 'status', aria: { live: 'polite' } });
   const meter = h(
@@ -181,17 +181,17 @@ export function haltDialog(
       'p',
       { class: 'dk-halt-lead' },
       h('span', { class: 'dk-halt-icon' }, icon('halt', 18)),
-      'Halt stops the work in progress and pauses Friday.',
+      'This stops the tasks in progress and pauses Friday.',
     ),
-    h('div', { class: 'section-title' }, 'What halt does'),
+    h('div', { class: 'section-title' }, 'What this does'),
     list(HALT_DOES, 'does'),
-    h('div', { class: 'section-title' }, 'What halt does not do'),
+    h('div', { class: 'section-title' }, 'What this doesn’t do'),
     list(HALT_DOES_NOT, 'not'),
     h('div', { class: 'field dk-halt-field' }, h('label', { class: 'field-label', for: reasonId }, 'Reason'), reason),
     meter,
   );
   const body = h('div', { class: 'dk-halt-body' }, form);
-  const el = h('div', { class: 'dk-halt', role: 'group', aria: { label: 'Halt Friday' } }, body, actions, announce);
+  const el = h('div', { class: 'dk-halt', role: 'group', aria: { label: 'Stop all agents' } }, body, actions, announce);
 
   function render(): void {
     if (result) return;
@@ -199,7 +199,7 @@ export function haltDialog(
     replace(
       confirmBtn,
       icon('halt', 14),
-      busy ? 'Halting…' : armed ? 'Halt now' : `Halt (ready in ${remaining} s)`,
+      busy ? 'Stopping…' : armed ? 'Stop now' : `Stop (ready in ${remaining} s)`,
       armed && !busy ? h('span', { class: 'kbd' }, 'Enter') : '',
     );
     cancelBtn.disabled = busy;
@@ -214,7 +214,7 @@ export function haltDialog(
     if (remaining <= 0) {
       remaining = 0;
       armed = true;
-      announce.textContent = 'Halt is ready: press Enter to confirm, or Escape to cancel.';
+      announce.textContent = 'Ready. Press Enter to stop all agents, or Escape to cancel.';
     } else {
       timer = setTimeout(tick, 1000);
     }
@@ -231,7 +231,7 @@ export function haltDialog(
     busy = true;
     render();
     const why = reason.value.trim();
-    const r = await ctx.act('Halt Friday', () => ctx.api.halt(why || undefined));
+    const r = await ctx.act('Couldn’t stop all agents', () => ctx.api.halt(why || undefined));
     busy = false;
     if (!r) {
       render();
@@ -246,7 +246,7 @@ export function haltDialog(
     replace(body, renderHaltSummary(haltSummary(r, ctx.store.select('board'))));
     const closeBtn = button('Close', () => close(), { class: 'btn btn-primary dk-halt-close' });
     replace(actions, closeBtn);
-    announce.textContent = 'Friday is halted.';
+    announce.textContent = 'The stop request completed.';
     el.classList.add('dk-halt-done');
     closeBtn.focus();
   }
@@ -284,7 +284,7 @@ export function haltDialog(
     name: 'halt-dialog',
     exclusive: true,
     bindings: [
-      { key: 'Enter', inFields: true, run: (e) => onKey(e, true), description: 'Confirm the halt once armed' },
+      { key: 'Enter', inFields: true, run: (e) => onKey(e, true), description: 'Stop all agents once ready' },
       { key: 'Escape', inFields: true, run: (e) => onKey(e, true), description: 'Cancel' },
     ],
   });
@@ -298,7 +298,7 @@ export function haltDialog(
 
   return {
     el,
-    title: 'Halt Friday',
+    title: 'Stop all agents',
     size: 'md',
     destroy() {
       if (timer) clearTimeout(timer);

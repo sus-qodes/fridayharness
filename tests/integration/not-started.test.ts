@@ -70,7 +70,7 @@ describe('a task that has not started says why', () => {
     expect(await td.daemon.workers.ensureWorker({ taskId: b.wizard.id ?? '' })).toEqual({
       started: false,
       agent_key: null,
-      blocked: { code: 'no_launcher', text: 'this Friday does not start workers by itself' },
+      blocked: { code: 'no_launcher', text: 'this Friday doesn’t start agents by itself' },
     });
 
     // Where workers are started by Friday itself, the task says a worker is on its way, then what
@@ -81,7 +81,7 @@ describe('a task that has not started says why', () => {
       return { started: false, agent_key: null, blocked: null };
     });
     b = await board();
-    expect(b.wizard).toMatchObject({ code: 'worker_starting', why: 'Friday is getting a worker ready for it' });
+    expect(b.wizard).toMatchObject({ code: 'worker_starting', why: 'Friday is starting an agent for it' });
     td.daemon.workers.note(b.wizard.id ?? '', { code: 'worker_starting', text: 'Friday is starting Codex for it' });
     td.daemon.workers.note(b.settings.id ?? '', {
       code: 'worker_blocked',
@@ -144,7 +144,7 @@ describe('a task that has not started says why', () => {
     b = await board();
     expect(b[waiting]).toMatchObject({
       code: 'paused',
-      why: 'Friday is paused: nothing new starts until you resume it',
+      why: 'Friday is paused. Nothing new starts until you resume it.',
     });
     await td.operator.post(td.operator.projectPath('/control/resume'), {});
 
@@ -153,7 +153,7 @@ describe('a task that has not started says why', () => {
     b = await board();
     expect(b[waiting].code).toBe('agent_away');
     expect(b[waiting].why).toBe(
-      'kept for antigravity-1, which is not connected. Open its window again, or give the task to another agent',
+      'kept for antigravity-1, which is not connected. Open its window again, or assign the task to another agent',
     );
     await claude.close();
   }, 90_000);

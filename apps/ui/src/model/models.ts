@@ -57,7 +57,7 @@ const NAMES: readonly (readonly [id: string, name: string])[] = [
   ['gpt-5.6-luna', 'GPT-5.6 Luna'],
   ['gemini-4-argon', 'Gemini 4 Argon'],
   ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
-  [ANTIGRAVITY_OWN_CHOICE, "Antigravity's own choice"],
+  [ANTIGRAVITY_OWN_CHOICE, 'Antigravity default'],
 ];
 const NAME = new Map(NAMES);
 const PLACE = new Map(NAMES.map(([id], i) => [id, i]));
@@ -94,7 +94,7 @@ export function modelHost(m: ModelInfo): string | null {
 
 /** "Claude Sonnet 5.5 (Claude Code)": the model, and the app that runs it. */
 export function modelLabel(m: ModelInfo): string {
-  if (m.id === ANTIGRAVITY_OWN_CHOICE) return 'Antigravity, with its own choice of model';
+  if (m.id === ANTIGRAVITY_OWN_CHOICE) return 'Antigravity (default model)';
   const host = modelHost(m);
   return host ? `${modelName(m.id)} (${hostLabel(host)})` : modelName(m.id);
 }

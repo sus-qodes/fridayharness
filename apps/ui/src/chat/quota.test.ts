@@ -30,13 +30,13 @@ describe('the words of a wait on a quota', () => {
       }),
     );
     expect(words).toEqual({
-      headline: 'Claude Code reached its quota',
+      headline: 'Claude Code reached its usage limit',
       detail: 'Waiting for Claude Code: back at 3:00 pm.',
       tone: 'waiting',
     });
     // Before any attempt is on record the tool has no name here; the daemon's line still says it.
     expect(runningWords(waitingTurn({ task_status: 'READY', wait: WAIT })).headline).toBe(
-      'The worker reached its quota',
+      'The agent reached its usage limit',
     );
   });
 
@@ -48,7 +48,7 @@ describe('the words of a wait on a quota', () => {
           wait: { code: 'worker_starting', text: 'Friday is getting a worker ready for it' },
         }),
       ),
-    ).toEqual({ headline: 'Starting a worker', detail: 'Friday is getting a worker ready for it.', tone: 'waiting' });
+    ).toEqual({ headline: 'Starting an agent…', detail: 'Friday is getting a worker ready for it.', tone: 'waiting' });
     expect(
       runningWords(
         waitingTurn({
@@ -57,7 +57,7 @@ describe('the words of a wait on a quota', () => {
         }),
       ),
     ).toEqual({
-      headline: 'No worker could be started',
+      headline: 'Couldn’t start an agent',
       detail: 'Codex is turned off in Friday’s setup. Turn it on there.',
       tone: 'waiting',
     });
@@ -70,8 +70,8 @@ describe('the words of a wait on a quota', () => {
   it('with the quota question open, the person is asked: answering is what moves the work', () => {
     const asked = [{ kind: 'question' as const, id: 'esc_quota' }];
     expect(runningWords(waitingTurn({ task_status: 'WAITING', wait: WAIT, decisions: asked }))).toEqual({
-      headline: 'Waiting for you',
-      detail: 'Decide below, and the work goes on.',
+      headline: 'Needs input',
+      detail: 'Respond below to continue.',
       tone: 'waiting',
     });
     expect(
@@ -82,7 +82,7 @@ describe('the words of a wait on a quota', () => {
           decisions: asked,
         }),
       ).headline,
-    ).toBe('Waiting for you');
+    ).toBe('Needs input');
     // A wait that a decision does not end keeps its own reason first.
     expect(
       runningWords(
@@ -135,7 +135,7 @@ describe('the Chat: a used-up quota in the timeline', () => {
     ]);
     const work = t.el.querySelector('.ch-work-running') as HTMLElement;
     expect(work.dataset.tone).toBe('waiting');
-    expect(work.querySelector('[role="status"]')?.textContent).toBe('Claude Code reached its quota');
+    expect(work.querySelector('[role="status"]')?.textContent).toBe('Claude Code reached its usage limit');
     expect(work.querySelector('.ch-work-detail')?.textContent).toBe('Waiting for Claude Code: back at 3:00 pm.');
     // The work done so far stays where it is, and says so.
     expect(work.querySelector('.ch-space')?.textContent).toContain('friday/task-aa01');
@@ -163,14 +163,14 @@ describe('the Chat: a used-up quota in the timeline', () => {
         decisions: [{ kind: 'question', id: question.escalation_id }],
       }),
     ]);
-    expect(t.el.querySelector('.ch-work-state')?.textContent).toBe('Waiting for you');
+    expect(t.el.querySelector('.ch-work-state')?.textContent).toBe('Needs input');
     const slot = t.el.querySelector('.ch-turn .ch-decisions') as HTMLElement;
     expect(slot.hidden).toBe(false);
     // One card, the one every other place draws for this question: no second kind of card here.
     expect(slot.querySelectorAll('.gv-card')).toHaveLength(1);
     expect(slot.querySelectorAll('.gv-question')).toHaveLength(1);
     const labels = Array.from(slot.querySelectorAll('button')).map((b) => b.textContent?.trim());
-    expect(labels).toContain('Choose another worker');
+    expect(labels).toContain('Choose another agent');
     expect(labels).toContain('Wait');
     // Nothing folds or closes under a message: the card has no "Later" that would do nothing.
     expect(labels).not.toContain('Later');

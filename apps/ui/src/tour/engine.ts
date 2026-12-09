@@ -215,7 +215,7 @@ export function createTour(
     const step = steps[index];
     if (step) record('step_completed', step.id);
     record('completed');
-    stage.say({ body: 'All set. I am here in the notch whenever you need me.' });
+    stage.say({ body: 'You’re all set. Friday is in the Notch whenever you need it.' });
     stage.mascot.engine.gesture('celebrate');
     playSound('task_complete', { force: true });
     env.save({ done: true, step: steps.length - 1 });
