@@ -389,12 +389,28 @@ export class WorkspaceManager {
     if (dirty) logger.warn('task worktree preserved: it holds uncommitted work', { task_id: taskId, path: w.path });
   }
 
-  /** Removes released worktrees that are clean; anything with uncommitted work stays (ADR-0023 §7). */
-  async prune(actor: Actor): Promise<{ removed: string[]; kept: { path: string; reason: string }[] }> {
+  /**
+   * Removes released worktrees that are clean; anything with uncommitted work stays (ADR-0023 §7).
+   * With `goalId`, only the worktrees of that goal's tasks: what a merged goal leaves behind.
+   * The branches stay, so a worktree can be made again from its branch.
+   */
+  prune(
+    actor: Actor,
+    opts: { goalId?: string } = {},
+  ): Promise<{ removed: string[]; kept: { path: string; reason: string }[] }> {
+    return this.#inFlight.track(this.#prune(actor, opts));
+  }
+
+  async #prune(
+    actor: Actor,
+    opts: { goalId?: string },
+  ): Promise<{ removed: string[]; kept: { path: string; reason: string }[] }> {
     const { state, project } = this.opts;
     const removed: string[] = [];
     const kept: { path: string; reason: string }[] = [];
+    const only = opts.goalId ? new Set(state.q.goalTasks(this.pid, opts.goalId).map((t) => t.task_id)) : null;
     for (const w of state.q.worktrees(this.pid, ['released'])) {
+      if (only && !only.has(w.task_id)) continue;
       if (!state.inThisClone(w.path)) {
         kept.push({ path: w.path, reason: 'it belongs to another clone of the project; this clone never touches it' });
         continue;

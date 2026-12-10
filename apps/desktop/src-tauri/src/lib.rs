@@ -395,6 +395,9 @@ async fn confirm_and_send(
             Some(routes::Confirm::LandGoal) => Duration::from_secs(180),
             // The same merge, after the files in the way were kept and taken out of it.
             Some(routes::Confirm::LandGoalAside) => Duration::from_secs(300),
+            // Longer than the daemon gives the push itself (push.ts, 300 s): an upload over a
+            // slow line, or a pre-push hook that runs the project's tests.
+            Some(routes::Confirm::PushFolder) => Duration::from_secs(360),
             _ => Duration::from_secs(30),
         };
         proxy::send(&project, Gate::Confirmed, &request(&method, &path, Some(&prepared.body), timeout))
@@ -1126,7 +1129,7 @@ fn choose_project(app: &AppHandle, initial: Option<PathBuf>) -> Option<daemon::P
             }
             Ok(None) => {
                 let text = format!(
-                    "Friday will create .friday/config.yaml and .friday/.gitignore in {}. The code graph is indexed in the background after the project opens.",
+                    "Friday will create .friday/config.yaml and .friday/.gitignore in {}. Git shows .friday/ as untracked until you commit these two files. Friday never commits them for you. The code graph is indexed in the background after the project opens.",
                     visible(&dir.to_string_lossy())
                 );
                 match ask3(app, "Set up Friday in this folder?", &text, "Set up Friday", "Choose another folder", MessageDialogKind::Info) {

@@ -39,7 +39,8 @@ export function isTauri(): boolean {
 /**
  * The routes the shell sends only through `confirm_and_send` (mirror of `Owner::Confirm` in
  * routes.rs): approving, trusting policy, halting, cancelling a task or a goal, stopping a turn of
- * a conversation (which cancels its task), stopping Friday, starting an agent or changing one.
+ * a conversation (which cancels its task), merging a goal, pushing the folder's branch, stopping
+ * Friday, starting an agent or changing one.
  */
 export const DESKTOP_CONFIRMED: readonly { method: 'POST'; path: RegExp }[] = [
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/approvals\/[^/?]+\/approve$/ },
@@ -52,6 +53,8 @@ export const DESKTOP_CONFIRMED: readonly { method: 'POST'; path: RegExp }[] = [
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/goals\/[^/?]+\/land$/ },
   // The same merge, after the uncommitted files in its way were kept and taken out of it.
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/goals\/[^/?]+\/land\/set-aside$/ },
+  // Pushing the folder's branch: always asked, and the shell sends the commit its dialog showed.
+  { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/folder\/push$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/daemon\/stop$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/agent-processes$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/agent-processes\/[^/?]+\/start$/ },

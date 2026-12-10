@@ -249,6 +249,40 @@
   min-width: 0;
 }
 
+/* "How Friday works", before a first project: three numbered steps. */
+.dt-home-steps {
+  counter-reset: dt-step;
+}
+
+.dt-home-step {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: 1px solid var(--border-medium);
+  counter-increment: dt-step;
+}
+
+.dt-home-step::before {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-medium);
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--dim);
+  text-align: center;
+  content: counter(dt-step);
+}
+
+.dt-home-panel .dt-home-steps-note {
+  padding-top: 10px;
+  margin: 0;
+  border-top: 1px solid var(--border-medium);
+  font-size: 12.5px;
+}
+
 .dt-home-status,
 .dt-home-toggle,
 .dt-home-missing,

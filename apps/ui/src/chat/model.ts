@@ -337,15 +337,17 @@ export class ChatModel {
 
   /**
    * Sends a message: into the open conversation, or as the first message of a new one, which then
-   * is the open one. Rejects with the daemon's error; nothing is changed then.
+   * is the open one. Rejects with the daemon's error; nothing is changed then. Resolves with the
+   * conversation the message went into (null when the daemon named none).
    */
-  async send(body: TurnSend): Promise<void> {
-    const id = this.#state.openId;
+  async send(body: TurnSend): Promise<string | null> {
+    let id = this.#state.openId;
     this.#set({ sending: true });
     try {
       if (id === null) {
         const r = await this.api.createConversation(body);
         if (r?.conversation?.id) {
+          id = r.conversation.id;
           const list = [r.conversation, ...(this.#state.list ?? []).filter((c) => c.id !== r.conversation.id)];
           // Still on the new conversation: it becomes the open one. Elsewhere: it is in the list.
           if (this.#state.openId === null) {
@@ -372,6 +374,7 @@ export class ChatModel {
       this.#set({ sending: false });
     }
     void this.refresh();
+    return id;
   }
 
   /** Takes a queued message out of its line, or stops a running one. Rejects with the daemon's error. */

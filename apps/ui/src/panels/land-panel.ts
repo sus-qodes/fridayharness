@@ -40,6 +40,8 @@ import {
   section,
   Teardown,
 } from './common.js';
+import { asLandPlan, busyWords as busyOf, filesWord, intoWords, mergedWords, mergeQuestion } from './land-action.js';
+import { pushLine } from './push-action.js';
 
 /** The goal branch's name, as Friday names it. */
 export function goalBranch(goalId: string): string {
@@ -50,8 +52,6 @@ export function goalBranch(goalId: string): string {
 const FILES_SHOWN = 12;
 
 type InTheWay = NonNullable<LandPlanView['in_the_way']>;
-
-const filesWord = (n: number): string => (n === 1 ? '1 file' : `${n} files`);
 
 /** A reason from the service as a sentence of its own: its first letter raised. */
 const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -80,6 +80,8 @@ export function landModal(
   /** What Land would do, once read; null while reading, or when the daemon did not say. */
   let plan: LandPlanView | null = null;
   let planError: string | null = null;
+  const pushed = pushLine(ctx);
+  td.add(() => pushed.destroy());
 
   const branchLine = h('div', { class: 'pn-land-branch' });
   const didBox = h('div', { class: 'pn-did' }, h('div', { class: 'muted' }, 'Loading summary…'));
@@ -148,7 +150,7 @@ export function landModal(
   const landError = h('div', { class: 'field-error', hidden: true, role: 'alert' });
   let landing = false;
   /** The branch Land merges into, as the plan read it. */
-  const into = () => (plan?.into ? visible(plan.into) : 'the current branch');
+  const into = () => intoWords(plan);
 
   /**
    * Lands the goal into the branch the project folder has checked out, after a confirmation.
@@ -158,29 +160,9 @@ export function landModal(
     if (landing) return;
     // Nothing is asked when nothing would merge (the goal is on that branch already).
     const merges = plan?.state !== 'landed';
-    const n = plan?.in_the_way?.count ?? 0;
     // The desktop shows its own dialog for this route (`confirm_and_send`); a browser asks here.
     if (merges && !ctx.platform.desktop) {
-      const ok = await ctx.confirm(
-        aside
-          ? {
-              title: 'Set files aside and merge?',
-              body: [
-                `Friday keeps a copy of ${filesWord(n)} exactly as ${n === 1 ? 'it is' : 'they are'} now, puts the folder back to your last commit for ${n === 1 ? 'it' : 'them'}, and then merges ${visible(branch)} into ${into()}.`,
-                'Afterwards you can restore your copy from here. If Git can’t merge cleanly, your files are written back and nothing changes.',
-              ],
-              confirmLabel: 'Set aside and merge',
-            }
-          : {
-              title: `Merge into ${into()}?`,
-              body: [
-                `This merges ${visible(branch)} into ${into()}, the branch your project folder has checked out, the same as running "git merge" there.`,
-                'If Git can’t merge cleanly, nothing changes and Friday shows the reason.',
-                ...(busyWords() ? [busyWords() as string] : []),
-              ],
-              confirmLabel: busyWords() ? 'Merge anyway' : 'Merge',
-            },
-      );
+      const ok = await ctx.confirm(mergeQuestion(plan, branch, aside));
       if (!ok) return;
     }
     landing = true;
@@ -195,10 +177,7 @@ export function landModal(
         landError.hidden = false;
         landError.textContent = plain(e.message, 1000);
       },
-      (x) =>
-        x.status === 'already'
-          ? `Nothing to merge. ${x.into} already has this goal’s changes.`
-          : `Merged into ${x.into}${x.fast_forward ? ' (fast-forward)' : ''}. Not pushed yet.${x.set_aside ? ` ${filesWord(x.set_aside.count)} set aside.` : ''}`,
+      mergedWords,
     );
     landing = false;
     if (td.done) return;
@@ -282,12 +261,7 @@ export function landModal(
   }
 
   /** Agents at work in the project folder now, in a sentence; null when none is (2026-11-18). */
-  function busyWords(): string | null {
-    const busy = plan?.state === 'ready' ? (plan.busy ?? []) : [];
-    if (!busy.length) return null;
-    const names = busy.map((k) => visible(k)).join(' and ');
-    return `${names} ${busy.length === 1 ? 'is' : 'are'} working in your project folder right now. Merging changes files under ${busy.length === 1 ? 'it' : 'them'}, so it’s best to merge when that work is done.`;
-  }
+  const busyWords = (): string | null => busyOf(plan);
 
   function renderLand() {
     const known = goal ? goal.status === 'COMPLETED' : true;
@@ -312,16 +286,20 @@ export function landModal(
     } else if (plan.state === 'landed') {
       // Merged by hand is landed too: Friday records it when it reads this (2026-11-18), so there is
       // nothing for the person to mark.
+      pushed.sync(`${goalId}:${plan.into ?? ''}`);
       body = [
-        h('div', { class: 'row' }, badge('Merged', 'good'), h('span', null, `Merged into ${into()}. Not pushed yet.`)),
+        h('div', { class: 'row' }, badge('Merged', 'good'), h('span', null, `Merged into ${into()}.`)),
+        // Whether that branch is pushed, with Push when it is not (2026-12-10): read when this shows.
+        pushed.el,
         asideBox(),
         // What is left once the work is on your branch (2026-11-17): the folders of the finished
-        // tasks. Nothing offered to remove them here; it was a command in the palette.
+        // tasks. Friday removes this goal's own, when they hold nothing uncommitted, right after the
+        // merge (2026-12-10); the button is for what is left, in this goal and any other.
         h(
           'div',
           { class: 'pn-land-cleanup' },
           note(
-            'The worktrees the tasks ran in are no longer needed. Friday deletes the worktrees of finished tasks that hold no uncommitted changes, in this goal and any other.',
+            'Friday deletes this goal’s worktrees after the merge, except those with uncommitted changes. The branches stay. The button deletes the clean worktrees of finished tasks in every goal.',
           ),
           h(
             'div',
@@ -465,8 +443,7 @@ export function landModal(
       const read = await ctx.api.landPlan(goalId);
       planError = null;
       // A daemon without the route answers something else: only a plan is taken as one.
-      plan =
-        read && typeof read.state === 'string' ? { ...read, files: Array.isArray(read.files) ? read.files : [] } : null;
+      plan = asLandPlan(read);
     } catch (e) {
       plan = null;
       planError = plain(errorOf(e).message, 300);

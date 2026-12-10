@@ -24,7 +24,7 @@ import {
   PID,
 } from '../test/fixtures.js';
 import { h } from '../ui/dom.js';
-import { type ChatView, mountChat, openGoalConversation, TIMES_TICK_MS } from './index.js';
+import { type ChatView, EXAMPLES, mountChat, openGoalConversation, TIMES_TICK_MS } from './index.js';
 import { ChatMemoryStore, readChatMemory } from './state.js';
 import {
   CONV,
@@ -331,8 +331,14 @@ describe('the Chat: the timeline', () => {
     expect(work.querySelector('[role="status"]')?.textContent).toBe('Codex is working');
     expect(work.dataset.tone).toBe('working');
     expect(buttonBy(work, 'Stop').dataset.act).toBe('stop');
-    expect(work.querySelector('.ch-space')?.textContent).toContain('Runs in a worktree');
-    expect(work.querySelector('.ch-space')?.textContent).toContain('friday/task-aa01');
+    // Where it works is one line; the branch and the folder are under it, closed until opened.
+    const space = work.querySelector('details.ch-fold-space') as HTMLDetailsElement;
+    expect(space.open).toBe(false);
+    expect(space.querySelector('summary')?.textContent).toBe('Runs in a worktree');
+    expect(Array.from(space.querySelectorAll('.ch-space li')).map((li) => li.textContent)).toEqual([
+      'friday/task-aa01',
+      'C:/demo/shop/.friday/worktrees/aa01',
+    ]);
     expect(Array.from(work.querySelectorAll('.ch-checks li')).map((li) => li.textContent)).toEqual([
       'unit testsPassed',
       'lintFailed',
@@ -643,7 +649,8 @@ describe('the Chat: the timeline', () => {
     const failed = { ...work, verification: 'failed' as const, checks: [{ name: 'credentials', outcome: 'failed' }] };
     const bad = await setup({ turns: [makeMessage({ mode: 'ask', work: failed }), makeReply()] });
     expect(bad.q('.ch-work .ch-verification')?.textContent).toBe('Checks failed');
-    expect(bad.q('.ch-work .ch-space')?.textContent).toContain('Runs in the project folder');
+    expect(bad.q('.ch-work .ch-fold-space summary')?.textContent).toBe('Runs in the project folder');
+    expect((bad.q('.ch-work .ch-fold-space') as HTMLDetailsElement).open).toBe(false);
     bad.view.destroy();
 
     // A change that was made keeps its facts: where it worked, its checks, what changed.
@@ -824,6 +831,32 @@ describe('the Chat: the timeline', () => {
     expect(t.el.textContent).not.toMatch(/token/i);
   });
 
+  it('says a worktree was deleted instead of naming a folder that is gone (2026-12-10)', async () => {
+    const copy = 'C:/demo/shop/.friday/worktrees/aa01';
+    const t = await setup({
+      turns: [
+        makeMessage({
+          mode: 'do',
+          work: makeWork({
+            task_status: 'COMPLETED',
+            workspace: { branch: 'friday/task-aa01', path: copy, isolated: true, removed: true },
+          }),
+        }),
+        makeReply({ text: `It is in \`${copy}/src/menu/price.ts\`.` }),
+      ],
+    });
+    const space = t.el.querySelector('details.ch-fold-space') as HTMLDetailsElement;
+    expect(space.querySelector('summary')?.textContent).toBe('Ran in a worktree, deleted since');
+    // The branch is still there; the folder is not, so it is not named.
+    expect(Array.from(space.querySelectorAll('.ch-space li')).map((li) => li.textContent)).toEqual([
+      'friday/task-aa01',
+    ]);
+    expect(space.textContent).not.toContain('worktrees/aa01');
+    // A file the reply names there still opens the project's own file.
+    (t.el.querySelector('.ch-reply-text .ch-file') as HTMLButtonElement).click();
+    expect(t.opened).toEqual([{ path: 'C:/demo/shop/src/menu/price.ts' }]);
+  });
+
   it('a file named in a reply opens the project’s own file, not the copy the agent worked in', async () => {
     const copy = 'C:/demo/shop/.friday/worktrees/aa01';
     const t = await setup({
@@ -875,9 +908,25 @@ describe('the Chat: the timeline', () => {
     buttonBy(t.el, 'Make this change').click();
     await settle();
     expect(t.posts(TURNS)[0]?.body).toEqual({ text: 'Make this change.', mode: 'do', from_turn: reply.id });
+    // A change asked for here is followed by changes, as one typed in the box is.
+    expect(t.pressed()).toEqual(['do']);
     buttonBy(t.el, 'Make a plan').click();
     await settle();
     expect(t.posts(TURNS)[1]?.body).toEqual({ text: 'Make a plan for this.', mode: 'plan', from_turn: reply.id });
+    expect(t.pressed()).toEqual(['do']);
+  });
+
+  it('"Make this change" that was not taken leaves the reply box on Ask', async () => {
+    const t = await setup({
+      answers: {
+        [`POST ${TURNS}`]: () => {
+          throw new Error('no agent is free');
+        },
+      },
+    });
+    buttonBy(t.el, 'Make this change').click();
+    await settle();
+    expect(t.pressed()).toEqual(['ask']);
   });
 
   it('"Make a plan" with nobody to write plans sends nothing: the reply box says why', async () => {
@@ -991,7 +1040,7 @@ describe('the Chat: the decisions of a turn', () => {
     expect(slot.children).toHaveLength(0);
   });
 
-  it('a proposed plan is an entry that opens the plan review; work to land opens the Land dialog', async () => {
+  it('a proposed plan is an entry that opens the plan review; work to merge, when Friday can’t say what merging does, opens the Merge dialog', async () => {
     const plan = makePlan({ plan_id: 'plan_0000000000000000000000pl01', goal_id: GOAL, version: 2 });
     const t = await setup({
       snapshot: makeSnapshot({
@@ -1014,8 +1063,14 @@ describe('the Chat: the decisions of a turn', () => {
     expect(entries[0]?.textContent).toContain('Version 2');
     buttonBy(entries[0] as HTMLElement, 'Review plan').click();
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'plan-review', id: GOAL });
-    buttonBy(entries[1] as HTMLElement, 'Merge').click();
+    // No plan of the merge was read (an older Friday): the button is the dialog, and says so.
+    const merge = buttonBy(entries[1] as HTMLElement, 'Merge');
+    expect(merge.textContent).toBe('Merge…');
+    expect(merge.getAttribute('aria-haspopup')).toBe('dialog');
+    merge.click();
+    await settle();
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'land', id: GOAL });
+    expect(t.posts(`/goals/${GOAL}/land`)).toHaveLength(0);
     // Landed: nothing is left to decide.
     t.ctx.board(
       makeSnapshot({
@@ -1028,7 +1083,7 @@ describe('the Chat: the decisions of a turn', () => {
     expect(t.all('.ch-entry')).toHaveLength(0);
   });
 
-  it('handed-in work the person checks is an entry that opens the "Check the task" dialog, the one the waiting list opens', async () => {
+  it('finished work the person checks is an entry that runs the checks, shows the changes, and opens the "Review changes" dialog', async () => {
     const task = (status: string) =>
       makeTask({
         task_id: TASK,
@@ -1065,15 +1120,34 @@ describe('the Chat: the decisions of a turn', () => {
     expect(entry.classList.contains('ch-entry-check')).toBe(true);
     expect(entry.querySelector('.ch-entry-title')?.textContent).toBe('Ready for review');
     // The worker by the name the line above gives it, never by Friday's own key for it.
-    expect(entry.textContent).toContain('Codex finished. Review the changes and run the checks.');
+    expect(entry.textContent).toContain('Codex finished. The checks haven’t run yet.');
     expect(entry.textContent).not.toContain('codex-1');
     expect(entry.textContent).not.toMatch(/READY_FOR_VERIFICATION|verif/i);
-    const open = buttonBy(entry, 'Review changes');
+    // The steps are on the entry, the main one first.
+    expect(Array.from(entry.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+      'Run checks',
+      'View changes',
+      'Details…',
+    ]);
+    buttonBy(entry, 'View changes').click();
+    expect(t.ctx.store.select('ui').drawer).toMatchObject({ kind: 'diff', id: TASK });
+    const open = buttonBy(entry, 'Details');
     expect(open.getAttribute('aria-haspopup')).toBe('dialog');
     open.click();
-    // The same dialog, for the same task, as "Work to check" of the waiting list.
+    // The same dialog, for the same task, as "Changes to review" of the waiting list.
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'verify', id: TASK });
     expect(t.ctx.store.select('ui').activeView).toBe('chat');
+    // Run checks sends what the dialog's button sends, once, and says what the checks found.
+    const run = buttonBy(entry, 'Run checks');
+    run.click();
+    run.click();
+    expect(run.disabled).toBe(true);
+    expect(run.textContent).toBe('Running checks…');
+    await settle();
+    expect(t.posts(`/tasks/${TASK}/verify`).map((c) => c.body)).toEqual([{}]);
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'Checks passed' });
+    expect(t.ctx.refreshes).toBeGreaterThan(0);
+    expect(run.disabled).toBe(false);
     // The board changes for another reason: the entry and its button stay.
     t.ctx.board({ ...board('READY_FOR_VERIFICATION'), head: 12 });
     expect(t.q('.ch-entry')).toBe(entry);
@@ -1081,6 +1155,521 @@ describe('the Chat: the decisions of a turn', () => {
     t.ctx.board(board('VERIFYING'));
     expect(t.all('.ch-entry')).toHaveLength(0);
     expect((t.q('.ch-decisions') as HTMLElement).hidden).toBe(true);
+  });
+
+  it('checks that can’t run because the task’s worktree is gone open the dialog, which recreates it', async () => {
+    const t = await setup({
+      snapshot: makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'ACTIVE' })],
+        tasks: [makeTask({ task_id: TASK, goal_id: GOAL, status: 'READY_FOR_VERIFICATION' })],
+      }),
+      turns: [waiting([{ kind: 'check', id: TASK }])],
+      answers: {
+        [`POST /tasks/${TASK}/verify`]: () => {
+          throw new ApiError(409, 'COS-1', 'verification_unavailable', `the checkout ${TASK} worked in is gone (C:/x)`);
+        },
+      },
+    });
+    buttonBy(t.q('.ch-entry') as HTMLElement, 'Run checks').click();
+    await settle();
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'warn', text: 'The task’s worktree is gone' });
+    expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'verify', id: TASK });
+  });
+
+  // ---- merging from the entry
+
+  const BRANCH = `friday/goal-${GOAL}`;
+  const landPlan = (over: Record<string, unknown> = {}) => ({
+    goal_id: GOAL,
+    branch: BRANCH,
+    into: 'main',
+    state: 'ready',
+    reason: null,
+    files: [],
+    commits: 1,
+    work: 'branch',
+    ...over,
+  });
+  const landed = { goal_id: GOAL, status: 'landed', branch: BRANCH, into: 'main', head: 'abc123', fast_forward: true };
+  const toMerge = (answers: Answers = {}, desktop = false) =>
+    setup({
+      snapshot: makeSnapshot({ brain: READY, goals: [makeGoal({ goal_id: GOAL, status: 'COMPLETED' })] }),
+      turns: [
+        makeMessage({
+          mode: 'do',
+          goal_id: GOAL,
+          work: makeWork({
+            goal_status: 'COMPLETED',
+            task_status: 'COMPLETED',
+            decisions: [{ kind: 'land', id: GOAL }],
+          }),
+        }),
+        makeReply(),
+      ],
+      answers: { [`GET /goals/${GOAL}/land`]: landPlan(), [`POST /goals/${GOAL}/land`]: landed, ...answers },
+      desktop,
+    });
+
+  it('merges finished work from the entry with one click and one confirmation, when nothing is in the way', async () => {
+    const t = await toMerge();
+    const entry = t.q('.ch-entry-land') as HTMLElement;
+    expect(entry.querySelector('.ch-entry-title')?.textContent).toBe('Ready to merge');
+    expect(entry.textContent).toContain(
+      'The changes go into main, the branch your project folder is on. Nothing is pushed.',
+    );
+    expect(Array.from(entry.querySelectorAll('button')).map((b) => [b.textContent, b.hidden])).toEqual([
+      ['Merge into main', false],
+      ['View changes', false],
+      ['Details…', false],
+    ]);
+    const merge = buttonBy(entry, 'Merge into main');
+    // It merges: it is not a way into a dialog.
+    expect(merge.getAttribute('aria-haspopup')).toBeNull();
+    buttonBy(entry, 'View changes').click();
+    expect(t.ctx.store.select('ui').drawer).toMatchObject({ kind: 'diff', id: GOAL, tab: 'goal' });
+    merge.click();
+    merge.click();
+    await settle();
+    // A browser asks here, in the words of the Merge dialog; the merge is sent once.
+    expect(t.ctx.confirms).toHaveLength(1);
+    expect(t.ctx.confirms[0]).toMatchObject({ title: 'Merge into main?', confirmLabel: 'Merge' });
+    expect(t.posts(`/goals/${GOAL}/land`)).toHaveLength(1);
+    expect(t.ctx.toasts.at(-1)).toMatchObject({
+      kind: 'success',
+      text: 'Merged into main (fast-forward). Not pushed yet.',
+    });
+    expect(t.ctx.refreshes).toBeGreaterThan(0);
+    expect(t.ctx.store.select('ui').modal).toBeNull();
+    buttonBy(entry, 'Details').click();
+    expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'land', id: GOAL });
+  });
+
+  it('on the desktop leaves the confirmation to the app’s own window, and merges nothing when the person says no', async () => {
+    const desktop = await toMerge({}, true);
+    buttonBy(desktop.q('.ch-entry-land') as HTMLElement, 'Merge into main').click();
+    await settle();
+    expect(desktop.ctx.confirms).toHaveLength(0);
+    expect(desktop.posts(`/goals/${GOAL}/land`)).toHaveLength(1);
+
+    const browser = await toMerge();
+    browser.ctx.confirmAnswer = false;
+    const merge = buttonBy(browser.q('.ch-entry-land') as HTMLElement, 'Merge into main');
+    merge.click();
+    await settle();
+    expect(browser.ctx.confirms).toHaveLength(1);
+    expect(browser.posts(`/goals/${GOAL}/land`)).toHaveLength(0);
+    expect(browser.ctx.toasts).toHaveLength(0);
+    // The entry is as it was, to merge later.
+    expect(merge.disabled).toBe(false);
+    expect(merge.textContent).toBe('Merge into main');
+  });
+
+  it('opens the Merge dialog, and merges nothing, when something is in the way or needs saying first', async () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [
+        { state: 'blocked', reason: 'these files have uncommitted changes', files: ['README.md'] },
+        'Something in your project folder is in the way. Select Merge… to see what.',
+      ],
+      // An agent works in the project folder: the dialog says so, and offers "Merge anyway".
+      [{ busy: ['claude-1'] }, 'Merging puts the changes into your project’s branch. Nothing is pushed.'],
+      // Nothing to bring, and a folder on no branch.
+      [{ commits: 0 }, 'Merging puts the changes into your project’s branch. Nothing is pushed.'],
+      [{ into: null }, 'Merging puts the changes into your project’s branch. Nothing is pushed.'],
+    ];
+    for (const [plan, line] of cases) {
+      const t = await toMerge({ [`GET /goals/${GOAL}/land`]: landPlan(plan) });
+      const entry = t.q('.ch-entry-land') as HTMLElement;
+      expect(entry.textContent, JSON.stringify(plan)).toContain(line);
+      const merge = buttonBy(entry, 'Merge');
+      expect(merge.textContent).toBe('Merge…');
+      expect(merge.getAttribute('aria-haspopup')).toBe('dialog');
+      // "Merge…" is the dialog already: no second way into it.
+      expect(buttonBy(entry, 'Details').hidden).toBe(true);
+      // Hidden for the eye too: `.btn` lays a button out, which would keep a hidden one on screen.
+      expect(stylesheet()).toMatch(/\.ch-entry-actions > \[hidden\][^{]*\{\s*display: none;/);
+      merge.click();
+      await settle();
+      expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'land', id: GOAL });
+      expect(t.posts(`/goals/${GOAL}/land`)).toHaveLength(0);
+      expect(t.ctx.confirms).toHaveLength(0);
+    }
+  });
+
+  it('reads what merging does again at the click: a file changed since the entry was drawn opens the dialog', async () => {
+    let plan = landPlan();
+    const t = await toMerge({ [`GET /goals/${GOAL}/land`]: () => plan });
+    const merge = buttonBy(t.q('.ch-entry-land') as HTMLElement, 'Merge into main');
+    plan = landPlan({ state: 'blocked', reason: 'these files have uncommitted changes', files: ['README.md'] });
+    merge.click();
+    await settle();
+    expect(t.posts(`/goals/${GOAL}/land`)).toHaveLength(0);
+    expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'land', id: GOAL });
+    // The entry now says what the dialog says.
+    expect(merge.textContent).toBe('Merge…');
+  });
+
+  it('a merge that Git refuses says why, changes nothing, and leaves the entry to try again', async () => {
+    const t = await toMerge({
+      [`POST /goals/${GOAL}/land`]: () => {
+        throw new ApiError(409, 'COS-2', 'landing_refused', 'Git couldn’t merge cleanly: CONFLICT in README.md');
+      },
+    });
+    const merge = buttonBy(t.q('.ch-entry-land') as HTMLElement, 'Merge into main');
+    merge.click();
+    await settle();
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t merge the goal' });
+    expect(t.ctx.toasts.at(-1)?.detail).toContain('CONFLICT in README.md');
+    expect(t.ctx.store.select('ui').modal).toBeNull();
+    expect(merge.disabled).toBe(false);
+  });
+
+  it('work merged outside Friday is noticed at the click, and merged work says where it went', async () => {
+    let plan = landPlan();
+    const t = await toMerge({ [`GET /goals/${GOAL}/land`]: () => plan });
+    expect(t.q('.ch-merged')?.hidden).toBe(true);
+    plan = landPlan({ state: 'landed' });
+    buttonBy(t.q('.ch-entry-land') as HTMLElement, 'Merge into main').click();
+    await settle();
+    expect(t.posts(`/goals/${GOAL}/land`)).toHaveLength(0);
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'info', text: 'Already merged into main.' });
+    // The board says it is merged: the entry goes, and the message says where its work is.
+    t.ctx.board(
+      makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'COMPLETED' })],
+        goal_landing: { [GOAL]: { work: 'branch', landed: { into: 'main', at: T_END } } },
+      }),
+    );
+    expect(t.all('.ch-entry')).toHaveLength(0);
+    const merged = t.q('.ch-merged') as HTMLElement;
+    expect(merged.hidden).toBe(false);
+    expect(merged.textContent).toBe('Merged into main.');
+    // A question has nothing to merge, whatever the board holds for its goal.
+    const asked = await setup({
+      snapshot: makeSnapshot({
+        brain: READY,
+        goal_landing: { [GOAL]: { work: 'branch', landed: { into: 'main', at: T_END } } },
+      }),
+      turns: [makeMessage({ mode: 'ask', goal_id: GOAL }), makeReply()],
+    });
+    expect(asked.q('.ch-merged')?.hidden).toBe(true);
+    // Nor is anything said about a push under a question.
+    expect(asked.q('.push-line')).toBeNull();
+    expect(asked.ctx.transport.to('GET', '/folder/push')).toHaveLength(0);
+  });
+
+  it('says under the last merged work whether the branch is pushed, with Push, once (2026-12-10)', async () => {
+    const HEAD = '0123456789abcdef0123456789abcdef01234567';
+    const GOAL_2 = 'goal_0000000000000000000000gg02';
+    let pushed = false;
+    const ready = {
+      state: 'ready',
+      reason: null,
+      branch: 'main',
+      head: HEAD,
+      remote: 'origin',
+      remote_branch: 'main',
+      remote_url: 'github.com/acme/shop',
+      sets_upstream: false,
+      commits: 2,
+      subjects: ['Round the totals', 'Add the tax line'],
+    };
+    const landed = { work: 'branch', landed: { into: 'main', at: T_END } } as const;
+    const t = await setup({
+      snapshot: makeSnapshot({ brain: READY, goal_landing: { [GOAL]: landed, [GOAL_2]: landed } }),
+      turns: [
+        makeMessage({ id: 'turn_a', position: 1, mode: 'do', goal_id: GOAL }),
+        makeMessage({ id: 'turn_b', position: 2, mode: 'do', goal_id: GOAL_2 }),
+      ],
+      answers: {
+        'GET /folder/push': () =>
+          pushed ? { ...ready, state: 'up_to_date', commits: 0, subjects: [], reason: 'nothing' } : ready,
+        'POST /folder/push': () => {
+          pushed = true;
+          return { status: 'pushed', branch: 'main', remote: 'origin', remote_branch: 'main', head: HEAD, commits: 2 };
+        },
+      },
+    });
+    // Two messages were merged: the branch is one, and so is the line about it, under the last.
+    expect(t.all('.ch-merged').filter((m) => !m.hidden)).toHaveLength(2);
+    const lines = t.all('.push-line');
+    expect(lines).toHaveLength(1);
+    const line = lines[0] as HTMLElement;
+    expect(line.closest<HTMLElement>('.ch-turn')?.dataset.turn).toBe('turn_b');
+    expect(line.previousElementSibling?.className).toBe('ch-merged');
+    expect(line.querySelector('.push-text')?.textContent).toBe('Not pushed yet. 2 commits to push.');
+    // The board drawing again reads nothing again.
+    t.ctx.board(makeSnapshot({ brain: READY, goal_landing: { [GOAL]: landed, [GOAL_2]: landed } }));
+    await settle();
+    expect(t.ctx.transport.to('GET', '/folder/push')).toHaveLength(1);
+
+    buttonBy(line, 'Push to origin').click();
+    await settle();
+    // A browser asks here (the desktop asks in its own window), and the commit shown is the one sent.
+    expect(t.ctx.confirms.at(-1)?.title).toBe('Push main to origin?');
+    expect(t.posts('/folder/push').map((c) => c.body)).toEqual([{ head: HEAD }]);
+    expect(t.ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Pushed main to origin/main.' });
+    expect(line.textContent).toBe('Up to date with origin/main.');
+    expect(t.all('.push-line')).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------- the set-up offer
+
+describe('the Chat: what a project can set up once, under finished work', () => {
+  const GOAL = 'goal_0000000000000000000000gg01';
+  const GOAL_2 = 'goal_0000000000000000000000gg02';
+  const TEST = {
+    name: 'test',
+    kind: 'test',
+    command: 'pnpm',
+    args: ['run', 'test'],
+    script: 'test',
+    runs: 'vitest run',
+  };
+  const CHECKS = {
+    checks: [],
+    suggested: [TEST, { ...TEST, name: 'lint', kind: 'lint', args: ['run', 'lint'] }],
+    manager: 'pnpm',
+  };
+  const POLICY = (trusted: boolean) => ({
+    policy: {
+      loosening: [
+        { source: '.friday/config.yaml', setting: 'verification.auto_on_completion', from: 'false', to: 'true' },
+      ],
+      loosening_hash: 'hash0123456789ab',
+      trusted,
+    },
+  });
+  const trial = (status: 'passed' | 'failed') => ({
+    status: 'done',
+    started_at: T_END,
+    finished_at: T_END,
+    commit: 'abc',
+    uncommitted: false,
+    running: null,
+    problem: null,
+    checks: [{ name: 'test', kind: 'test', required: true, status, summary: null, duration_ms: 900 }],
+  });
+  const verification = (over: Partial<UiSnapshot['verification']> = {}): UiSnapshot['verification'] => ({
+    checks: [],
+    auto_on_completion: false,
+    ...over,
+  });
+  const toCheck = (o: { answers?: Answers; verification?: UiSnapshot['verification']; storage?: MemoryStorage } = {}) =>
+    setup({
+      snapshot: makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'ACTIVE' })],
+        tasks: [makeTask({ task_id: TASK, goal_id: GOAL, status: 'READY_FOR_VERIFICATION' })],
+        verification: o.verification ?? verification(),
+      }),
+      turns: [
+        makeMessage({
+          mode: 'do',
+          goal_id: GOAL,
+          work: makeWork({ task_status: 'READY_FOR_VERIFICATION', decisions: [{ kind: 'check', id: TASK }] }),
+        }),
+        makeReply(),
+      ],
+      answers: { 'GET /config/checks': CHECKS, ...o.answers },
+      ...(o.storage ? { storage: o.storage } : {}),
+    });
+
+  it('offers to run checks automatically and to add the test script Friday found, under the entry', async () => {
+    const t = await toCheck();
+    const offer = t.q('.ch-setup') as HTMLElement;
+    expect(offer.hidden).toBe(false);
+    // Under the entry of the same message, not in a dialog or a toast.
+    expect(offer.parentElement).toBe(t.q('.ch-entry')?.closest('.ch-turn'));
+    expect(offer.querySelectorAll('.ch-setup-row')).toHaveLength(2);
+    expect(offer.querySelector('[data-offer="auto"]')?.textContent).toContain(
+      'Friday can run the checks as soon as an agent finishes. You allow it once on this computer.',
+    );
+    // The tests only, by the command as it would be typed: lint and build are in Settings > Checks.
+    expect(offer.querySelector('[data-offer="tests"]')?.textContent).toContain(
+      'Friday found pnpm run test in package.json. As a project check, it runs on every finished task.',
+    );
+    expect(offer.textContent).not.toContain('lint');
+    expect(Array.from(offer.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+      'Run checks automatically',
+      'Add as a project check',
+      'Don’t show again',
+    ]);
+  });
+
+  it('nothing is offered without finished work that waits, and the project’s scripts are not read for it', async () => {
+    const t = await setup({ snapshot: makeSnapshot({ brain: READY, verification: verification() }) });
+    expect(t.q('.ch-setup')).toBeNull();
+    expect(t.ctx.transport.to('GET', '/config/checks')).toHaveLength(0);
+  });
+
+  it('turns automatic checks on the way Settings does: the setting, then this computer’s allow', async () => {
+    const t = await toCheck({ answers: { 'GET /policy': POLICY(false), 'POST /policy/trust': POLICY(true) } });
+    buttonBy(t.q('.ch-setup') as HTMLElement, 'Run checks automatically').click();
+    await settle();
+    expect(t.posts('/config/settings').map((c) => c.body)).toEqual([
+      { set: { 'verification.auto_on_completion': true } },
+    ]);
+    // A browser asks; the desktop shows its own window for the same request.
+    expect(t.ctx.confirms).toHaveLength(1);
+    expect(t.posts('/policy/trust')).toHaveLength(1);
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'Checks now run automatically.' });
+    // In force: that offer is gone, the other stays.
+    t.ctx.board(
+      makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'ACTIVE' })],
+        tasks: [makeTask({ task_id: TASK, goal_id: GOAL, status: 'READY_FOR_VERIFICATION' })],
+        verification: verification({ auto_on_completion: true }),
+      }),
+    );
+    const offer = t.q('.ch-setup') as HTMLElement;
+    expect(offer.querySelector('[data-offer="auto"]')).toBeNull();
+    expect(offer.querySelector('[data-offer="tests"]')).not.toBeNull();
+  });
+
+  it('a person who says no to the allow turns nothing on, and the offer stays', async () => {
+    const t = await toCheck({ answers: { 'GET /policy': POLICY(false) } });
+    t.ctx.confirmAnswer = false;
+    buttonBy(t.q('.ch-setup') as HTMLElement, 'Run checks automatically').click();
+    await settle();
+    expect(t.posts('/policy/trust')).toHaveLength(0);
+    // What was written for the request is taken back: config.yaml does not go on asking for it.
+    expect(t.posts('/config/settings').map((c) => c.body)).toEqual([
+      { set: { 'verification.auto_on_completion': true } },
+      { set: { 'verification.auto_on_completion': false } },
+    ]);
+    expect(t.q('.ch-setup [data-offer="auto"]')).not.toBeNull();
+    expect(buttonBy(t.q('.ch-setup') as HTMLElement, 'Run checks automatically').disabled).toBe(false);
+  });
+
+  it('adds the test script by its name, tries it on the project as it is, and says what that found', async () => {
+    const passing = await toCheck({
+      answers: {
+        'POST /config/checks': { added: ['test'], removed: [], ...CHECKS, suggested: [] },
+        'POST /config/checks/trial': trial('passed'),
+      },
+    });
+    buttonBy(passing.q('.ch-setup') as HTMLElement, 'Add as a project check').click();
+    await settle();
+    // Its name only: the service builds the command from what it read in package.json itself.
+    expect(passing.posts('/config/checks').map((c) => c.body)).toMatchObject([{ add: ['test'] }]);
+    expect(passing.posts('/config/checks/trial')).toHaveLength(1);
+    expect(passing.ctx.toasts.map((x) => x.text)).toEqual([
+      'Project check added. Friday is trying it on your project as it is.',
+      'The new check passes on your project',
+    ]);
+    expect(passing.q('.ch-setup [data-offer="tests"]')).toBeNull();
+    // The check is there, and is later removed in Settings: the scripts are read again, and the
+    // offer is back without the Chat being opened anew.
+    const withCheck = (checks: UiSnapshot['verification']['checks']) =>
+      makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'ACTIVE' })],
+        tasks: [makeTask({ task_id: TASK, goal_id: GOAL, status: 'READY_FOR_VERIFICATION' })],
+        verification: verification({ checks }),
+      });
+    passing.ctx.board(withCheck([{ name: 'test', kind: 'test', required: true }]));
+    passing.ctx.board(withCheck([]));
+    await settle();
+    expect(passing.ctx.transport.to('GET', '/config/checks')).toHaveLength(2);
+    expect(passing.q('.ch-setup [data-offer="tests"]')).not.toBeNull();
+
+    // A test that fails before any agent changed anything would fail every task: said, with the way to it.
+    const failing = await toCheck({
+      answers: {
+        'POST /config/checks': { added: ['test'], removed: [], ...CHECKS, suggested: [] },
+        'POST /config/checks/trial': trial('failed'),
+      },
+    });
+    buttonBy(failing.q('.ch-setup') as HTMLElement, 'Add as a project check').click();
+    await settle();
+    const told = failing.ctx.toasts.at(-1);
+    expect(told).toMatchObject({ kind: 'warn', text: 'The new check needs attention', timeoutMs: 0 });
+    expect(told?.detail).toContain('fails before any agent has changed anything');
+    expect(told?.action?.label).toBe('Open Settings > Checks');
+    told?.action?.run();
+    expect(failing.ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'checks' });
+  });
+
+  it('a project that has checks, or no test script, is not offered one; with nothing to offer there is no box', async () => {
+    const has = await toCheck({
+      verification: verification({
+        checks: [{ name: 'tests', kind: 'test', required: true }],
+        auto_on_completion: true,
+      }),
+    });
+    expect(has.q('.ch-setup')).toBeNull();
+    expect(has.ctx.transport.to('GET', '/config/checks')).toHaveLength(0);
+    const none = await toCheck({
+      answers: { 'GET /config/checks': { checks: [], suggested: [], manager: 'npm' } },
+      verification: verification({ auto_on_completion: true }),
+    });
+    expect(none.q('.ch-setup')).toBeNull();
+    // An older Friday answers something else: nothing is offered from it.
+    const older = await toCheck({ answers: { 'GET /config/checks': {} } });
+    expect(older.q('.ch-setup [data-offer="tests"]')).toBeNull();
+    expect(older.q('.ch-setup [data-offer="auto"]')).not.toBeNull();
+  });
+
+  it('"Don’t show again" is kept for the project on this computer', async () => {
+    const storage = new MemoryStorage();
+    const t = await toCheck({ storage });
+    buttonBy(t.q('.ch-setup') as HTMLElement, 'Don’t show again').click();
+    expect(t.q('.ch-setup')).toBeNull();
+    expect(storage.getItem(`friday.chat.setup-offer.${PID}`)).toBe('1');
+    const again = await toCheck({ storage });
+    expect(again.q('.ch-setup')).toBeNull();
+    expect(again.ctx.transport.to('GET', '/config/checks')).toHaveLength(0);
+  });
+
+  it('stands once, under the last finished work that waits', async () => {
+    const t = await setup({
+      snapshot: makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'COMPLETED' }), makeGoal({ goal_id: GOAL_2, status: 'COMPLETED' })],
+        verification: verification(),
+      }),
+      turns: [
+        makeMessage({
+          mode: 'do',
+          goal_id: GOAL,
+          work: makeWork({
+            goal_status: 'COMPLETED',
+            task_status: 'COMPLETED',
+            decisions: [{ kind: 'land', id: GOAL }],
+          }),
+        }),
+        makeMessage({
+          id: 'turn_0000000000000000000000tm02',
+          position: 3,
+          mode: 'do',
+          goal_id: GOAL_2,
+          work: makeWork({
+            goal_status: 'COMPLETED',
+            task_status: 'COMPLETED',
+            decisions: [{ kind: 'land', id: GOAL_2 }],
+          }),
+        }),
+      ],
+      answers: { 'GET /config/checks': CHECKS },
+    });
+    expect(t.all('.ch-entry-land')).toHaveLength(2);
+    expect(t.all('.ch-setup')).toHaveLength(1);
+    expect(t.q('.ch-setup')?.parentElement?.dataset.turn).toBe('turn_0000000000000000000000tm02');
+    // The last one is merged: the offer moves to the work that still waits.
+    t.ctx.board(
+      makeSnapshot({
+        brain: READY,
+        goals: [makeGoal({ goal_id: GOAL, status: 'COMPLETED' }), makeGoal({ goal_id: GOAL_2, status: 'COMPLETED' })],
+        verification: verification(),
+        goal_landing: { [GOAL_2]: { work: 'branch', landed: { into: 'main', at: T_END } } },
+      }),
+    );
+    expect(t.all('.ch-setup')).toHaveLength(1);
+    expect(t.q('.ch-setup')?.parentElement?.dataset.turn).toBe('turn_0000000000000000000000tm01');
   });
 });
 
@@ -1258,7 +1847,7 @@ describe('the Chat: the reply box', () => {
     expect(t.input().value).toBe('');
   });
 
-  it('goes back to Ask and to "Friday picks" after every send', async () => {
+  it('keeps Do after a change is sent, and goes back to "Friday picks" after every send', async () => {
     const t = await setup({
       snapshot: makeSnapshot({
         brain: READY,
@@ -1294,19 +1883,85 @@ describe('the Chat: the reply box', () => {
       mode: 'do',
       pick: { agent: 'codex-1', model: null, effort: 'high' },
     });
-    expect(t.pressed()).toEqual(['ask']);
+    // A change is followed by changes: Do stays selected, and shows as selected. Who answers is Friday's pick again.
+    expect(t.pressed()).toEqual(['do']);
+    expect(t.input().placeholder).toBe('Describe a change…');
     expect(t.q('.ch-pick-label')?.textContent).toBe('Auto');
 
+    typeInto(t.input(), 'also the footer');
+    t.key({ key: 'Enter' });
+    await settle();
+    expect(t.posts(TURNS)[1]?.body).toEqual({ text: 'also the footer', mode: 'do' });
+    expect(t.pressed()).toEqual(['do']);
+
+    // One click makes the next message a question, and a question is followed by questions.
+    t.mode('ask').click();
     typeInto(t.input(), 'and why?');
     t.key({ key: 'Enter' });
     await settle();
-    expect(t.posts(TURNS)[1]?.body).toEqual({ text: 'and why?', mode: 'ask' });
-    // Plan too is chosen each time.
+    expect(t.posts(TURNS)[2]?.body).toEqual({ text: 'and why?', mode: 'ask' });
+    expect(t.pressed()).toEqual(['ask']);
+    // Plan is chosen each time: a question follows it.
     t.mode('plan').click();
     typeInto(t.input(), 'add loyalty points');
     t.key({ key: 'Enter' });
     await settle();
-    expect(t.posts(TURNS)[2]?.body).toEqual({ text: 'add loyalty points', mode: 'plan' });
+    expect(t.posts(TURNS)[3]?.body).toEqual({ text: 'add loyalty points', mode: 'plan' });
+    expect(t.pressed()).toEqual(['ask']);
+  });
+
+  it('keeps Do for the conversation a first message made, and not for another conversation', async () => {
+    const made = makeConversation({ id: CONV_2, title: 'round the totals' });
+    const turn = makeMessage({ id: 'turn_first', text: 'round the totals', mode: 'do', status: 'running' });
+    const t = await setup({
+      answers: {
+        'GET /conversations': () => ({ conversations: [makeConversation(), made] }),
+        'POST /conversations': () => ({ conversation: made, turn }),
+        [`GET /conversations/${CONV_2}`]: { conversation: made, turns: [turn] },
+        [`POST /conversations/${CONV_2}/turns`]: {},
+      },
+    });
+    buttonBy(t.el, 'New chat').click();
+    await settle();
+    expect(t.pressed()).toEqual(['ask']);
+    t.mode('do').click();
+    typeInto(t.input(), 'round the totals');
+    t.key({ key: 'Enter' });
+    await settle();
+    expect(t.posts('/conversations')[0]?.body).toEqual({ text: 'round the totals', mode: 'do' });
+    // The first message made the conversation: the same box, still on Do.
+    expect(t.q('.ch-item-open')?.dataset.conversation).toBe(CONV_2);
+    expect(t.pressed()).toEqual(['do']);
+    typeInto(t.input(), 'and the tax line');
+    t.key({ key: 'Enter' });
+    await settle();
+    expect(t.posts(`/conversations/${CONV_2}/turns`)[0]?.body).toEqual({ text: 'and the tax line', mode: 'do' });
+
+    // Another conversation starts as a question; so does this one when it is opened again.
+    (t.q<HTMLButtonElement>(`.ch-item[data-conversation="${CONV}"] .ch-row`) as HTMLButtonElement).click();
+    await settle();
+    expect(t.pressed()).toEqual(['ask']);
+    (t.q<HTMLButtonElement>(`.ch-item[data-conversation="${CONV_2}"] .ch-row`) as HTMLButtonElement).click();
+    await settle();
+    expect(t.pressed()).toEqual(['ask']);
+  });
+
+  it('a Do that was not taken keeps Do and the text; a new chat starts on Ask', async () => {
+    const t = await setup({
+      answers: {
+        [`POST ${TURNS}`]: () => {
+          throw new Error('no agent is free');
+        },
+      },
+    });
+    t.mode('do').click();
+    typeInto(t.input(), 'round to two places');
+    t.key({ key: 'Enter' });
+    await settle();
+    expect(t.pressed()).toEqual(['do']);
+    expect(t.input().value).toBe('round to two places');
+    buttonBy(t.el, 'New chat').click();
+    await settle();
     expect(t.pressed()).toEqual(['ask']);
   });
 
@@ -1538,6 +2193,213 @@ describe('the Chat: the reply box', () => {
     await settle();
     expect(t.posts(TURNS)[0]?.body).toEqual({ text: 'Add loyalty points', mode: 'plan' });
   });
+
+  // ---- "Turn on planning" (2026-12-10): the steps were four clicks away, under a fold of Settings.
+
+  /** Claude Code chosen on this computer (as after PC setup) and running; nothing allowed it yet. */
+  const waiting = (over: Record<string, unknown> = {}, cc: Record<string, unknown> = {}) =>
+    ({
+      provider: 'claude-code',
+      model: 'auto',
+      remote: true,
+      allow_remote: false,
+      approved_here: false,
+      key: 'not needed',
+      planner_available: false,
+      reason: 'remote calls are off for this project',
+      choice: { here: 'claude-code', project: 'anthropic', wanted: 'claude-code' },
+      planners: [
+        {
+          id: 'claude-code',
+          kind: 'program',
+          label: 'Claude Code',
+          found: true,
+          remote: true,
+          allowed: false,
+          approved: false,
+          key: 'not needed',
+          model: null,
+          needs_model: false,
+          unpriced: false,
+          project_budget_usd: 5,
+          project_calls: null,
+          endpoint: null,
+          ...cc,
+        },
+      ],
+      ...over,
+    }) as unknown as UiSnapshot['brain'];
+
+  function shellOf(t: { ctx: TestContext }, over: Partial<DesktopCommands> = {}) {
+    const shell = {
+      restart: vi.fn(async () => true),
+      storeKey: vi.fn(async () => true),
+      allowSpending: vi.fn(async () => true),
+      ...over,
+    };
+    Object.assign(t.ctx.platform.desktop as object, shell);
+    return shell;
+  }
+
+  // ---- A folder without Git (2026-12-10): a Do there waited with a hint that led two screens away.
+
+  it('Do or Plan in a folder without Git says so under the message box, holds Send and keeps the text; Ask is as ever', async () => {
+    const base = makeSnapshot({ brain: waiting() });
+    let folder = { has_git: false, has_commit: false, restart_for_worktrees: false, worktrees_mode: 'off' };
+    const t = await setup({
+      desktop: true,
+      snapshot: { ...base, project: { ...base.project, has_commit: false, worktrees_mode: 'off' } } as UiSnapshot,
+      answers: {
+        'GET /setup': () => ({ state: 'skipped', indexing_enabled: false, workspace: { branch: null, ...folder } }),
+        [`POST ${TURNS}`]: {},
+      },
+    });
+    const saveFirstVersion = vi.fn(async () => {
+      folder = { has_git: true, has_commit: true, restart_for_worktrees: true, worktrees_mode: 'off' };
+      return true;
+    });
+    const shell = shellOf(t, { saveFirstVersion });
+    const note = () => t.q('.ch-git-note') as HTMLElement;
+    typeInto(t.input(), 'Add loyalty points');
+    expect(note().hidden).toBe(true);
+    expect(t.sendBtn().disabled).toBe(false);
+
+    t.mode('do').click();
+    await settle();
+    expect(note().hidden).toBe(false);
+    expect(note().querySelector('.ch-git-why')?.textContent).toBe('This folder isn’t a Git repository yet.');
+    expect(t.sendBtn().disabled).toBe(true);
+    expect(t.sendBtn().title).toBe('This folder needs a Git repository first.');
+    // Enter sends nothing either.
+    t.key({ key: 'Enter' });
+    await settle();
+    expect(t.posts(TURNS)).toHaveLength(0);
+
+    // Plan: Git is said first, planning after it.
+    t.mode('plan').click();
+    await settle();
+    expect(note().hidden).toBe(false);
+    expect((t.q('.ch-plan-note') as HTMLElement).hidden).toBe(true);
+
+    buttonBy(note(), 'Initialize Git repository').click();
+    await settle();
+    expect(saveFirstVersion).toHaveBeenCalledTimes(1);
+    expect(shell.restart).toHaveBeenCalledTimes(1);
+    expect(buttonBy(note(), 'Restart Friday')).toBeTruthy();
+    expect(t.input().value).toBe('Add loyalty points');
+    expect(t.pressed()).toEqual(['plan']);
+
+    t.mode('ask').click();
+    await settle();
+    expect(note().hidden).toBe(true);
+    expect(t.sendBtn().disabled).toBe(false);
+  });
+
+  it('Plan with a planner that only waits to be allowed offers "Turn on planning", which takes the steps and keeps the text and Plan', async () => {
+    const t = await setup({
+      desktop: true,
+      snapshot: makeSnapshot({ brain: waiting() }),
+      answers: {
+        'POST /config/settings': { changed: ['providers.claude-code.allow_remote'] },
+        [`POST ${TURNS}`]: {},
+      },
+    });
+    const shell = shellOf(t);
+    typeInto(t.input(), 'Add loyalty points');
+    t.mode('plan').click();
+    const note = t.q('.ch-plan-note') as HTMLElement;
+    expect(note.hidden).toBe(false);
+    expect(note.querySelector('.ch-plan-why')?.textContent).toBe('Planning is off.');
+    expect(note.querySelector('.ch-plan-how')?.textContent).toBe(
+      'To plan with Claude Code, Friday asks you to allow it for this project and allow it on this computer (up to $2 a day), then restarts.',
+    );
+    expect(Array.from(note.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+      'Turn on planning',
+      'Write plan',
+      'Choose planning provider',
+    ]);
+    expect(buttonBy(note, 'Turn on planning').classList.contains('btn-primary')).toBe(true);
+    expect(t.sendBtn().disabled).toBe(true);
+
+    buttonBy(note, 'Turn on planning').click();
+    // While its dialogs are open nothing here is pressed twice.
+    expect(buttonBy(note, 'Turning on…').disabled).toBe(true);
+    expect(buttonBy(note, 'Write plan').disabled).toBe(true);
+    await settle();
+    expect(t.ctx.confirms.map((c) => c.title)).toEqual(['Allow planning with Claude Code in this project?']);
+    expect(t.posts('/config/settings')[0]?.body).toEqual({ set: { 'providers.claude-code.allow_remote': true } });
+    expect(shell.allowSpending).toHaveBeenCalledWith(2, 'claude-code');
+    expect(shell.restart).toHaveBeenCalledTimes(1);
+    expect(t.posts(TURNS)).toHaveLength(0);
+
+    // Friday is back and plans: the text and Plan are as they were left, and Send sends the plan.
+    t.ctx.board(makeSnapshot({ brain: READY }));
+    expect(note.hidden).toBe(true);
+    expect(t.input().value).toBe('Add loyalty points');
+    expect(t.pressed()).toEqual(['plan']);
+    expect(t.sendBtn().disabled).toBe(false);
+    t.sendBtn().click();
+    await settle();
+    expect(t.posts(TURNS)[0]?.body).toEqual({ text: 'Add loyalty points', mode: 'plan' });
+  });
+
+  it('a cancelled step leaves the button for another press, which asks only what is still missing', async () => {
+    const t = await setup({
+      desktop: true,
+      snapshot: makeSnapshot({ brain: waiting() }),
+      answers: { 'POST /config/settings': { changed: ['providers.claude-code.allow_remote'] } },
+    });
+    const allowSpending = vi.fn(async () => false);
+    const shell = shellOf(t, { allowSpending });
+    t.mode('plan').click();
+    const note = t.q('.ch-plan-note') as HTMLElement;
+    buttonBy(note, 'Turn on planning').click();
+    await settle();
+    expect(shell.restart).not.toHaveBeenCalled();
+    expect(buttonBy(note, 'Turn on planning').disabled).toBe(false);
+    expect(t.ctx.toasts).toEqual([]);
+
+    // The project's part is done now: the next press asks for this computer only.
+    t.ctx.board(makeSnapshot({ brain: waiting({}, { allowed: true }) }));
+    expect(note.querySelector('.ch-plan-how')?.textContent).toBe(
+      'To plan with Claude Code, Friday asks you to allow it on this computer (up to $2 a day).',
+    );
+    allowSpending.mockResolvedValue(true);
+    buttonBy(note, 'Turn on planning').click();
+    await settle();
+    expect(t.ctx.confirms).toHaveLength(1);
+    expect(t.posts('/config/settings')).toHaveLength(1);
+    expect(shell.allowSpending).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no "Turn on planning" in a browser, or where a planner has to be chosen first', async () => {
+    const browser = await setup({ snapshot: makeSnapshot({ brain: waiting() }) });
+    browser.mode('plan').click();
+    const names = (t: { q: (s: string) => HTMLElement | null }) =>
+      Array.from((t.q('.ch-plan-note') as HTMLElement).querySelectorAll('button')).map((b) => b.textContent);
+    expect(names(browser)).toEqual(['Write plan', 'Choose planning provider']);
+    expect(browser.q('.ch-plan-why')?.textContent).toBe(
+      'Planning is off. To turn it on, allow planning to spend on this computer and allow planning for this project.',
+    );
+
+    const unchosen = await setup({
+      desktop: true,
+      snapshot: makeSnapshot({
+        brain: waiting({ choice: { here: null, project: 'claude-code', wanted: 'claude-code' } }),
+      }),
+    });
+    unchosen.mode('plan').click();
+    expect(names(unchosen)).toEqual(['Write plan', 'Choose planning provider']);
+  });
+
+  it('keeps the same buttons under the pointer while the board changes around them', async () => {
+    const t = await setup({ desktop: true, snapshot: makeSnapshot({ brain: waiting() }) });
+    shellOf(t);
+    t.mode('plan').click();
+    const before = buttonBy(t.q('.ch-plan-note') as HTMLElement, 'Turn on planning');
+    t.ctx.board(makeSnapshot({ brain: waiting() }));
+    expect(buttonBy(t.q('.ch-plan-note') as HTMLElement, 'Turn on planning')).toBe(before);
+  });
 });
 
 // ---------------------------------------------------------------- the empty conversation
@@ -1599,6 +2461,63 @@ describe('the Chat: the empty conversation', () => {
     expect(t.q('.ch-msg-text')?.textContent).toBe('Where is the tax added?');
     expect(t.q('.ch-item-open')?.dataset.conversation).toBe(CONV_2);
     expect(readChatMemory(PID, t.storage)).toMatchObject({ open: CONV_2, drafts: {} });
+  });
+
+  it('offers one example of each mode in a project with no chats: a click fills the box and sends nothing', async () => {
+    const t = await setup({ answers: { 'GET /conversations': { conversations: [] } } });
+    const examples = t.q('.ch-examples') as HTMLElement;
+    expect(examples.hidden).toBe(false);
+    expect(examples.getAttribute('aria-label')).toBe('Examples');
+    const buttons = t.all<HTMLButtonElement>('.ch-example');
+    expect(buttons.map((b) => [b.dataset.mode, b.textContent])).toEqual([
+      ['ask', 'AskExplain how this project is organized.'],
+      ['do', 'DoAdd a section to the README on how to run this project.'],
+      ['plan', 'PlanAdd tests for the parts of the code that have none.'],
+    ]);
+    expect(EXAMPLES.map((e) => e.mode)).toEqual(['ask', 'do', 'plan']);
+
+    (buttons[1] as HTMLButtonElement).click();
+    await settle();
+    expect(t.input().value).toBe('Add a section to the README on how to run this project.');
+    expect(t.pressed()).toEqual(['do']);
+    expect(document.activeElement).toBe(t.input());
+    expect(t.sendBtn().disabled).toBe(false);
+    // Nothing went anywhere, and the text is the draft of the new chat like any typed text.
+    expect(t.posts('/conversations')).toHaveLength(0);
+    expect(readChatMemory(PID, t.storage)).toMatchObject({
+      drafts: { new: 'Add a section to the README on how to run this project.' },
+    });
+    // With text in the box the examples step aside: a click never writes over what is there.
+    expect(examples.hidden).toBe(true);
+    typeInto(t.input(), '');
+    expect(examples.hidden).toBe(false);
+    typeInto(t.input(), 'my own words');
+    expect(examples.hidden).toBe(true);
+  });
+
+  it('offers no examples once the project has a chat, nor over a draft, nor before the list is read', async () => {
+    const t = await setup();
+    buttonBy(t.el, 'New chat').click();
+    await settle();
+    expect(t.el.dataset.state).toBe('new');
+    expect((t.q('.ch-examples') as HTMLElement).hidden).toBe(true);
+    t.view.destroy();
+
+    const storage = new MemoryStorage();
+    new ChatMemoryStore(PID, storage).setDraft(null, 'half a thought');
+    const drafted = await setup({ storage, answers: { 'GET /conversations': { conversations: [] } } });
+    expect(drafted.input().value).toBe('half a thought');
+    expect((drafted.q('.ch-examples') as HTMLElement).hidden).toBe(true);
+    drafted.view.destroy();
+
+    const failed = await setup({
+      answers: {
+        'GET /conversations': () => {
+          throw new Error('the read timed out');
+        },
+      },
+    });
+    expect((failed.q('.ch-examples') as HTMLElement).hidden).toBe(true);
   });
 
   it('"New conversation" brings the greeting back, and the reply box with it', async () => {

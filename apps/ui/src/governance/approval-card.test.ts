@@ -77,7 +77,7 @@ describe('approval card', () => {
     );
     const el = card.el;
     expect(el.querySelector('img')).toBeNull();
-    expect(el.textContent).toContain('claude-1');
+    expect(el.textContent).toContain('Claude Code');
     expect(el.textContent).toContain('Add discount codes to pricing');
     const target = el.querySelector('.gv-target .agent-text');
     expect(target?.textContent).toContain(HOSTILE_HTML);
@@ -102,7 +102,7 @@ describe('approval card', () => {
     ]);
     expect(rows.at(-1)).toEqual(['Action', 'Install packages']);
     // Who wants to do what is the card's title (docs/WORDING.md §3).
-    expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('claude-1 wants to install packages');
+    expect(card.el.querySelector('.gv-card-title')?.textContent).toBe('Claude Code wants to install packages');
     const asks = card.el.querySelector('.gv-meta-row:last-child dd') as HTMLElement;
     expect(asks.title).toBe('package.install');
     expect(asks.classList.contains('mono')).toBe(false);
@@ -116,7 +116,7 @@ describe('approval card', () => {
     const dd = other.el.querySelector('.gv-meta-row:last-child dd') as HTMLElement;
     expect(dd.textContent).toBe('future.thing');
     expect(dd.classList.contains('mono')).toBe(true);
-    expect(other.el.querySelector('.gv-card-title')?.textContent).toBe('claude-1 wants approval for future.thing');
+    expect(other.el.querySelector('.gv-card-title')?.textContent).toBe('Claude Code wants approval for future.thing');
     // Only a request to run something calls its target a command.
     expect(other.el.querySelector('.gv-target .gv-field-label')?.textContent).toBe('Target');
     other.destroy();

@@ -86,9 +86,9 @@ describe('approval modal (macro)', () => {
     expect(agentRow(known.el).classList.contains('mono')).toBe(false);
     known.destroy();
     const unknown = open();
-    expect(agentRow(unknown.el).textContent).toBe('claude-1');
-    expect(agentRow(unknown.el).title).toBe('');
-    expect(agentRow(unknown.el).classList.contains('mono')).toBe(true);
+    expect(agentRow(unknown.el).textContent).toBe('Claude Code');
+    expect(agentRow(unknown.el).title).toBe('Agent key: claude-1');
+    expect(agentRow(unknown.el).classList.contains('mono')).toBe(false);
     unknown.destroy();
   });
 

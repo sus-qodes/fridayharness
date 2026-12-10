@@ -43,7 +43,13 @@ export interface AgentActivity {
   /** The latest tool the agent's host asked about or finished. */
   current: ToolActivity | null;
   log: LogLine[];
-  usage: { cost_usd: number | null; input_tokens: number | null; output_tokens: number | null } | null;
+  /** The last spend the agent's host reported, with the attempt it was for (`runId`; null when the event named none). */
+  usage: {
+    cost_usd: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    runId?: string | null;
+  } | null;
   model: string | null;
 }
 

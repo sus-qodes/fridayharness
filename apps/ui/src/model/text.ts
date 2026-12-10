@@ -34,6 +34,23 @@ export function hasHidden(text: string): boolean {
   return found;
 }
 
+/** The patterns that take in every file of the project. */
+const EVERY_FILE = new Set(['**', '**/*', '**/**']);
+
+/** Whether a file pattern of a task's scope takes in every file. */
+export function everyFile(pattern: string): boolean {
+  return EVERY_FILE.has(pattern.trim());
+}
+
+/**
+ * A file pattern of a task's scope as a card shows it: "Any file" for the pattern that takes in
+ * every file ("**" said nothing to a person, 2026-12-10), any other as written, hidden characters
+ * shown. The pattern itself stays in the tooltip and where a person types it.
+ */
+export function scopeWords(pattern: string): string {
+  return everyFile(pattern) ? 'Any file' : visible(pattern);
+}
+
 /**
  * Whether a target can be shown in full on a card: at most `maxLines` lines of `perLine`
  * characters once wrapped. A target that does not fit is decided in the modal, never on one click.

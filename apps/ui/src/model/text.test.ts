@@ -71,3 +71,19 @@ describe('status looks', () => {
     expect(waitsForHuman({ status: 'RUNNING', waiting_reason: null })).toBe(false);
   });
 });
+
+describe('a file pattern of a task', () => {
+  it('reads "Any file" for the pattern that takes in every file, and as written otherwise', async () => {
+    const { everyFile, scopeWords } = await import('./text.js');
+    for (const all of ['**', '**/*', ' ** ']) {
+      expect(everyFile(all), all).toBe(true);
+      expect(scopeWords(all), all).toBe('Any file');
+    }
+    for (const some of ['src/**', '*.md', 'README.md', '***']) {
+      expect(everyFile(some), some).toBe(false);
+      expect(scopeWords(some), some).toBe(some);
+    }
+    // Hidden characters in a pattern stay visible.
+    expect(scopeWords('src/‮**')).toBe('src/⟨U+202E⟩**');
+  });
+});

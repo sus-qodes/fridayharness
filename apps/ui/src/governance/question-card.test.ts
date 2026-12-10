@@ -90,7 +90,7 @@ describe('question cards by kind (plan FD-21)', () => {
       );
       const el = card.el;
       expect(el.querySelector('img')).toBeNull();
-      expect(el.textContent).toContain('claude-1');
+      expect(el.textContent).toContain('Claude Code');
       expect(el.querySelector('.gv-question-text')?.textContent).toBe(`Which algorithm? ${HOSTILE}`);
       const chips = [...el.querySelectorAll('.gv-chip-text')].map((c) => c.textContent);
       expect(chips[0]).toBe(`RS256 ${HOSTILE}`);
@@ -136,7 +136,7 @@ describe('question cards by kind (plan FD-21)', () => {
       expect(chips[0]?.getAttribute('aria-checked')).toBe('true');
       const note = card.el.querySelector('.gv-write-in') as HTMLTextAreaElement;
       // The box says who reads it: the asking agent (review §4, one wording for one act).
-      expect(card.el.querySelector(`label[for="${note.id}"]`)?.textContent).toBe('Reply to claude-1');
+      expect(card.el.querySelector(`label[for="${note.id}"]`)?.textContent).toBe('Reply to Claude Code');
       userFocus(note);
       press(note, '2');
       expect(chips[1]?.getAttribute('aria-checked')).toBe('false');
@@ -353,18 +353,18 @@ describe('question cards by kind (plan FD-21)', () => {
         expect(card.el.textContent).toContain('Looking for an agent that can run it');
         await flush();
         expect(runOn(card.el)).toEqual([
-          'claude-1 (Claude Code)',
+          'Claude Code',
           // A busy agent and one the person runs themselves say so on the button.
           `codex${HOSTILE} (Codex, busy now)`,
-          'antigravity-1 (Antigravity, your editor)',
+          'Antigravity (your editor)',
         ]);
         expect(card.el.querySelector('img')).toBeNull();
         // One click gives it to the agent, which Friday then follows.
         arm(card.el);
-        buttonNamed(card.el, 'claude-1 (Claude Code)').click();
+        buttonNamed(card.el, 'Claude Code').click();
         await flush();
         expect(ctx.transport.to('POST', `/tasks/${TASK}/assign`)[0]?.body).toEqual({ agent_key: 'claude-1' });
-        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Assigned to claude-1. It starts now.');
+        expect(card.el.querySelector('.gv-status')?.textContent).toBe('Assigned to Claude Code. It starts now.');
         card.destroy();
       });
 
@@ -403,7 +403,7 @@ describe('question cards by kind (plan FD-21)', () => {
           'Claude Code',
           'Claude Code 2 (busy now)',
           'Antigravity (your editor)',
-          'codex-9 (Codex)',
+          'Codex 9',
         ]);
         arm(card.el);
         buttonNamed(card.el, 'Claude Code 2 (busy now)').click();
@@ -429,10 +429,10 @@ describe('question cards by kind (plan FD-21)', () => {
         );
         await flush();
         arm(busy.el);
-        buttonNamed(busy.el, 'codex-1').click();
+        buttonNamed(busy.el, 'Codex').click();
         await flush();
         expect(busy.el.querySelector('.gv-status')?.textContent).toBe(
-          'Reserved for codex-1. It starts when that agent is idle.',
+          'Reserved for Codex. It starts when that agent is idle.',
         );
         // The question is still open (it closes when the task starts), so nothing is switched off.
         expect(buttonNamed(busy.el, 'Cancel task').disabled).toBe(false);
@@ -443,10 +443,10 @@ describe('question cards by kind (plan FD-21)', () => {
         );
         await flush();
         arm(own.el);
-        buttonNamed(own.el, 'antigravity-1').click();
+        buttonNamed(own.el, 'Antigravity').click();
         await flush();
         expect(own.el.querySelector('.gv-status')?.textContent).toBe(
-          'Reserved for antigravity-1. Start it in Antigravity with /friday.',
+          'Reserved for Antigravity. Start it in Antigravity with /friday.',
         );
         own.destroy();
       });

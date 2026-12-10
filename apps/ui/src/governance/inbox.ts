@@ -10,7 +10,7 @@ import { PRIORITY } from '../model/status.js';
 import { visible } from '../model/text.js';
 import type { AppContext, Component, DrawerRequest } from '../shell/context.js';
 import { button, h, type Props, replace, setText } from '../ui/dom.js';
-import { cleanText, timeAgo, truncate } from '../ui/format.js';
+import { cleanText, humanize, timeAgo, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { errorText, nextId, taskLine } from './common.js';
 
@@ -67,7 +67,7 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
                   visible(senderName(ctx.store.select('board'), item.from)),
                 ),
                 item.priority === 'high' || item.priority === 'urgent'
-                  ? h('span', { class: 'badge badge-warn' }, PRIORITY[item.priority]?.label ?? item.priority)
+                  ? h('span', { class: 'badge badge-warn' }, PRIORITY[item.priority]?.label ?? humanize(item.priority))
                   : null,
                 item.blocking || item.mode === 'request'
                   ? h('span', { class: 'badge badge-info' }, 'Needs a reply')

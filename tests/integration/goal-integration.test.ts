@@ -866,6 +866,84 @@ describe('landing a completed goal', () => {
     expect(await land(td, goalId)).toMatchObject({ status: 'already', head: landed.head });
   });
 
+  // The walk of 2026-12-09: every merged goal left its worktrees on disk until a person found
+  // "Delete merged worktrees". A merged goal's own clean worktrees now go by themselves.
+  it("removes the merged goal's own worktrees, keeps the branches and leaves another goal alone (2026-12-10)", async () => {
+    const td = await project();
+    const pid = td.project.project_id;
+    const goalId = await completedGoal(td);
+    const other = await goalWith(td, [{ key: 'raise-b', summary: 'Raise b to 2', write: ['src/b.mjs'] }]);
+    const otherTask = other.ids['raise-b'] as string;
+    await work(td, 'be-2', otherTask, { 'src/b.mjs': 'export const b = 2;\n' });
+    await integrationOf(td, otherTask);
+    await runOnce(td);
+    const all = await eventually(
+      () => td.daemon.state.q.worktrees(pid),
+      (list) => list.length === 2 && list.every((w) => w.status === 'released'),
+      'both worktrees to be released',
+    );
+    const mine = all.find((w) => w.task_id !== otherTask);
+    const theirs = all.find((w) => w.task_id === otherTask);
+    if (!mine || !theirs) throw new Error('a worktree per task was expected');
+    expect(existsSync(mine.path)).toBe(true);
+
+    await land(td, goalId);
+    await eventually(
+      () => td.daemon.state.q.worktrees(pid).find((w) => w.worktree_id === mine.worktree_id)?.status,
+      (s) => s === 'removed',
+      "the merged goal's worktree to be removed",
+    );
+    expect(existsSync(mine.path)).toBe(false);
+    // The work is still there to open again: the task's branch and the goal's branch stay.
+    expect(await git(['branch', '--list', `friday/${mine.task_id}`])).not.toBe('');
+    expect(await git(['branch', '--list', `friday/goal-${goalId}`])).not.toBe('');
+    // A goal that is not merged yet keeps its worktree.
+    expect(td.daemon.state.q.worktrees(pid).find((w) => w.worktree_id === theirs.worktree_id)?.status).toBe('released');
+    expect(existsSync(theirs.path)).toBe(true);
+    const removed = td.daemon.state.store.readSince(pid, 0, { types: ['worktree.removed'], limit: 10 });
+    expect(removed).toHaveLength(1);
+    expect(removed[0]?.actor).toMatchObject({ kind: 'system' });
+  });
+
+  it('keeps a worktree that holds something uncommitted, also after a merge made by hand (2026-12-10)', async () => {
+    const td = await project();
+    const pid = td.project.project_id;
+    const { goalId, ids } = await goalWith(td, [
+      { key: 'raise-a', summary: 'Raise a to 2', write: ['src/a.mjs'] },
+      // A file of its own: the project's test keeps a + b small.
+      { key: 'add-c', summary: 'Add c', write: ['src/c.mjs'] },
+    ]);
+    const a = ids['raise-a'] as string;
+    const b = ids['add-c'] as string;
+    await work(td, 'be-1', a, { 'src/a.mjs': 'export const a = 2;\n' });
+    await integrationOf(td, a);
+    await work(td, 'be-2', b, { 'src/c.mjs': 'export const c = 1;\n' });
+    await integrationOf(td, b);
+    await runOnce(td);
+    const all = await eventually(
+      () => td.daemon.state.q.worktrees(pid),
+      (list) => list.length === 2 && list.every((w) => w.status === 'released'),
+      'both worktrees to be released',
+    );
+    const clean = all.find((w) => w.task_id === a);
+    const dirty = all.find((w) => w.task_id === b);
+    if (!clean || !dirty) throw new Error('a worktree per task was expected');
+    // Something a person left in the folder after the task ended.
+    writeFileSync(path.join(dirty.path, 'notes.txt'), 'not committed\n');
+
+    await runGit(ws().projectDir, ['merge', '--no-edit', `friday/goal-${goalId}`]);
+    expect(await plan(td, goalId)).toMatchObject({ state: 'landed' });
+    await eventually(
+      () => td.daemon.state.q.worktrees(pid).find((w) => w.worktree_id === clean.worktree_id)?.status,
+      (s) => s === 'removed',
+      'the clean worktree to be removed',
+    );
+    expect(existsSync(clean.path)).toBe(false);
+    // Never forced: the folder with the note is still there, and still listed.
+    expect(readFileSync(path.join(dirty.path, 'notes.txt'), 'utf8')).toBe('not committed\n');
+    expect(td.daemon.state.q.worktrees(pid).find((w) => w.worktree_id === dirty.worktree_id)?.status).toBe('released');
+  });
+
   // In the trial a goal landed into the project folder while Antigravity worked there, and nothing
   // said so (2026-11-18). The plan names who is at work; landing by itself waits; a person decides.
   it('names an agent at work in the project folder before landing, and does not land by itself meanwhile', async () => {
@@ -2476,6 +2554,55 @@ describe('a question, and one task to do now (2026-11-18)', () => {
     // Only a question has an answer to read.
     const { goalId: planned } = await goalWith(td, [{ key: 'x', summary: 'Raise a', write: ['src/a.mjs'] }]);
     await expect(answer(td, planned)).rejects.toThrow(/is not a question/);
+  }, 120_000);
+
+  it('checks an answer by itself in a project with no project checks, and leaves a change there for the person (2026-12-10)', async () => {
+    // A new project: no check of its own, and automatic verification not trusted on this computer.
+    const td = await project('  checks: []\n');
+    expect(td.project.config.verification.checks).toEqual([]);
+    const goal = await make(td, 'What does a hold?', 'ask');
+    const taskId = await onlyTask(td, goal.goal_id);
+    const w = await begin(td, 'be-1', taskId);
+    await w.fake.client.reportResult({
+      task_id: taskId,
+      run_id: w.start.run_id,
+      status: 'completed_claim',
+      summary: 'a holds 1',
+      answer: 'It holds 1.',
+      changed_paths: [],
+      checks: [],
+    });
+    await w.fake.close();
+    // The answer was left READY_FOR_VERIFICATION, and a minute later handed to the person to check.
+    const done = await eventually(
+      () => taskOf(td, taskId),
+      (t) => t.status === 'COMPLETED' || t.status === 'FAILED',
+      'the answer to be checked',
+    );
+    expect(done.status).toBe('COMPLETED');
+    expect(td.daemon.state.q.latestVerification(taskId)?.checks.map((c) => c.name)).toEqual([
+      'friday.diff',
+      'friday.secrets',
+    ]);
+    expect((await answer(td, goal.goal_id)).state).toBe('ready');
+
+    // A change is not a question: there the rule stands, and the work waits for a person.
+    const change = await make(td, 'Raise a to 2', 'do');
+    const changeTask = await onlyTask(td, change.goal_id);
+    const c = await begin(td, 'be-1', changeTask);
+    writeFileSync(path.join(c.start.working_directory, 'src/a.mjs'), 'export const a = 2;\n');
+    await c.fake.client.reportResult({
+      task_id: changeTask,
+      run_id: c.start.run_id,
+      status: 'completed_claim',
+      summary: 'a is 2',
+      changed_paths: ['src/a.mjs'],
+      checks: [{ name: 'the suite', kind: 'test', command: 'node --test', outcome: 'passed' }],
+    });
+    await c.fake.close();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await taskOf(td, changeTask)).status).toBe('READY_FOR_VERIFICATION');
+    expect(td.daemon.state.q.latestVerification(changeTask) ?? null).toBeNull();
   }, 120_000);
 
   it('fails a question whose agent changed a file, and takes an answer given as the summary alone', async () => {

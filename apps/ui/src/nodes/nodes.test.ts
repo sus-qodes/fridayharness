@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { GoalSummary, SnapshotTask, UiSnapshot } from '@friday/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deriveBoard, type GoalGroup, type PodModel, taskCardNote } from '../model/board.js';
@@ -19,6 +22,8 @@ import {
 import {
   createAgentPod,
   doingWords,
+  liveActivity,
+  mayBeAsking,
   type PodCardModel,
   podModelName,
   podUsage,
@@ -499,6 +504,30 @@ describe('task card', () => {
       taskDuration(makeTask({ started_at: '2026-10-17T10:00:00.000Z', cancelled_at: '2026-10-17T10:01:00.000Z' }), now),
     ).toBe(60_000);
     expect(taskDuration(makeTask({ started_at: '2026-10-17T10:00:00.000Z', status: 'COMPLETED' }), now)).toBeNull();
+    // The clock is the work's (2026-12-10): it stops when the agent hands in, whatever the check takes.
+    const started = '2026-10-17T10:00:00.000Z';
+    const handedIn = '2026-10-17T10:00:17.000Z';
+    for (const status of ['READY_FOR_VERIFICATION', 'VERIFYING', 'FAILED'] as const) {
+      expect(taskDuration(makeTask({ started_at: started, status }), now, handedIn)).toBe(17_000);
+      // Without a hand-in time it is measured as before.
+      expect(taskDuration(makeTask({ started_at: started, status }), now)).toBe(600_000);
+    }
+    // Checked minutes later: still the 17 seconds the answer took.
+    expect(
+      taskDuration(
+        makeTask({ started_at: started, completed_at: '2026-10-17T10:02:37.000Z', status: 'COMPLETED' }),
+        now,
+        handedIn,
+      ),
+    ).toBe(17_000);
+    // Worked on again: the earlier attempt's end is not this one's, and the clock runs.
+    expect(taskDuration(makeTask({ started_at: started, status: 'RUNNING' }), now, handedIn)).toBe(600_000);
+    expect(taskDuration(makeTask({ started_at: started, status: 'REWORK' }), now, handedIn)).toBe(600_000);
+    // A time before the start, or one that is no time, is not believed.
+    expect(taskDuration(makeTask({ started_at: started, status: 'VERIFYING' }), now, '2026-10-17T09:00:00.000Z')).toBe(
+      600_000,
+    );
+    expect(taskDuration(makeTask({ started_at: started, status: 'VERIFYING' }), now, 'soon')).toBe(600_000);
     expect(statText(null)).toBe('—');
     expect(statText({ added: 3, removed: 9 })).toBe('+3 −9');
   });
@@ -557,8 +586,8 @@ describe('goal card', () => {
     expectNoMarkup(node.el);
     const lines = () => [...node.el.querySelectorAll('.nd-story-line')];
     expect(lines().map((l) => l.querySelector('.nd-story-text')?.textContent)).toEqual([
-      'claude-1 is working on “Wizard screens”',
-      `“Settings ${HOSTILE}” waits for “Wizard screens” (claude-1 is working on it)`,
+      'Claude Code is working on “Wizard screens”',
+      `“Settings ${HOSTILE}” waits for “Wizard screens” (Claude Code is working on it)`,
     ]);
     expect(lines().map((l) => l.className)).toEqual(['nd-story-line nd-story-work', 'nd-story-line nd-story-wait']);
     // Said in words for whoever does not see the mark.
@@ -575,7 +604,7 @@ describe('goal card', () => {
     });
     node.update({ group: { ...g, progress: { completed: 1, total: 2 } } });
     expect(lines().map((l) => l.className)).toEqual(['nd-story-line nd-story-you', 'nd-story-line nd-story-done']);
-    expect(lines()[0]?.textContent).toContain('codex-1 needs you');
+    expect(lines()[0]?.textContent).toContain('Codex needs you');
     node.destroy();
   });
 
@@ -934,6 +963,40 @@ describe('goal card', () => {
     });
   });
 
+  // "NO PLAN1 merged" (2026-12-09): the badge of a change asked for in the Chat ran into the words
+  // beside it. It is shorter now, a thing of its own beside the merge count, and neither is squeezed.
+  it('says "One task" for a change asked for in the Chat, apart from what was merged', () => {
+    const ctx = makeContext();
+    const done = group({
+      goal: makeGoal({ mode: 'do', status: 'COMPLETED' }),
+      integration: { integrated: 1, conflicted: 0, failed: 0, not_needed: 0 },
+    });
+    const node = createGoalNode(ctx, { group: done });
+    const foot = node.el.querySelector('.nd-goal-foot') as HTMLElement;
+    const badges = Array.from(foot.querySelectorAll(':scope > .badge')).map((b) => b.textContent);
+    expect(badges).toEqual(['One task']);
+    expect(foot.querySelector(':scope > .badge')?.getAttribute('title')).toBe(
+      'Started from your message, without a plan',
+    );
+    expect(foot.querySelector(':scope > .nd-integration')?.textContent).toBe('1 merged');
+    // Never "No plan yet" for it, with or without a plan record.
+    const bare = createGoalNode(ctx, {
+      group: group({
+        goal: makeGoal({ mode: 'do', status: 'CANCELLED', plan_id: null }),
+        active: null,
+        proposed: null,
+      }),
+    });
+    expect(bare.el.textContent).not.toContain('No plan yet');
+    expect(bare.el.querySelector('.nd-goal-foot > .badge')?.textContent).toBe('One task');
+    // The style sheet keeps both from being squeezed under each other.
+    const css = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles', 'nodes.css'),
+      'utf8',
+    );
+    expect(css).toMatch(/\.nd-goal-foot > \.badge,\s*\.nd-goal-foot > \.nd-integration \{\s*flex-shrink: 0;/);
+  });
+
   it('computes percentages and integration text', () => {
     expect(progressPercent({ completed: 0, total: 0 })).toBe(0);
     expect(progressPercent({ completed: 2, total: 3 })).toBe(67);
@@ -953,7 +1016,8 @@ describe('agent pod', () => {
     return {
       current: { at: 1, tool: `Edit${ZW}`, kind, target, decision: 'allow', taskId: 'task_00000000000000000000api001' },
       log: [],
-      usage: { cost_usd: 0.18, input_tokens: 18_000, output_tokens: 400 },
+      // Reported for the attempt the agent is on.
+      usage: { cost_usd: 0.18, input_tokens: 18_000, output_tokens: 400, runId: pod().run?.run_id ?? null },
       model: null,
     };
   }
@@ -1039,6 +1103,35 @@ describe('agent pod', () => {
     expect(node.el.querySelector('[data-role="may-ask"]')).toBeNull();
   });
 
+  // The card said "Idle" on one line and "Working" on the next (2026-12-09): the last tool of a
+  // task that had ended stayed the current one, since a turn-end never came (Codex sends none).
+  it('says nothing is going on once the agent no longer holds the task its last tool was for', () => {
+    const ctx = makeContext();
+    const held = pod();
+    const run = activity('src/api.ts');
+    expect(held.taskId).toBe(run.current?.taskId);
+    const node = createAgentPod(ctx, model({ pod: held, activity: run }));
+    expect(node.el.querySelector('.nd-tool')?.textContent).toBe('Editing');
+    expect(liveActivity({ pod: held, activity: run })).toBe(run.current);
+
+    // The task ended and the agent is free: the board holds no task for it.
+    const free = { ...held, taskId: null, task: null, working: false, agent: { ...held.agent, status: 'AVAILABLE' } };
+    node.update(model({ pod: free as PodModel, activity: run }));
+    expect(node.el.querySelector('[data-role="doing"]')?.textContent).toMatch(/^Idle/);
+    expect(node.el.querySelector('.nd-tool')?.textContent).toBe('No activity');
+    expect(node.el.querySelector('.nd-target')).toBeNull();
+    expect(liveActivity({ pod: free as PodModel, activity: run })).toBeNull();
+    expect(mayBeAsking({ pod: free as PodModel, activity: run, now: 1e9 })).toBe(false);
+
+    // On another task by now: the old task's tool is not what it does there.
+    const moved = { ...held, taskId: 'task_00000000000000000000other1' };
+    expect(liveActivity({ pod: moved as PodModel, activity: run })).toBeNull();
+    // A tool that names no task (a session its person works in, outside any task) is still shown.
+    const loose = { ...run, current: run.current ? { ...run.current, taskId: null } : null };
+    expect(liveActivity({ pod: free as PodModel, activity: loose })).toBe(loose.current);
+    expect(liveActivity({ pod: held, activity: null })).toBeNull();
+  });
+
   it('opens the live stream on click and Enter, and shows a command as text', () => {
     const ctx = makeContext();
     const node = createAgentPod(ctx, model({ activity: activity(`rm -rf /${BIDI}`, 'command') }));
@@ -1071,6 +1164,32 @@ describe('agent pod', () => {
     expect(t).not.toContain('L0');
     expect(t).toContain('Runs in your editor');
     expect(podUsage({ pod: p, activity: null })).toEqual({ cost: '—', tokens: '—' });
+    // What the agent reported for another attempt is not this attempt's spend (2026-12-10): the card
+    // showed the cost of the message before while it worked on the next one.
+    const run = { ...(pod().run as NonNullable<PodModel['run']>), run_id: 'run_now' };
+    const on = { ...p, run, usage: null };
+    const earlier = {
+      current: null,
+      log: [],
+      model: null,
+      usage: { cost_usd: 0.07, input_tokens: 900, output_tokens: 100 },
+    };
+    expect(podUsage({ pod: on, activity: { ...earlier, usage: { ...earlier.usage, runId: 'run_before' } } })).toEqual({
+      cost: '—',
+      tokens: '—',
+    });
+    expect(podUsage({ pod: on, activity: earlier })).toEqual({ cost: '—', tokens: '—' });
+    expect(podUsage({ pod: on, activity: { ...earlier, usage: { ...earlier.usage, runId: 'run_now' } } })).toEqual({
+      cost: '$0.07',
+      tokens: '1.0k',
+    });
+    // An agent on no attempt shows no spend "so far".
+    expect(
+      podUsage({
+        pod: { ...p, run: null, usage: null },
+        activity: { ...earlier, usage: { ...earlier.usage, runId: 'run_before' } },
+      }),
+    ).toEqual({ cost: '—', tokens: '—' });
     expect(podModelName({ pod: { ...p, run: null }, activity: null })).toBeNull();
     expect(vendorLabel({ harness: null })).toBe('Agent');
   });

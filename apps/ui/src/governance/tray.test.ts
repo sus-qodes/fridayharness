@@ -126,7 +126,7 @@ describe('the "Waiting for you" tray', () => {
     const tray = mountDecisionsTray(ctx, host);
     const text = host.textContent ?? '';
     expect(text).toContain('Changes to review');
-    expect(text).toContain(`claude-1 finished · Add ${HOSTILE}`);
+    expect(text).toContain(`Claude Code finished · Add ${HOSTILE}`);
     expect(text).toContain('Goal ready to merge');
     expect(host.querySelector('img')).toBeNull();
     const rows = [...host.querySelectorAll<HTMLButtonElement>('.gv-tray-list button')];

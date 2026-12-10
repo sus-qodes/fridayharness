@@ -70,6 +70,7 @@ import { landGoal, landPlan, putSetAsideBack } from './land.js';
 import type { Logger } from './log.js';
 import type { OperationManager } from './operations.js';
 import type { EffectivePolicy } from './policy.js';
+import { pushFolder, pushPlan } from './push.js';
 import type { RecoveryManager } from './recovery.js';
 import type { RoutingService } from './routing.js';
 import { type AuthInfo, callerFor, dispatchRpc } from './rpc.js';
@@ -550,6 +551,15 @@ export function buildApp(deps: AppDeps): Hono<Env> {
   app.get(`${P}/goals/:gid/land`, allow(...OPERATOR), async (c) =>
     c.json(await landPlan(state, project, c.req.param('gid'))),
   );
+  // What pushing the folder's branch would do, read before anyone clicks (2026-12-10): the branch,
+  // the remote and the commits that would go. Nothing is fetched.
+  app.get(`${P}/folder/push`, allow(...OPERATOR), async (c) => c.json(await pushPlan(project)));
+  // A person pushes that branch: the desktop asks first (`confirm_and_send`). The body names the
+  // commit they were shown, and a branch that has moved since is not pushed. Never forced.
+  app.post(`${P}/folder/push`, allow(...OPERATOR), async (c) => {
+    const body = z.object({ head: z.string().regex(/^[0-9a-f]{40,64}$/) }).parse(await json(c));
+    return c.json(await pushFolder(state, project, humanOf(c), body.head));
+  });
   // The few settings of config.yaml a person changes from the interface (`EDITABLE_SETTINGS`).
   // None applies on its own say: automatic verification waits for this clone's trust, remote
   // planning for this machine's approval, the planner's provider for a restart.

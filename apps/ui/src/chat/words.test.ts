@@ -17,6 +17,7 @@ import {
   stepWords,
   stoppable,
   verificationWords,
+  withoutMarks,
   workerByKey,
 } from './words.js';
 
@@ -39,6 +40,33 @@ describe('a conversation’s state in words', () => {
     expect(lastLine({ last_text: 'fix the price', last_author: 'human' })).toBe('You: fix the price');
     expect(lastLine({ last_text: null, last_author: null })).toBe('No messages yet');
     expect(lastLine({ last_text: 'x'.repeat(500), last_author: 'agent' }).length).toBeLessThanOrEqual(121);
+  });
+
+  it('shows an agent’s last line without the marks of its formatting (2026-12-10)', () => {
+    const line = (last_text: string) => lastLine({ last_text, last_author: 'agent' });
+    expect(line('**Done.** The total is rounded in `price.ts`.')).toBe('Done. The total is rounded in price.ts.');
+    expect(line('## Summary\n\n- **Added** a README section\n- Ran *all* the tests')).toBe(
+      'Summary Added a README section Ran all the tests',
+    );
+    expect(line('> quoted\n1. kept as a number')).toBe('quoted 1. kept as a number');
+    expect(line('```ts\nconst a = 1;\n```')).toBe('const a = 1;');
+    // What only looks like a mark is left alone: arithmetic, globs, names with underscores.
+    expect(line('2 * 3 * 4 is 24')).toBe('2 * 3 * 4 is 24');
+    expect(line('matches src/**/*.ts and a_b_c')).toBe('matches src/**/*.ts and a_b_c');
+    expect(line('src/*.ts and lib/*.js, also *.md and *.txt')).toBe('src/*.ts and lib/*.js, also *.md and *.txt');
+    expect(line('__Note__ stays as written')).toBe('__Note__ stays as written');
+    expect(line('It is (*really*) done, *now*.')).toBe('It is (really) done, now.');
+    expect(line('5 - 3 = 2')).toBe('5 - 3 = 2');
+    expect(line('uses __init__.py and __name__')).toBe('uses __init__.py and __name__');
+    // The person’s own words are shown as typed.
+    expect(lastLine({ last_text: 'make **this** bold', last_author: 'human' })).toBe('You: make **this** bold');
+  });
+
+  it('withoutMarks keeps the words and the line breaks', () => {
+    expect(withoutMarks('# Title\n**bold** and *slanted* and `code`')).toBe('Title\nbold and slanted and code');
+    expect(withoutMarks('**two\nlines**')).toBe('two\nlines');
+    expect(withoutMarks('no marks here')).toBe('no marks here');
+    expect(withoutMarks('')).toBe('');
   });
 });
 

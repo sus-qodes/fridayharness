@@ -46,6 +46,7 @@ import { profileCache } from './execution.js';
 import { GraphService } from './graph-service.js';
 import { IntegrationManager } from './integration.js';
 import { landGoal, landingWatch } from './land.js';
+import { type LockHolder, lockIsHeld } from './lock.js';
 import { createLogger, type Level, type Logger, silentLogger } from './log.js';
 import { type ManagedWorkers, managedWorkers } from './not-started.js';
 import { OperationManager } from './operations.js';
@@ -217,16 +218,11 @@ function applyRouting(routing: RoutingService, cfg: FridayConfig): void {
   routing.roleRegistry = roles;
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** One daemon per project (ADR-0012): an exclusive lock file in the private directory. */
+/**
+ * One daemon per project (ADR-0012): an exclusive lock file in the private directory. A lock left
+ * by a daemon that was killed is taken over, also when its process id has since gone to another
+ * program (`lockIsHeld`).
+ */
 function acquireLock(dir: string, instanceId: string): string {
   const lock = path.join(dir, 'daemon.lock');
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -237,14 +233,16 @@ function acquireLock(dir: string, instanceId: string): string {
       return lock;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      let holder: { pid?: number } = {};
+      let holder: LockHolder = {};
       try {
-        holder = JSON.parse(readFileSync(lock, 'utf8')) as { pid?: number };
+        const read: unknown = JSON.parse(readFileSync(lock, 'utf8'));
+        if (read && typeof read === 'object') holder = read as LockHolder;
       } catch {
         // unreadable lock: treat as stale
       }
-      // close() always removes the lock, so a lock held by a live pid (even this one) is a live daemon.
-      if (holder.pid && pidAlive(holder.pid)) {
+      // close() always removes the lock, so a lock held by the live process that wrote it (even
+      // this one) is a live daemon.
+      if (lockIsHeld(holder)) {
         throw new FridayError(
           'invalid_request',
           `a Friday daemon is already running for this project (pid ${holder.pid})`,
@@ -593,6 +591,34 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       );
     },
   );
+  // A merged goal's worktrees are no longer needed (2026-12-10): they stayed on disk until a person
+  // found "Delete merged worktrees" in the Merge dialog or in Settings. Once a goal is in the
+  // person's branch (merged here, by itself, or noticed as merged by hand), the worktrees of its
+  // tasks are removed: only released ones, only clean ones (never forced), never another goal's.
+  // Their branches stay, so the work can be opened again. What could not be removed is logged, and
+  // "Delete merged worktrees" tries it again.
+  const cleaning = new Set<string>();
+  const cleanAfterLanding = async (goalId: string): Promise<void> => {
+    if (cleaning.has(goalId)) return;
+    cleaning.add(goalId);
+    try {
+      // The last task's worktree is released a moment after its work was integrated.
+      await workspaces.idle(10_000);
+      const r = await workspaces.prune({ kind: 'system', id: 'friday' }, { goalId });
+      if (r.removed.length || r.kept.length) {
+        logger.info('worktrees of a merged goal removed', { goal_id: goalId, removed: r.removed.length, kept: r.kept });
+      }
+    } finally {
+      cleaning.delete(goalId);
+    }
+  };
+  const stopCleaning = state.transport.subscribe({ project_id: project.project_id, types: ['goal.landed'] }, (e) => {
+    const goalId = (e.payload as { goal_id?: string }).goal_id;
+    if (!goalId || state.q.findGoal(project.project_id, goalId)?.status !== 'COMPLETED') return;
+    void cleanAfterLanding(goalId).catch((err) =>
+      logger.warn('worktrees of a merged goal were not removed', { goal_id: goalId, message: (err as Error).message }),
+    );
+  });
   // Lost and failed attempts: assessed, preserved, fenced and reassigned within limits (ADR-0026).
   const recovery = new RecoveryManager({
     state,
@@ -1044,6 +1070,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       if (landingTimer) clearInterval(landingTimer);
       stopWorkspaces();
       stopLanding();
+      stopCleaning();
       stopAutoVerify();
       stopResumeSweep();
       // Integrations and worktree jobs in flight finish first, within a bound: no git process the

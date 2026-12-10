@@ -16,6 +16,31 @@ const PRODUCTS: Record<string, string> = {
   antigravity: 'Antigravity',
 };
 
+/**
+ * The keys Friday itself gives the agents it starts: "claude-1", "codex-2", "antigravity-run-1"
+ * (and "antigravity-1" for the Antigravity a person opens).
+ */
+const OWN_KEYS: readonly [RegExp, string][] = [
+  [/^claude-(\d{1,3})$/, 'claude-code'],
+  [/^codex-(\d{1,3})$/, 'codex'],
+  [/^antigravity(?:-run)?-(\d{1,3})$/, 'antigravity'],
+];
+
+/**
+ * An agent the board no longer knows a session of (it ended, Friday was restarted), named from a
+ * key Friday gave it: "Claude Code" for "claude-1", "Claude Code 2" for "claude-2". Null for any
+ * other key: a name a person typed says nothing about the product behind it. Without this a card
+ * about finished work read "claude-1 finished it" once its agent had gone (2026-12-10).
+ */
+export function productOfKey(key: string | null | undefined): string | null {
+  if (!key) return null;
+  for (const [shape, host] of OWN_KEYS) {
+    const n = Number(shape.exec(key)?.[1] ?? 0);
+    if (n >= 1) return n === 1 ? (PRODUCTS[host] as string) : `${PRODUCTS[host]} ${n}`;
+  }
+  return null;
+}
+
 /** What of the board names its agents. */
 type AgentBoard = Pick<UiSnapshot, 'agents' | 'harnesses'>;
 
@@ -92,11 +117,12 @@ export function boardAgentNames(board: AgentBoard | null | undefined): Map<strin
 
 /**
  * An agent as every screen names it: "Claude Code", or "Claude Code 2" when it is the second of
- * its product on the board; null when the board knows no session under this key.
+ * its product on the board. One the board knows no session of is named from its key when Friday
+ * gave it that key (`productOfKey`); null for any other.
  */
 export function agentName(board: AgentBoard | null | undefined, key: string | null | undefined): string | null {
   if (!board || !key) return null;
-  return boardAgentNames(board).get(key) ?? agentProduct(board, key);
+  return boardAgentNames(board).get(key) ?? agentProduct(board, key) ?? productOfKey(key);
 }
 
 /**
@@ -140,4 +166,34 @@ export function senderName(
   if (from.kind === 'master_brain') return 'Planning model';
   if (from.kind === 'system') return 'Friday';
   return from.kind;
+}
+
+/** The shape of the keys Friday gives, where one stands as a word of its own in a sentence. */
+const OWN_KEY_IN_TEXT = /(?<![\w./\\-])(?:claude|codex|antigravity(?:-run)?)-\d{1,3}(?![\w-]|\.\w)/g;
+
+/** A key the board knows, as a pattern for the same place in a sentence. */
+function keyInText(key: string): RegExp {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\w./\\\\-])${escaped}(?![\\w-]|\\.\\w)`, 'g');
+}
+
+/**
+ * A sentence Friday's service wrote ("waits for “Settings” (codex-1 is working on it)"), with
+ * the agents in it named as every screen names them. The service writes an agent by its key: the
+ * command line reads the same sentence. Only a key standing as a word of its own is taken, never
+ * part of a path or a file name ("docs/codex-1.md"), and only the keys Friday gives or the board
+ * knows. Not for text an agent or a person wrote.
+ */
+export function withAgentNames(board: AgentBoard | null | undefined, text: string): string {
+  if (!text) return text;
+  const name = (key: string) => (board ? agentName(board, key) : productOfKey(key));
+  let out = text.replace(OWN_KEY_IN_TEXT, (key) => name(key) ?? key);
+  for (const agent of board?.agents ?? []) {
+    const key = agent.agent_key;
+    if (key.length < 3 || !out.includes(key)) continue;
+    const known = name(key);
+    if (!known) continue;
+    out = out.replace(keyInText(key), known);
+  }
+  return out;
 }

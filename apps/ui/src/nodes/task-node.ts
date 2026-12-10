@@ -15,7 +15,7 @@ import type {
   SnapshotTask,
   VerificationView,
 } from '@friday/protocol';
-import { agentLabel, agentName } from '../model/agent-names.js';
+import { agentLabel, agentName, withAgentNames } from '../model/agent-names.js';
 import {
   assignableAgents,
   CRITERIA_SHOWN,
@@ -36,7 +36,7 @@ import {
   waitNoteText,
   wordsFor,
 } from '../model/status.js';
-import { visible } from '../model/text.js';
+import { everyFile, scopeWords, visible } from '../model/text.js';
 import { cancelTask } from '../shell/cancel-task.js';
 import { type AppContext, openDrawer, openModal } from '../shell/context.js';
 import { button, h, replace, setVar, toggleClass } from '../ui/dom.js';
@@ -106,14 +106,27 @@ export function taskActions(
   return out;
 }
 
-/** Started → completed (or cancelled, or now while it is still open). */
+/** The agent has handed its work in: what happens to the task from here is Friday's check, or a person's. */
+const HANDED_IN: ReadonlySet<string> = new Set(['READY_FOR_VERIFICATION', 'VERIFYING', 'FAILED', 'COMPLETED']);
+
+/**
+ * How long the work took: from its start until its agent handed it in (`handedIn`, the end of the
+ * task's last attempt), or until it was cancelled, or until now while it is worked on.
+ *
+ * The clock ran until the task was COMPLETED, which is when Friday's check had passed: a question
+ * answered in 17 seconds read "2m 37s", the time until someone ran the check, and work whose check
+ * failed counted forever (2026-12-09). Without a hand-in time it is measured as before.
+ */
 export function taskDuration(
   task: Pick<SnapshotTask, 'started_at' | 'completed_at' | 'cancelled_at' | 'status'>,
   now: number,
+  handedIn: string | null = null,
 ): number | null {
   if (!task.started_at) return null;
   const start = Date.parse(task.started_at);
   if (Number.isNaN(start)) return null;
+  const handed = handedIn && HANDED_IN.has(task.status) ? Date.parse(handedIn) : Number.NaN;
+  if (!Number.isNaN(handed) && handed >= start) return handed - start;
   const endIso = task.completed_at ?? task.cancelled_at;
   const end = endIso ? Date.parse(endIso) : TERMINAL_STATUSES.has(task.status) ? Number.NaN : now;
   if (Number.isNaN(end)) return null;
@@ -481,7 +494,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
           'div',
           { class: 'nd-scope' },
           h('span', { class: 'nd-label' }, 'Files it can change'),
-          pills(write, 3, (g) => pill(visible(g), 'mono', visible(g))),
+          pills(write, 3, (g) => pill(scopeWords(g), everyFile(g) ? '' : 'mono', visible(g))),
         )
       : null;
 
@@ -506,7 +519,10 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
       // worker that continues it) it says more than the error the task stopped with, and it is
       // not "Not started yet": that is said of a task that never ran (`waitNoteText`).
       // Shortened to keep the card's height; the whole note, with what to do at its end, on hover.
-      const said = waitNoteText(t, cleanText(t.delegation_note ?? ''), hasStarted(t, m.run));
+      const said = withAgentNames(
+        ctx.store.select('board'),
+        waitNoteText(t, cleanText(t.delegation_note ?? ''), hasStarted(t, m.run)),
+      );
       note = h(
         'div',
         { class: 'nd-note nd-note-quiet', role: 'note', title: truncate(said, 1000) },
@@ -555,13 +571,13 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
 
     replace(body, head, summary, meta, scope, criteria, note, badges);
 
-    const ms = taskDuration(t, m.now);
+    const ms = taskDuration(t, m.now, m.run?.ended_at ?? null);
     const stats = h(
       'div',
       { class: 'nd-stats' },
       h(
         'span',
-        { title: 'Time from start to completion' },
+        { title: 'Time from start until the agent handed in its work' },
         nodeIcon('hourglass', 11),
         ms === null ? '—' : duration(ms),
       ),
@@ -599,7 +615,7 @@ export function createTaskNode(ctx: AppContext, initial: TaskCardModel): NodeVie
 
   function render(force = false): void {
     const m = model;
-    const ms = taskDuration(m.task, m.now);
+    const ms = taskDuration(m.task, m.now, m.run?.ended_at ?? null);
     const print = fingerprint([
       m.task,
       // The name the card gives its agent changes when a second one of its product joins.

@@ -1,6 +1,7 @@
 import type { ProjectIntentView, ProjectSetupView } from '@friday/protocol';
 import { boardWorkerWords, WORKER_BY_ITSELF } from '../model/status.js';
 import { field, plain, textarea } from '../panels/common.js';
+import { GIT_WORDS, type GitNeed, gitNeedOf, initializeGit, startedWithoutGit } from '../panels/git-start.js';
 import { errorDetail } from '../shell/act.js';
 import { type AppContext, type Component, closeDrawer, openDrawer } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
@@ -28,24 +29,69 @@ function indexStatus(view: ProjectSetupView): string {
   }
 }
 
-/** Reports progress above the board and leaves the board usable. */
+/** What the notice says of a folder that lacks Git, in one line. */
+const GIT_NOTICE: Record<GitNeed, string> = {
+  repository: 'This folder isn’t a Git repository yet. Do, Plan and code indexing need one with a first commit.',
+  commit: 'This Git repository has no commits yet. Do, Plan and code indexing need a first commit.',
+  restart: 'The Git repository is ready. Restart Friday to run Do and Plan in Git worktrees.',
+};
+
+/**
+ * Reports progress above the board and leaves the board usable.
+ *
+ * A folder that lacks Git (2026-12-10): the notice said 'Code indexing is waiting for Git', the
+ * least of what the person misses (Do and Plan wait too), led to Project setup for the one button
+ * that fixes it, and said nothing at all with indexing turned off. It says what is missing, with
+ * that button. The board says what Friday read when it started; the folder is read again here.
+ */
 export function mountProjectSetupNotice(ctx: AppContext): Component {
   const status = h('span', { role: 'status' });
+  const desktop = ctx.platform.desktop;
+  let need: GitNeed | null = null;
+  let working = false;
+  let stopped = false;
+  let started = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gitBtn = button(
+    '',
+    async () => {
+      if (working) return;
+      working = true;
+      gitBtn.disabled = true;
+      try {
+        if (need === 'restart') await ctx.act('Couldn’t restart Friday', async () => desktop?.restart());
+        else await initializeGit(ctx);
+      } finally {
+        working = false;
+        gitBtn.disabled = false;
+        clearTimeout(timer);
+        if (!stopped) void poll();
+      }
+    },
+    { class: 'btn btn-primary', hidden: true },
+  );
   const el = h(
     'aside',
     { class: 'sh-project-setup', hidden: true },
     status,
-    button('Project setup', () => openDrawer(ctx, { kind: 'project-setup' })),
+    h(
+      'span',
+      { class: 'sh-project-setup-actions' },
+      gitBtn,
+      button('Project setup', () => openDrawer(ctx, { kind: 'project-setup' })),
+    ),
   );
-  let stopped = false;
-  let started = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const poll = async () => {
     try {
-      const view = await ctx.api.projectSetup();
+      const noGit = startedWithoutGit(ctx.store.select('board'));
+      const view = await ctx.api.projectSetup(noGit);
       if (stopped || !view?.state) return;
-      el.hidden = view.state === 'done' || (view.state === 'skipped' && !view.indexing_enabled);
-      setText(status, indexStatus(view));
+      need = noGit ? gitNeedOf(view.workspace) : null;
+      el.hidden = !need && (view.state === 'done' || (view.state === 'skipped' && !view.indexing_enabled));
+      const canAct = need === 'restart' ? Boolean(desktop) : Boolean(desktop?.saveFirstVersion);
+      gitBtn.hidden = !(need && canAct);
+      if (need) setText(gitBtn, GIT_WORDS[need].action);
+      setText(status, need ? GIT_NOTICE[need] : indexStatus(view));
       if (!el.hidden) timer = setTimeout(() => void poll(), view.state === 'running' ? POLL_MS : 4 * POLL_MS);
     } catch {
       if (!stopped) timer = setTimeout(() => void poll(), 5 * POLL_MS);

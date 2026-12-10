@@ -284,7 +284,7 @@ describe('notifications (plan FD-25)', () => {
       'Friday — shop: 2 more items need your input',
     ]);
     expect(f.shown[0]?.options?.body).toBe(`Stack? ${HOSTILE}`);
-    expect(f.shown[2]?.options?.body).toBe('codex-1: Which names?');
+    expect(f.shown[2]?.options?.body).toBe('Codex: Which names?');
   });
 
   it('announces work to verify and a goal ready to land, once each', () => {
@@ -303,7 +303,7 @@ describe('notifications (plan FD-25)', () => {
     });
     const notices = diffNotices(memory, board, NOW);
     expect(notices.map((n) => [n.title, n.body, n.taskId])).toEqual([
-      ['A task is ready for review', `claude-1: Add the API ${HOSTILE}`, 't1'],
+      ['A task is ready for review', `Claude Code: Add the API ${HOSTILE}`, 't1'],
       ['A goal is ready to merge', 'Add discount codes', null],
     ]);
     expect(diffNotices(memory, board, NOW)).toEqual([]);
@@ -420,7 +420,7 @@ describe('notifications (plan FD-25)', () => {
     expect(f.shown).toHaveLength(1);
     expect(f.shown[0]?.title).toBe('A message needs your reply — Friday — shop');
     expect(f.shown[0]?.options).toMatchObject({
-      body: `claude-1: Which plan names? ${HOSTILE}`,
+      body: `Claude Code: Which plan names? ${HOSTILE}`,
       tag: 'message:dlv_req',
     });
     f.shown[0]?.onclick?.call(undefined as never, new Event('click'));

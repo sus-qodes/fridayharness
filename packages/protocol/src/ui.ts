@@ -571,6 +571,35 @@ export interface HostBlockView {
   until: string | null;
 }
 
+/**
+ * `GET …/folder/push`: what pushing the project folder's branch would do now (2026-12-10). It
+ * changes nothing and reaches no remote: what the remote has is what the folder last knew of it.
+ */
+export interface PushPlanView {
+  /**
+   * `ready`: there are commits to push. `up_to_date`: the remote branch has them all. `no_remote`:
+   * the project has no remote. `blocked`: something is in the way (`reason`).
+   */
+  state: 'ready' | 'up_to_date' | 'no_remote' | 'blocked';
+  /** Why not `ready`, in words a person can act on. */
+  reason: string | null;
+  /** The branch the project folder has checked out; null on a detached HEAD. */
+  branch: string | null;
+  /** The commit at its tip: a push names it, and is refused when the branch has moved since. */
+  head: string | null;
+  remote: string | null;
+  /** The branch on the remote, by its short name. */
+  remote_branch: string | null;
+  /** Where the remote is (host and path), without the sign-in details its URL may carry. */
+  remote_url: string | null;
+  /** The branch was never pushed: this push creates it on the remote and makes it the upstream. */
+  sets_upstream: boolean;
+  /** How many commits would go, the person's own among them. */
+  commits: number;
+  /** The first lines of the newest of them; ten at most. */
+  subjects: string[];
+}
+
 /** `GET …/goals/:gid/land`: what Land would do now; it changes nothing. */
 export interface LandPlanView {
   goal_id: string;

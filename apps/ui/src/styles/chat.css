@@ -624,17 +624,14 @@
   flex-direction: column;
   gap: 3px;
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.ch-space dt {
-  color: var(--dim);
-}
-
-.ch-space dd {
+.ch-space li {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -742,6 +739,89 @@
   font-size: var(--text-title-sm);
 }
 
+/* The steps of finished work, on the entry itself: the main one first, the dialog last. */
+.ch-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A button laid out by `.btn` stays on screen when hidden: said here, for "Details…" beside "Merge…". */
+.ch-entry-actions > [hidden],
+.ch-setup > [hidden] {
+  display: none;
+}
+
+/* Where merged work went, once its entry is gone. */
+.ch-merged {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--green-2);
+  font-size: var(--text-sm);
+}
+
+.ch-merged[hidden] {
+  display: none;
+}
+
+/* Whether the merged branch is pushed, with Push when it is not: in the Chat and in the Merge dialog. */
+.push-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-sm);
+}
+
+.push-line[hidden] {
+  display: none;
+}
+
+.push-text {
+  overflow-wrap: anywhere;
+}
+
+/* What the project can set up once, under the last finished work that waits. */
+.ch-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px dashed var(--border-medium);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.ch-setup[hidden] {
+  display: none;
+}
+
+.ch-setup-title {
+  color: var(--dim);
+  font-size: var(--text-caption);
+}
+
+.ch-setup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.ch-setup-text {
+  flex: 1;
+  min-width: 200px;
+  line-height: 1.45;
+}
+
+.ch-setup-dismiss {
+  align-self: flex-start;
+  color: var(--dim);
+}
+
 /* ---- The empty conversation: a picture, a greeting, and the reply box under them */
 
 .ch-empty {
@@ -801,6 +881,57 @@
   width: min(720px, 100%);
   margin-top: 14px;
   text-align: left;
+}
+
+/* One example of each mode, under the reply box of a project's first chat */
+
+.ch-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(720px, 100%);
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.ch-examples[hidden] {
+  display: none;
+}
+
+.ch-example {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--dim);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: default;
+}
+
+.ch-example:hover,
+.ch-example:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text);
+}
+
+.ch-example-mode {
+  flex: none;
+  min-width: 34px;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.ch-example-text {
+  overflow-wrap: anywhere;
 }
 
 .ch-foot {
@@ -962,6 +1093,7 @@
 }
 
 .ch-plan-note,
+.ch-git-note,
 .ch-composer-error {
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -969,17 +1101,20 @@
   line-height: 1.5;
 }
 
-.ch-plan-note {
+.ch-plan-note,
+.ch-git-note {
   border: 1px solid rgba(245, 165, 36, 0.35);
   background: rgba(245, 165, 36, 0.07);
 }
 
 .ch-plan-note[hidden],
+.ch-git-note[hidden],
 .ch-composer-error[hidden] {
   display: none;
 }
 
-.ch-plan-note p {
+.ch-plan-note p,
+.ch-git-note p {
   margin: 0 0 6px;
 }
 

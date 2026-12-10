@@ -3,8 +3,10 @@
  * (Ask, Do, Plan) and Send inside it, who answers behind one optional control, and the project
  * with its branch just below.
  *
- * - **Ask** is selected for a new conversation and again after every send: typing in the chat never
- *   changes the project by itself. Do and Plan are chosen at the point of sending, each time.
+ * - **Ask** is selected for a new conversation, and when another conversation is opened: typing in
+ *   the chat never changes the project by itself. A sent **Do** stays selected in the conversation
+ *   it went into (2026-12-10), so a follow-up ("also the footer") is a change too and not a
+ *   question; Do shows as selected the whole time. Plan is chosen each time, and Ask follows it.
  * - **Auto**: Friday picks who answers unless the person names an agent, a model or an effort for
  *   the next message; after the send it is Friday's pick again. The agents offered are the ones
  *   connected now, and the tools Friday can start by itself on this computer (the pick then names
@@ -15,7 +17,9 @@
  * - What is typed and not sent is kept per conversation and per project (`ChatMemoryStore`), so it
  *   is still there after another view, another conversation or a restart of the app.
  * - **Plan** needs someone who writes plans. Without one the box says why, and offers the plan
- *   editor (the person writes the plan) and the place where a planner is chosen.
+ *   editor (the person writes the plan) and the place where a planner is chosen. Where the planner
+ *   this person chose only waits to be allowed, "Turn on planning" takes those steps from here
+ *   (2026-12-10, `panels/planner-turn-on.ts`).
  * - A send that fails keeps the text and says what went wrong beside the box.
  */
 import type { AgentHost } from '@friday/protocol';
@@ -27,7 +31,9 @@ import { hostName } from '../model/host-blocks.js';
 import { MODEL_HOSTS, type ModelInfo, modelLabel, usableModels } from '../model/models.js';
 import { visible } from '../model/text.js';
 import { field, type Option, plannerState, select, uid } from '../panels/common.js';
+import { gitStartNote } from '../panels/git-start.js';
 import { GOAL_LIMITS } from '../panels/new-goal.js';
+import { planningTurnOn, turnOnLabel, turnOnPlanning, turnOnWords } from '../panels/planner-turn-on.js';
 import { errorDetail, isCancelled } from '../shell/act.js';
 import { type AppContext, type Component, openDrawer, openModal } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
@@ -61,8 +67,11 @@ const COUNT_FROM = TURN_TEXT_MAX - 400;
 
 export interface ComposerOptions {
   memory: ChatMemoryStore;
-  /** Sends the message; rejects with the daemon's error when it was not taken. */
-  send: (body: TurnSend) => Promise<void>;
+  /**
+   * Sends the message; rejects with the daemon's error when it was not taken. Resolves with the
+   * conversation the message went into, where that is known.
+   */
+  send: (body: TurnSend) => Promise<string | null | undefined>;
   /** A goal was made for the plan editor ("Write plan"): the Chat opens its conversation. */
   onGoal?: (goalId: string) => void;
 }
@@ -72,6 +81,8 @@ export interface ChatComposer extends Component {
   setConversation(id: string | null): void;
   setMode(mode: LineMode): void;
   readonly mode: LineMode;
+  /** Puts a text in the box with its mode, as if typed: nothing is sent. */
+  fill(text: string, mode: LineMode): void;
   /** The project's branch, once read; null when there is none to show. */
   setBranch(branch: string | null): void;
   /** Draws what depends on the board: whether a plan can be written, the project's name. */
@@ -117,6 +128,8 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
   let mode: LineMode = 'ask';
   let pick: Pick = { ...NO_PICK };
   let busy = false;
+  /** "Turn on planning" is at work: its dialogs are open, or Friday restarts. */
+  let turningOn = false;
   let destroyed = false;
   let models: ModelInfo[] = [];
   let modelsAsked = false;
@@ -205,6 +218,14 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
   const send = button([sendLabel], () => void submit(), { class: 'btn btn-primary ch-send', disabled: true });
 
   const planNote = h('div', { class: 'ch-plan-note', hidden: true, role: 'note' });
+  // A change asked for in a folder that is no Git repository would only wait (2026-12-10): the
+  // note says so with the step that is missing, and Send is held until it is taken.
+  const gitNote = gitStartNote(ctx, {
+    onChange: () => {
+      renderSend();
+      renderPlanNote();
+    },
+  });
   const error = h('div', { class: 'ch-composer-error', id: errorId, role: 'alert', hidden: true });
 
   const box = h(
@@ -226,7 +247,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     h('span', { class: 'ch-context-chip', title: 'This project' }, [icon('desktop', 12), projectName]),
     branchChip,
   );
-  const el = h('div', { class: 'ch-composer' }, box, planNote, error, context);
+  const el = h('div', { class: 'ch-composer' }, box, gitNote.el, planNote, error, context);
 
   const text = (): string => input.value.trim();
   const length = (): number => Array.from(text()).length;
@@ -241,40 +262,84 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
 
   function renderSend(): void {
     const n = length();
-    send.disabled = busy || n < 1 || n > TURN_TEXT_MAX || planBlocked();
+    send.disabled = busy || n < 1 || n > TURN_TEXT_MAX || planBlocked() || gitNote.blocks();
     setText(sendLabel, busy ? 'Sending…' : 'Send');
-    send.title = planBlocked() ? 'Planning is off.' : 'Send (Enter)';
+    send.title = gitNote.blocks()
+      ? 'This folder needs a Git repository first.'
+      : planBlocked()
+        ? 'Planning is off.'
+        : 'Send (Enter)';
     const raw = Array.from(input.value).length;
     count.hidden = raw < COUNT_FROM;
     setText(count, `${raw} of ${TURN_TEXT_MAX}`);
   }
 
+  /** What the note shows now: it is drawn again only when that changed, so a button is not taken from under a press. */
+  let planShown = '';
+
   function renderPlanNote(): void {
-    const blocked = planBlocked();
+    // One thing at a time: a folder without Git is said first, planning after it.
+    const blocked = planBlocked() && !gitNote.blocks();
     planNote.hidden = !blocked;
     if (!blocked) {
+      planShown = '';
       replace(planNote);
       return;
     }
-    const byHand = button('Write plan', () => void planByHand(), { class: 'btn ch-plan-hand' });
-    byHand.disabled = busy || length() < GOAL_REQUEST_MIN;
+    // The steps the planner this person chose still needs, taken from here (the desktop app only:
+    // a browser cannot allow a computer to spend).
+    const missing = ctx.platform.desktop ? planningTurnOn(ctx.store.select('board')) : null;
+    const why = missing ? 'Planning is off.' : planner().text;
+    const how = missing ? turnOnWords(missing) : null;
+    const onLabel = missing ? (turningOn ? 'Turning on…' : turnOnLabel(missing)) : null;
+    const noHand = busy || turningOn || length() < GOAL_REQUEST_MIN;
+    const shown = JSON.stringify([why, how, onLabel, noHand, busy, turningOn]);
+    if (shown === planShown) return;
+    planShown = shown;
+    const byHand = button('Write plan', () => void planByHand(), { class: 'btn ch-plan-hand', disabled: noHand });
+    const choose = button('Choose planning provider', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
+      class: 'btn btn-ghost ch-plan-choose',
+    });
     replace(
       planNote,
-      h('p', { class: 'ch-plan-why' }, planner().text),
+      h('p', { class: 'ch-plan-why' }, why),
+      how ? h('p', { class: 'ch-plan-how' }, how) : null,
       h(
         'p',
         { class: 'muted' },
-        'You can write the plan yourself in the plan editor, or choose a planning provider. Ask and Do work without one.',
+        missing
+          ? 'You can also write the plan yourself in the plan editor. Ask and Do work without planning.'
+          : 'You can write the plan yourself in the plan editor, or choose a planning provider. Ask and Do work without one.',
       ),
       h(
         'div',
         { class: 'ch-plan-actions' },
+        onLabel
+          ? button(onLabel, () => void startPlanning(), {
+              class: 'btn btn-primary ch-plan-on',
+              disabled: busy || turningOn,
+            })
+          : null,
         byHand,
-        button('Choose planning provider', () => openDrawer(ctx, { kind: 'settings', tab: 'planner' }), {
-          class: 'btn btn-ghost ch-plan-choose',
-        }),
+        choose,
       ),
     );
+  }
+
+  /** "Turn on planning": the missing steps, each still confirmed by the person. The text and Plan stay. */
+  async function startPlanning(): Promise<void> {
+    if (busy || turningOn || destroyed) return;
+    turningOn = true;
+    renderPlanNote();
+    try {
+      await turnOnPlanning(ctx);
+    } finally {
+      turningOn = false;
+      if (!destroyed) {
+        renderPlanNote();
+        renderSend();
+      }
+    }
   }
 
   function setMode(next: LineMode): void {
@@ -282,6 +347,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
     input.placeholder = PLACEHOLDER[mode];
     renderPick();
+    gitNote.sync(mode !== 'ask');
     renderPlanNote();
     renderSend();
   }
@@ -380,17 +446,20 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       showError(`A message can have at most ${TURN_TEXT_MAX} characters. This one has ${n}.`);
       return;
     }
+    if (gitNote.blocks()) return;
     if (planBlocked()) {
       renderPlanNote();
       return;
     }
     const sentFor = conversation;
+    const sentAs = mode;
     const chosen = picks() && (pick.agent || pick.model || pick.effort) ? { ...pick } : null;
     busy = true;
     showError(null);
     renderSend();
+    let into: string | null | undefined;
     try {
-      await opts.send({ text: message, mode, ...(chosen ? { pick: chosen } : {}) });
+      into = await opts.send({ text: message, mode, ...(chosen ? { pick: chosen } : {}) });
     } catch (e) {
       busy = false;
       if (destroyed) return;
@@ -407,8 +476,9 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     if (input.value.trim() === message) input.value = '';
     pick = { ...NO_PICK };
     renderPick();
-    // Every message starts as a question again: Do and Plan are chosen each time.
-    setMode('ask');
+    // A change is followed by changes: Do stays, in the conversation it went into and nowhere else
+    // (a first message makes its conversation, which is then the open one). All else is a question again.
+    setMode(sentAs === 'do' && conversation !== null && conversation === (into ?? sentFor) ? 'do' : 'ask');
   }
 
   /** Without a planner: the goal is made, and its plan is written in the editor. */
@@ -477,6 +547,16 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       setMode('ask');
     },
     setMode,
+    fill(value, as) {
+      if (busy || destroyed) return;
+      input.value = value;
+      opts.memory.setDraft(conversation, value);
+      showError(null);
+      setMode(as);
+      renderSend();
+      input.focus();
+      input.setSelectionRange(value.length, value.length);
+    },
     setBranch(branch) {
       branchChip.hidden = !branch;
       setText(branchName, branch ? truncate(visible(branch), 60) : '');
@@ -484,6 +564,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
     render() {
       const board = ctx.store.select('board');
       setText(projectName, board?.project.name ? truncate(visible(board.project.name), 60) : 'This project');
+      gitNote.sync(mode !== 'ask');
       renderPlanNote();
       renderSend();
       if (!pickPanel.hidden) renderPick();
@@ -495,6 +576,7 @@ export function chatComposer(ctx: AppContext, opts: ComposerOptions): ChatCompos
       destroyed = true;
       input.removeEventListener('keydown', onKey);
       input.removeEventListener('input', onInput);
+      gitNote.destroy();
       el.remove();
     },
   };

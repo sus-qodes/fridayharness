@@ -21,6 +21,7 @@ import {
 } from '@friday/protocol';
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { eachFileOnce } from './conversations.js';
 import { type Caller, createSnapshot, DOMAIN_TABLES, FridayState, type PlanTaskInput, replayInto } from './index.js';
 
 const PROJECT = 'proj_00000000000000000000000001';
@@ -1513,6 +1514,16 @@ describe("a message's work, read from the goal's records", () => {
     const branch = `friday/${task.task_id}`;
     state.recordWorktree(PROJECT, human, task.task_id, { path: at, branch, base_commit: 'a'.repeat(40), warnings: [] });
     expect(state.conversations.turn(PROJECT, turn.id).work?.workspace).toEqual({ branch, path: at, isolated: true });
+    // Deleted after the merge (2026-12-10): said so, and the path stays for the links in a reply.
+    const worktree = state.q.worktreeForTask(task.task_id);
+    if (!worktree) throw new Error('the worktree was recorded');
+    state.worktreeRemoved(PROJECT, human, worktree.worktree_id);
+    expect(state.conversations.turn(PROJECT, turn.id).work?.workspace).toEqual({
+      branch,
+      path: at,
+      isolated: true,
+      removed: true,
+    });
   });
 });
 
@@ -1653,5 +1664,20 @@ describe('the events of a conversation', () => {
     );
     expect(dump()).toEqual(before);
     expect(state.store.head(PROJECT)).toBe(head);
+  });
+});
+
+describe('the files of a message’s work, each named once', () => {
+  it('counts two spellings of one file as one where capitals are not told apart, keeping the first given', () => {
+    // 2026-12-09: "2 files changed" for one line added to README.md on Windows.
+    expect(eachFileOnce(['README.md', 'readme.md'], true)).toEqual(['README.md']);
+    expect(eachFileOnce(['docs/Guide.md', 'src/a.ts', 'DOCS/guide.md', 'src/a.ts'], true)).toEqual([
+      'docs/Guide.md',
+      'src/a.ts',
+    ]);
+  });
+
+  it('keeps them apart where they are two files, and drops only exact repeats', () => {
+    expect(eachFileOnce(['README.md', 'readme.md', 'README.md', ''], false)).toEqual(['README.md', 'readme.md']);
   });
 });

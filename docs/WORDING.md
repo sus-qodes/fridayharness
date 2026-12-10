@@ -133,6 +133,9 @@ Agents are shown by product name: "Claude Code", and "Claude Code 2" when two ru
 | Review changes · View changes · View diff | Check the work… · Open the diff |
 | Run checks | Run Friday's checks |
 | Run checks automatically | Check the work automatically |
+| Details… (on a result card) | Review changes… · Merge… as the only button |
+| Add as a project check | Add (in Settings only) |
+| Don’t show again | — |
 | Mark as passed · Mark as failed | Mark passed · Mark failed |
 | Request changes | Send it back to the agent · Rework the task |
 | Retry | Try again · Try it |
@@ -165,6 +168,10 @@ Agents are shown by product name: "Claude Code", and "Claude Code 2" when two ru
 | Claude Code finished. Review the changes. | Claude Code handed in the work. Check it below. |
 | Ready to merge | The work is ready to land |
 | Merged into main. Not pushed yet. | The goal's work is on main. Nothing is pushed: push it when you are ready. |
+| Not pushed yet. 2 commits to push. **[Push to origin]** | (new, 2026-12-10) |
+| Push main to origin? **[Push]** **[Cancel]** | (new, 2026-12-10) |
+| Pushed main to origin/main. | (new, 2026-12-10) |
+| Up to date with origin/main. | (new, 2026-12-10) |
 | Planning is off. | Friday cannot write plans yet |
 | Planning… | Friday is planning |
 | This command isn't on the allowed list. | Bash: unknown commands need a human decision. |
@@ -251,6 +258,11 @@ Rules for the code:
 - Text on screen uses the typographic apostrophe (’), also in messages that come from Friday's service and the desktop shell.
 - An instruction says "Select Retry", not "Click" or "Press". Keys are pressed ("Press Enter").
 - An agent is shown by its product name ("Claude Code", and "Claude Code 2" for a second one), from `apps/ui/src/model/agent-names.ts`. Its key (`claude-1`) appears only in a tooltip and where the person types it.
+- An agent whose session has ended is still named by its product, from the key Friday gave it (`claude-1` is "Claude Code", `codex-2` is "Codex 2"). A key a person typed is shown as written once the board no longer knows its session.
+- A sentence Friday's service wrote names an agent by its key, because the command line reads the same sentence. The screen shows it with the agents named (`withAgentNames`), never inside a path or a file name.
+- A confirmation window names a goal or a task by its own text ("Goal: Add discount codes"). Friday's id for it is shown only when it has no text.
+- The style sheet does not put status words in capitals: a badge, a task's status and the Notch's status read "Medium risk", "Canceled", "One task". Small group headings above a list or a form may be set in capitals.
 - "Planning provider" is the way Friday reaches a model for planning (Claude Code, Codex, Antigravity, an API key, a local model). "Planning model" is the model itself.
 - `friday doctor` is "Diagnostics" on screen ("Run diagnostics"). "Checks" always means the checks of finished work.
+- A result card in Chat carries its steps as buttons: "Run checks" and "View changes" on "Ready for review", "Merge into main" and "View changes" on "Ready to merge". "Details…" opens the Review changes or Merge dialog. The merge button reads "Merge…" when it opens the dialog instead of merging (something is in the way).
 - Some sentences of the service are recognized by their words elsewhere (the "waits:" and "quota:" prefixes, the option "Choose another worker", "worked in is gone", "is not in the code graph", the planning model's own errors). They keep their wording, or change together with the code that reads them.

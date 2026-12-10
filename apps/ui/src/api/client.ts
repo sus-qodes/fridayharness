@@ -40,6 +40,7 @@ import type {
   LivePlanVersion,
   MessageView,
   ModelEvidenceView,
+  PushPlanView,
   PutBackView,
   RecoveryAssessment,
   RoutingPinView,
@@ -74,6 +75,18 @@ export interface LandResult {
   fast_forward: boolean;
   /** Files that were in the way and were set aside first: how many, and under which ref they are kept. */
   set_aside?: { ref: string; count: number };
+}
+
+/** What pushing the folder's branch did (`POST folder/push`). */
+export interface PushResult {
+  /** `pushed`: the remote took commits; `already`: it had them. */
+  status: 'pushed' | 'already';
+  branch: string;
+  remote: string;
+  remote_branch: string;
+  head: string;
+  commits: number;
+  sets_upstream: boolean;
 }
 
 export interface TaskDetail {
@@ -833,6 +846,21 @@ export class FridayApi {
   /** What landing would do now: the branch it lands into, or what is in the way. Changes nothing. */
   landPlan(goalId: string): Promise<LandPlanView> {
     return this.get(`/goals/${encodeURIComponent(goalId)}/land`, { timeoutMs: TIMEOUTS.diff });
+  }
+
+  /** What pushing the folder's branch would do now: the branch, the remote, the commits. Changes nothing. */
+  pushPlan(): Promise<PushPlanView> {
+    return this.get('/folder/push', { timeoutMs: TIMEOUTS.diff });
+  }
+
+  /**
+   * Pushes the folder's branch to its remote, never forced. `head` is the commit the person was
+   * shown: a branch that has moved since is not pushed. The desktop sends the commit its own
+   * dialog showed in its place.
+   */
+  pushFolder(head: string): Promise<PushResult> {
+    // Longer than the daemon gives the push itself (300 s), so its own answer is what arrives.
+    return this.post('/folder/push', { head }, { timeoutMs: 360_000 });
   }
 
   // ---- control

@@ -20,6 +20,10 @@
  *   in plain words, with "Retry", which sends the same text the same way as a new message.
  * - A switch of worker after a used-up quota is one line, derived from the attempt that took over.
  * - The **decisions** of a turn are the existing cards, found by id (`decisions.ts`).
+ * - Work that was merged says so, with the branch it went into, from the board (2026-12-10): once
+ *   the Merge entry is gone, something still has to say where the changes are.
+ * - Under the last finished work that waits (to be checked, or merged) stands what the project can
+ *   set up once to make that shorter next time (`setup-offer.ts`).
  * - A message whose goal is on the board offers **Show on Canvas**: the Canvas, with its task selected.
  *
  * Rows are kept by turn id. A row is built again only when its turn changed, and then its open
@@ -29,6 +33,7 @@ import type { ConversationTurn, TurnWork } from '@friday/protocol';
 import { visible } from '../model/text.js';
 import { checkName } from '../panels/check-details.js';
 import { projectPath } from '../panels/common.js';
+import { pushLine } from '../panels/push-action.js';
 import { type AppContext, type Component, openDrawer } from '../shell/context.js';
 import type { ActivityState, LogLine, ToolActivity } from '../store/state.js';
 import { button, type Child, h, replace, setText } from '../ui/dom.js';
@@ -39,6 +44,7 @@ import { type DecisionSlot, decisionSlot } from './decisions.js';
 import { type FileRef, linkFiles } from './files.js';
 import { onCanvas, showOnCanvas } from './links.js';
 import type { ChatState } from './model.js';
+import { setupOffer } from './setup-offer.js';
 import {
   agentName,
   asSentence,
@@ -82,6 +88,8 @@ export interface TimelineOptions {
   onRetryRead: () => void;
   /** The turn a link asked for was brought into view. */
   onFocused: () => void;
+  /** Where "Don’t show again" of the set-up offer is kept (tests; default this page's `localStorage`). */
+  storage?: Storage | null;
 }
 
 export interface ChatTimeline extends Component {
@@ -115,6 +123,8 @@ interface Row {
   el: HTMLLIElement;
   main: HTMLElement;
   decisions: DecisionSlot;
+  /** "Merged into main.", once the board says the message's work is in the person's branch. */
+  merged: HTMLElement;
   sig: string;
   message: ConversationTurn | null;
   live: Live | null;
@@ -149,6 +159,11 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
   const rows = new Map<string, Row>();
   let shownConversation: string | null = null;
   let shownCount = 0;
+  const offer = setupOffer(ctx, {
+    ...(opts.storage === undefined ? {} : { storage: opts.storage }),
+    onChange: () => placeOffer(),
+  });
+  const push = pushLine(ctx);
 
   const root = (): string | null => ctx.store.select('board')?.project.root ?? null;
 
@@ -261,22 +276,32 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
     if (quiet) return out;
     const space = work.workspace;
     if (space && (space.branch || space.path)) {
+      // Where it ran is said in one line; the branch and the folder are for someone who looks for
+      // them (2026-12-10): a task's branch and a long path stood under every reply.
       out.push(
-        h(
-          'dl',
-          { class: 'ch-space' },
-          h('dt', null, space.isolated ? 'Runs in a worktree' : 'Runs in the project folder'),
-          space.branch
-            ? h('dd', null, icon('branch', 12), h('span', { class: 'mono' }, truncate(visible(space.branch), 120)))
-            : null,
-          space.path
-            ? h(
-                'dd',
-                null,
-                icon('file', 12),
-                h('span', { class: 'mono', title: visible(space.path) }, visible(space.path)),
-              )
-            : null,
+        fold(
+          row,
+          'space',
+          space.removed
+            ? 'Ran in a worktree, deleted since'
+            : space.isolated
+              ? 'Runs in a worktree'
+              : 'Runs in the project folder',
+          h(
+            'ul',
+            { class: 'ch-space' },
+            space.branch
+              ? h('li', null, icon('branch', 12), h('span', { class: 'mono' }, truncate(visible(space.branch), 120)))
+              : null,
+            space.path && !space.removed
+              ? h(
+                  'li',
+                  null,
+                  icon('file', 12),
+                  h('span', { class: 'mono', title: visible(space.path) }, visible(space.path)),
+                )
+              : null,
+          ),
         ),
       );
     }
@@ -458,8 +483,59 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
   function makeRow(key: string): Row {
     const main = h('div', { class: 'ch-turn-main' });
     const decisions = decisionSlot(ctx);
-    const el = h('li', { class: 'ch-turn', tabIndex: -1, dataset: { turn: key } }, main, decisions.el);
-    return { key, el, main, decisions, sig: '', message: null, live: null, open: new Set() };
+    const merged = h('p', { class: 'ch-merged', hidden: true, role: 'status' });
+    const el = h('li', { class: 'ch-turn', tabIndex: -1, dataset: { turn: key } }, main, decisions.el, merged);
+    return { key, el, main, decisions, merged, sig: '', message: null, live: null, open: new Set() };
+  }
+
+  /** Says where a message's finished work went, from the board: nothing until it is merged. */
+  function syncMerged(row: Row): void {
+    const goalId = row.message?.mode === 'ask' ? null : row.message?.goal_id;
+    const into = goalId ? ctx.store.select('board')?.goal_landing?.[goalId]?.landed?.into : null;
+    const text = typeof into === 'string' && into ? `Merged into ${truncate(visible(into), 120)}.` : '';
+    row.merged.hidden = !text;
+    if (row.merged.dataset.text === text) return;
+    row.merged.dataset.text = text;
+    replace(row.merged, text ? [icon('check', 14), h('span', null, text)] : null);
+  }
+
+  /** The keys of the rows, in the order they are shown. */
+  let order: string[] = [];
+
+  /**
+   * The set-up offer stands under the last finished work that waits for the person, once: three
+   * results waiting to be merged do not offer the same thing three times.
+   */
+  function placeOffer(): void {
+    let host: Row | null = null;
+    for (const key of order) {
+      const row = rows.get(key);
+      if (row?.decisions.hasResult()) host = row;
+    }
+    if (host && offer.sync()) {
+      if (offer.el.parentElement !== host.el) host.el.append(offer.el);
+    } else offer.el.remove();
+  }
+
+  /**
+   * Whether the branch is pushed stands under the last merged work, once (2026-12-10): it is the
+   * folder's branch that is pushed, not one message's work. Read again when another merge shows.
+   */
+  function placePush(): void {
+    let host: Row | null = null;
+    const merges: string[] = [];
+    for (const key of order) {
+      const row = rows.get(key);
+      if (!row || row.merged.hidden) continue;
+      host = row;
+      merges.push(`${key}:${row.merged.dataset.text ?? ''}`);
+    }
+    if (!host) {
+      push.el.remove();
+      return;
+    }
+    if (push.el.previousElementSibling !== host.merged) host.merged.after(push.el);
+    push.sync(merges.join('|'));
   }
 
   function renderTurns(turns: readonly ConversationTurn[]): void {
@@ -504,9 +580,13 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
         build(row, item.message, item.reply, onBoard, goalTasks);
       }
       row.decisions.sync(item.message?.work?.decisions ?? [], workersOf(item.message));
+      syncMerged(row);
       const at = list.children[index];
       if (at !== row.el) list.insertBefore(row.el, at ?? null);
     });
+    order = items.map((i) => i.key);
+    placeOffer();
+    placePush();
   }
 
   return {
@@ -550,9 +630,16 @@ export function chatTimeline(ctx: AppContext, opts: TimelineOptions): ChatTimeli
       for (const row of rows.values()) renderLiveRow(row);
     },
     renderBoard() {
-      for (const row of rows.values()) row.decisions.sync(row.message?.work?.decisions ?? [], workersOf(row.message));
+      for (const row of rows.values()) {
+        row.decisions.sync(row.message?.work?.decisions ?? [], workersOf(row.message));
+        syncMerged(row);
+      }
+      placeOffer();
+      placePush();
     },
     destroy() {
+      offer.destroy();
+      push.destroy();
       for (const row of rows.values()) row.decisions.destroy();
       rows.clear();
       el.remove();

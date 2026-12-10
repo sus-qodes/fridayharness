@@ -49,10 +49,10 @@ describe("a goal's story (2026-11-18)", () => {
   it('says what needs the person first, then who works on what, what waits and why, and what is finished', () => {
     const lines = storyOfGoal(board(), GOAL);
     expect(lines.map((l) => [l.tone, l.text])).toEqual([
-      ['you', 'claude-1 needs your input on “Menu screens”'],
-      ['work', 'codex-1 is working on “Settings screens”'],
-      ['wait', '“Update the documents” waits for “Settings screens” (codex-1 is working on it)'],
-      ['done', 'claude-1 finished “Wizard screens”'],
+      ['you', 'Claude Code needs your input on “Menu screens”'],
+      ['work', 'Codex is working on “Settings screens”'],
+      ['wait', '“Update the documents” waits for “Settings screens” (Codex is working on it)'],
+      ['done', 'Claude Code finished “Wizard screens”'],
     ]);
     expect(lines.map((l) => l.taskId)).toEqual(['t_menu', 't_settings', 't_docs', 't_wizard']);
   });
@@ -80,7 +80,7 @@ describe("a goal's story (2026-11-18)", () => {
         makeTask({ task_id: 't1', goal_id: GOAL, summary: 'Fix the footer', status: 'RUNNING', agent_key: 'claude-1' }),
       ],
     });
-    expect(storyOfGoal(one, GOAL).map((l) => l.text)).toEqual(['claude-1 is working on it']);
+    expect(storyOfGoal(one, GOAL).map((l) => l.text)).toEqual(['Claude Code is working on it']);
     // An agent the board knows a session of is named by its product, never by its key.
     const known = makeSnapshot({
       ...one,

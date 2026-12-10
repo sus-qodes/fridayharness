@@ -411,8 +411,6 @@
   color: var(--nd-status, var(--color-slate-400));
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .nd-status-label {
@@ -581,8 +579,6 @@
 .nd-inferred-mark {
   margin-right: 2px;
   font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--color-violet);
 }
 
@@ -681,11 +677,6 @@
   text-overflow: ellipsis;
 }
 
-.nd-goal-foot > .spacer,
-.nd-goal-foot > .btn-icon {
-  flex-shrink: 0;
-}
-
 .nd-integration {
   display: inline-flex;
   align-items: center;
@@ -693,6 +684,15 @@
   font-size: var(--text-caption);
   color: var(--color-slate-400);
   white-space: nowrap;
+}
+
+.nd-goal-foot > .spacer,
+.nd-goal-foot > .btn-icon,
+/* A badge keeps its words on one line and has nothing to cut them with: squeezed, they ran over
+   what stands next to it ("ONE TASK, NO PLAN1 merged", 2026-12-09). The buttons give way instead. */
+.nd-goal-foot > .badge,
+.nd-goal-foot > .nd-integration {
+  flex-shrink: 0;
 }
 
 .nd-integration-bad {
@@ -977,7 +977,6 @@
 
 .nd-decision {
   font-size: var(--text-micro);
-  text-transform: uppercase;
   color: var(--color-slate-400);
 }
 

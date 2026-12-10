@@ -179,7 +179,11 @@ export interface TurnWork {
   task_status: string | null;
   /** Why it has not started, in words for a person; the daemon fills it. */
   wait: { code: string; text: string } | null;
-  workspace: { branch: string | null; path: string | null; isolated: boolean } | null;
+  /**
+   * `removed`: the worktree was deleted (after the merge, or by a person); its branch stays. The
+   * path is still given: a reply that names a file there is linked to the project's own file.
+   */
+  workspace: { branch: string | null; path: string | null; isolated: boolean; removed?: boolean } | null;
   attempts: TurnAttempt[];
   changed_paths: string[];
   checks: { name: string; outcome: string }[];

@@ -389,8 +389,6 @@ html.notch-window body {
   color: var(--nt-status-color);
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .nt-banner-tag {

@@ -272,7 +272,9 @@ describe('landing', () => {
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain('The worktrees the tasks ran in are no longer needed.');
+    expect(m.el.textContent).toContain(
+      'Friday deletes this goal’s worktrees after the merge, except those with uncommitted changes.',
+    );
     buttonBy(m.el, 'Delete merged worktrees').click();
     await flush();
     expect(ctx.transport.to('POST', '/worktrees/prune')).toHaveLength(1);
@@ -300,10 +302,26 @@ describe('landing', () => {
           state = 'landed';
           return landed;
         },
+        // What a push would do, read once the goal is merged: one commit waits.
+        'GET /folder/push': {
+          state: 'ready',
+          reason: null,
+          branch: 'main',
+          head: '0123456789abcdef0123456789abcdef01234567',
+          remote: 'origin',
+          remote_branch: 'main',
+          remote_url: 'github.com/acme/shop',
+          sets_upstream: false,
+          commits: 1,
+          subjects: ['Add Stripe subscriptions'],
+        },
       },
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
+    // Nothing about a push before there is a merge to push.
+    expect(ctx.transport.to('GET', '/folder/push')).toHaveLength(0);
+    expect(m.el.querySelector('.push-line')).toBeNull();
     // Saying no changes nothing.
     ctx.confirmAnswer = false;
     buttonBy(m.el, 'Merge into main').click();
@@ -318,8 +336,12 @@ describe('landing', () => {
     await flush();
     expect(ctx.transport.to('POST', `/goals/${GID}/land`)).toHaveLength(1);
     expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Merged into main (fast-forward). Not pushed yet.' });
-    // The plan is read again: nothing is left to land.
-    expect(m.el.textContent).toContain('Merged into main. Not pushed yet.');
+    // The plan is read again: nothing is left to land. Whether it is pushed is read then, and said
+    // with the button that pushes it (2026-12-10).
+    expect(m.el.textContent).toContain('Merged into main.');
+    await flush();
+    expect(m.el.querySelector('.push-line .push-text')?.textContent).toBe('Not pushed yet. 1 commit to push.');
+    expect(buttonBy(m.el, 'Push to origin').disabled).toBe(false);
     expect(m.el.textContent).toContain(`Merged: ${goalBranch(GID)}`);
     expect(() => buttonBy(m.el, 'Merge into main')).toThrow();
     // Once landed, the folders of the finished tasks can go, from here (2026-11-17).
@@ -434,8 +456,10 @@ describe('landing', () => {
     });
     const m = landModal(ctx, { kind: 'land', id: GID }, () => undefined);
     await flush();
-    expect(m.el.textContent).toContain('Merged into main. Not pushed yet.');
-    expect(m.el.textContent).toContain('Not pushed yet');
+    expect(m.el.textContent).toContain('Merged into main.');
+    // Nothing is said about a push where Friday could not read one (here: a project without a remote).
+    expect(m.el.textContent).not.toContain('Not pushed');
+    expect((m.el.querySelector('.push-line') as HTMLElement).hidden).toBe(true);
     expect(m.el.textContent).toContain('Those changes are already in the folder and aren’t on this branch');
     // Friday records it when it reads the plan (2026-11-18): there is no button to mark it, and no
     // way to merge it by hand is offered for work already merged.
@@ -568,7 +592,7 @@ describe('landing', () => {
         text: 'Merged into main (fast-forward). Not pushed yet. 32 files set aside.',
       });
       // Landed, and the way back is right there.
-      expect(text()).toContain('Merged into main. Not pushed yet.');
+      expect(text()).toContain('Merged into main.');
       expect(text()).toContain('32 files were set aside when this goal was merged');
       expect(() => buttonBy(m.el, 'Restore files')).not.toThrow();
       m.destroy();

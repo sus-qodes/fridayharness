@@ -166,9 +166,13 @@ function proposedPlans(board: UiSnapshot): WaitingItem[] {
 /** Claimed work a person verifies, oldest first (see the `verify` kind). */
 function toVerify(board: UiSnapshot, now: number): WaitingItem[] {
   const auto = board.verification?.auto_on_completion === true;
+  // An answer to a question is checked by Friday itself in every project (it changed nothing), so
+  // it is the person's only when that did not happen (2026-12-10): it showed here for a moment.
+  const asked = new Set((board.goals ?? []).filter((g) => g.mode === 'ask').map((g) => g.goal_id));
+  const byItself = (t: SnapshotTask) => auto || (t.goal_id != null && asked.has(t.goal_id));
   return board.tasks
     .filter((t) => t.status === 'READY_FOR_VERIFICATION')
-    .filter((t) => !auto || now - time(t.updated_at) >= VERIFY_STUCK_MS)
+    .filter((t) => !byItself(t) || now - time(t.updated_at) >= VERIFY_STUCK_MS)
     .sort((a, b) => time(a.updated_at) - time(b.updated_at))
     .map(
       (t): WaitingItem => ({ kind: 'verify', key: `verify:${t.task_id}`, id: t.task_id, taskId: t.task_id, task: t }),

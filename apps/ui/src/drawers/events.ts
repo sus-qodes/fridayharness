@@ -99,6 +99,7 @@ const LABELS: Record<string, string> = {
   'approval.revoked': 'Approval revoked',
   'escalation.requested': 'Question for you',
   'integration.completed': 'Merged into goal branch',
+  'folder.pushed': 'Pushed to remote',
   'integration.conflicted': 'Merge conflict',
   'integration.failed': 'Merge failed',
   'integration.not_needed': 'Nothing to merge',

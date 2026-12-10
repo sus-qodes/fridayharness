@@ -198,6 +198,39 @@ export function desktopHome(core: TauriCore): HTMLElement {
     );
   }
 
+  /**
+   * What opening a folder leads to, for a person who has opened none yet (2026-12-10): Home was
+   * one button and an empty list, and said nothing of what the button starts.
+   */
+  function firstSteps(): HTMLElement | null {
+    if (!recents || recents.length) return null;
+    const step = (title: string, detail: string) =>
+      h('li', { class: 'dt-home-step' }, h('div', null, h('strong', null, title), h('p', null, detail)));
+    return h(
+      'section',
+      { class: 'dt-home-panel', aria: { labelledby: 'dt-home-steps' } },
+      h('h2', { id: 'dt-home-steps' }, 'How Friday works'),
+      h(
+        'ol',
+        { class: 'dt-home-list dt-home-steps' },
+        step('Open a folder', 'Friday asks before it creates its two settings files in the folder.'),
+        step(
+          'Ask, Do or Plan in Chat',
+          'Ask reads and answers. Do makes one change. Plan splits a goal into tasks you approve first.',
+        ),
+        step(
+          'Review and merge',
+          'By default, agents change files in a Git worktree on a separate branch. Your branch changes only when you merge.',
+        ),
+      ),
+      h(
+        'p',
+        { class: 'dt-home-steps-note' },
+        'A folder without Git works for Ask. For Do and Plan, Friday offers to initialize a Git repository.',
+      ),
+    );
+  }
+
   /** Home: the top bar where the Studio's header sits, the sidebar, and the projects. */
   function home(): Child[] {
     return [
@@ -245,6 +278,7 @@ export function desktopHome(core: TauriCore): HTMLElement {
           // Beside the action that failed: opening a folder, a recent project, a download.
           error ? h('p', { class: 'dt-home-error', role: 'alert' }, error) : null,
           checks ? fixes(checks) : null,
+          firstSteps(),
           h(
             'section',
             { class: 'dt-home-panel', aria: { labelledby: 'dt-home-recents' } },

@@ -419,7 +419,8 @@ export const FridayConfig = z
      * (2026-11-17): `ask` (a person presses Land), `goal` (once the whole goal is complete) or
      * `task` (each task as it is integrated). Anything but `ask` is a loosening this clone trusts
      * first, and it applies only in a project with a required check: unverified work never lands
-     * by itself. Friday never pushes.
+     * by itself. Friday never pushes by itself: a push is a person's click, confirmed each time
+     * (2026-12-10, `apps/daemon/src/push.ts`).
      */
     landing: z.object({ mode: z.enum(['ask', 'goal', 'task']).default('ask') }).prefault({}),
     /**

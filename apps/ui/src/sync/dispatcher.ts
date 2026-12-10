@@ -604,6 +604,8 @@ export class Dispatcher {
             input_includes_cache: data.input_includes_cache === true,
           }),
           output_tokens: n(data.output_tokens),
+          // The attempt it was reported for: the card shows it for that attempt only (2026-12-10).
+          runId,
         };
         line = { at: now, sequence: event.sequence, stream: 'info', text: 'usage reported' };
         break;

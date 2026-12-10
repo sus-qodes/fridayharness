@@ -580,7 +580,7 @@ describe('changing a remembered agent', () => {
     const m = startAgentModal(ctx, { kind: 'edit-agent', id: 'claude-1' }, () => {
       closed += 1;
     });
-    expect(m.title).toBe('Edit claude-1');
+    expect(m.title).toBe('Edit Claude Code');
     await flush();
     expect(controlBy<HTMLSelectElement>(m.el, 'Agent').disabled).toBe(true);
     expect(controlBy(m.el, 'Agent key').disabled).toBe(true);

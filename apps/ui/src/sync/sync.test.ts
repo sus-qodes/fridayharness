@@ -752,6 +752,37 @@ describe('SyncEngine', () => {
     expect(t.snapshotCalls).toBe(1);
   });
 
+  it('keeps a reported spend with the attempt it was reported for (2026-12-10)', async () => {
+    const t = new FakeTransport();
+    t.snapshots = [
+      snapshot(10, {
+        tasks: [makeTask({ task_id: TASK, status: 'RUNNING' })],
+        agents: [makeAgent({ agent_id: 'agent_1', agent_key: 'ag-1' })],
+      }),
+    ];
+    t.streams.push(async (h) => {
+      h.onOpen?.();
+      h.onEvent(
+        event(
+          11,
+          'agent.event',
+          { event_type: 'host.usage', task_id: TASK, run_id: 'run_7', data: { cost_usd: 0.07, output_tokens: 100 } },
+          AGENT,
+        ),
+      );
+      await tick(40);
+      return 'shutdown';
+    });
+    const { store, engine } = setup(t);
+    await engine.start();
+    await tick(60);
+    expect(store.select('activity').agents['ag-1']?.usage).toMatchObject({
+      cost_usd: 0.07,
+      output_tokens: 100,
+      runId: 'run_7',
+    });
+  });
+
   it('forwards every applied event to its listeners, never one older than the cursor', async () => {
     const t = new FakeTransport();
     t.snapshots = [snapshot(4)];

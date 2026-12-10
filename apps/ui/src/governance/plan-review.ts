@@ -12,7 +12,7 @@
  */
 import type { LivePlanTask, LivePlanVersion } from '@friday/protocol';
 import { TASK_KIND } from '../model/status.js';
-import { hasHidden, visible } from '../model/text.js';
+import { everyFile, hasHidden, scopeWords, visible } from '../model/text.js';
 import { type AppContext, type Component, type ModalRequest, openModal } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
 import { cleanText, humanize, plural, stripEscapes, truncate } from '../ui/format.js';
@@ -152,7 +152,9 @@ function taskRow(t: LivePlanTask): HTMLElement {
           'div',
           { class: 'gv-plan-scope' },
           h('span', { class: 'gv-k' }, 'Files it can change '),
-          ...t.scope.write.map((g) => h('span', { class: 'pill mono' }, visible(g))),
+          ...t.scope.write.map((g) =>
+            h('span', { class: ['pill', !everyFile(g) && 'mono'], title: visible(g) }, scopeWords(g)),
+          ),
         )
       : null,
     t.scope?.read?.length

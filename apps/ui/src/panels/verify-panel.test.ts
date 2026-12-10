@@ -362,6 +362,9 @@ describe('verification panel', () => {
     buttonBy(m.el, 'Open config.yaml in VS Code').click();
     expect(opened).toEqual(['C:/demo/shop/.friday/config.yaml']);
     expect(m.el.textContent).toContain('New checks apply the next time checks run');
+    // The page where the scripts Friday found are added: one click away, not only named.
+    buttonBy(m.el, 'Open Settings > Checks').click();
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'checks' });
     m.destroy();
   });
 

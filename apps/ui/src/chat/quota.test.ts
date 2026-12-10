@@ -138,7 +138,7 @@ describe('the Chat: a used-up quota in the timeline', () => {
     expect(work.querySelector('[role="status"]')?.textContent).toBe('Claude Code reached its usage limit');
     expect(work.querySelector('.ch-work-detail')?.textContent).toBe('Waiting for Claude Code: back at 3:00 pm.');
     // The work done so far stays where it is, and says so.
-    expect(work.querySelector('.ch-space')?.textContent).toContain('friday/task-aa01');
+    expect(work.querySelector('.ch-fold-space .ch-space')?.textContent).toContain('friday/task-aa01');
     expect(work.querySelector('.ch-stop')).not.toBeNull();
     expect(work.textContent).not.toMatch(/quota_wait|token/i);
   });

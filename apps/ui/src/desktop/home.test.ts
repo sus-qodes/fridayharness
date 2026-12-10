@@ -1205,6 +1205,37 @@ describe('Home', () => {
     expect(document.activeElement?.id).toBe('dt-home-recents');
   });
 
+  it('says what opening a folder leads to until a first project was opened (2026-12-10)', async () => {
+    const first = runHome({
+      pc_setup_preferences: { complete: true, disabled_connections: [] },
+      recent_projects: [],
+    });
+    await vi.waitFor(() => expect(first.el.textContent).toContain('No recent projects yet.'));
+    const panel = first.el.querySelector('[aria-labelledby="dt-home-steps"]');
+    expect(panel?.querySelector('h2')?.textContent).toBe('How Friday works');
+    expect(Array.from(panel?.querySelectorAll('ol > li strong') ?? []).map((x) => x.textContent)).toEqual([
+      'Open a folder',
+      'Ask, Do or Plan in Chat',
+      'Review and merge',
+    ]);
+    expect(panel?.textContent).toContain(
+      'A folder without Git works for Ask. For Do and Plan, Friday offers to initialize a Git repository.',
+    );
+    // Before the list is loaded, and once a project was opened, Home keeps to the projects.
+    const loading = runHome({
+      pc_setup_preferences: { complete: true, disabled_connections: [] },
+      recent_projects: () => new Promise(() => undefined),
+    });
+    await vi.waitFor(() => expect(loading.el.textContent).toContain('Loading recent projects…'));
+    expect(loading.el.querySelector('[aria-labelledby="dt-home-steps"]')).toBeNull();
+    const used = runHome({
+      pc_setup_preferences: { complete: true, disabled_connections: [] },
+      recent_projects: [{ name: 'shop', root: 'C:/code/shop', running: false, missing: false }],
+    });
+    await vi.waitFor(() => expect(used.el.textContent).toContain('C:/code/shop'));
+    expect(used.el.querySelector('[aria-labelledby="dt-home-steps"]')).toBeNull();
+  });
+
   it('shows why a folder did not open, beside the buttons', async () => {
     const { el, click, alertText } = runHome({
       pc_setup_preferences: { complete: true, disabled_connections: [] },

@@ -22,7 +22,7 @@ import { type AppContext, openDrawer } from '../shell/context.js';
 import { button, h, replace } from '../ui/dom.js';
 import { icon } from '../ui/svg.js';
 import { badge, copyLine, input, linkButton, note, restartBlocked, type Teardown } from './common.js';
-import { trustLoosening, trustWhatStays } from './trust.js';
+import { type TrustOutcome, trustLoosening, trustWhatStays } from './trust.js';
 
 /** The daily budget offered for planning through Claude Code, in dollars. */
 export const CLAUDE_CODE_BUDGET = 2;
@@ -464,7 +464,7 @@ export function landingState(board: UiSnapshot | null | undefined): { mode: Land
 /**
  * "Put finished work into my project" (2026-11-17): `landing.mode`. A finished goal waited for a
  * click on Land, always. The two other choices are loosenings this computer trusts first, they
- * apply only in a project with a required check, and Friday never pushes; a file you changed
+ * apply only in a project with a required check, and Friday never pushes by itself; a file you changed
  * yourself always stops it, and the goal then waits for its Land button as before.
  */
 export function landingChoice(ctx: AppContext, td: Teardown): HTMLElement {
@@ -475,7 +475,7 @@ export function landingChoice(ctx: AppContext, td: Teardown): HTMLElement {
     { class: 'pn-quick-setup', dataset: { setup: 'landing' } },
     h('div', { class: 'pn-qs-title' }, 'Auto-merge'),
     note(
-      'When changes have passed their checks, they’re merged into the branch your project folder is on. Friday never pushes anything, and it stops and leaves everything as it is when a file you changed yourself is in the way.',
+      'When changes have passed their checks, they’re merged into the branch your project folder is on. Friday never pushes by itself, and it stops and leaves everything as it is when a file you changed yourself is in the way.',
     ),
     body,
   );
@@ -561,6 +561,37 @@ export function landingChoice(ctx: AppContext, td: Teardown): HTMLElement {
   return el;
 }
 
+const AUTO_VERIFY_WORDS = {
+  act: 'Couldn’t turn on “Run checks automatically”',
+  turnedOn: 'Checks now run automatically.',
+  missing: 'Running checks automatically isn’t among the settings waiting to be allowed.',
+};
+
+/**
+ * Turns "Run checks automatically" on, the way its switch in Settings does (2026-12-10: the Chat
+ * offers it where the person meets the extra click). The setting is written when config.yaml does
+ * not ask for it yet, then this computer is asked to allow it: the desktop's own dialog, or the
+ * page's in a browser. Nothing is in force until that is allowed. A person who says no there leaves
+ * the project as it was: the setting this wrote is taken back, so config.yaml does not go on
+ * asking for something they declined.
+ */
+export async function turnOnAutoVerify(ctx: AppContext): Promise<TrustOutcome> {
+  const asked = autoVerification(ctx.store.select('board')) === 'untrusted';
+  const set = asked ? true : await ctx.act(AUTO_VERIFY_WORDS.act, () => ctx.api.editSettings({ [AUTO_VERIFY]: true }));
+  if (!set) return 'failed';
+  const outcome = await trustLoosening(ctx, {
+    expects: AUTO_VERIFY,
+    missing: AUTO_VERIFY_WORDS.missing,
+    success: AUTO_VERIFY_WORDS.turnedOn,
+  });
+  // Declined, or not allowed after all: what was written a moment ago is set back (a tightening,
+  // in force at once). A request that was in config.yaml before is the team's, and stays.
+  if (!asked && outcome !== 'trusted' && outcome !== 'nothing') {
+    await ctx.api.editSettings({ [AUTO_VERIFY]: false }).catch(() => undefined);
+  }
+  return outcome;
+}
+
 export function autoVerifySwitch(ctx: AppContext, td: Teardown): HTMLElement {
   return looseningSwitch(ctx, td, {
     setup: 'verify',
@@ -569,10 +600,10 @@ export function autoVerifySwitch(ctx: AppContext, td: Teardown): HTMLElement {
     what: 'When an agent finishes, Friday runs the project checks right away instead of waiting for you to select Run checks. They run code the agent wrote, so Friday asks you to allow this setting first.',
     state: autoVerification,
     on: 'Checks run as soon as the agent finishes.',
-    act: 'Couldn’t turn on “Run checks automatically”',
-    turnedOn: 'Checks now run automatically.',
+    act: AUTO_VERIFY_WORDS.act,
+    turnedOn: AUTO_VERIFY_WORDS.turnedOn,
     turnedOff: 'Checks now run when you select Run checks.',
-    missing: 'Running checks automatically isn’t among the settings waiting to be allowed.',
+    missing: AUTO_VERIFY_WORDS.missing,
     // Without checks of the project's own, checking is Friday's part alone: said, so "checked" is not over-read.
     before: (board) =>
       board && board.verification.checks.length === 0

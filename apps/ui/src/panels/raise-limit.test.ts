@@ -118,7 +118,7 @@ describe('raise the limit and continue', () => {
     });
     expect(m.title).toBe('Raise spending limit');
     expect(m.el.textContent).toContain(
-      'claude-1 stopped “Add discount codes” at its spending limit of $5 per attempt. This attempt cost $5.03. The changes so far are kept, and the next attempt continues from them.',
+      'Claude Code stopped “Add discount codes” at its spending limit of $5 per attempt. This attempt cost $5.03. The changes so far are kept, and the next attempt continues from them.',
     );
     const go = buttonBy(m.el, 'Raise limit and continue');
     // Nothing can be sent before Friday knows what it remembers of the agent.
@@ -148,7 +148,7 @@ describe('raise the limit and continue', () => {
     expect(order).toEqual(['update', 'recover']);
     expect(ctx.toasts.at(-1)).toEqual({
       kind: 'success',
-      text: 'claude-1 now runs with a limit of $12.5. The task continues.',
+      text: 'Claude Code now runs with a limit of $12.5. The task continues.',
     });
     expect(closed()).toBe(1);
     m.destroy();
@@ -169,7 +169,7 @@ describe('raise the limit and continue', () => {
     expect(ctx.transport.to('POST', '/agent-processes/claude-1/update')[0]?.body).toMatchObject({
       options: { max_budget_usd: null },
     });
-    expect(ctx.toasts.at(-1)?.text).toBe('claude-1 now runs with no limit. The task continues.');
+    expect(ctx.toasts.at(-1)?.text).toBe('Claude Code now runs with no limit. The task continues.');
     m.destroy();
   });
 
@@ -221,7 +221,7 @@ describe('raise the limit and continue', () => {
       [`POST /tasks/${TASK}/recover`]: { task: {}, preserved_ref: null },
     });
     await flush();
-    expect(m.el.textContent).toContain('claude-1 wasn’t started from Friday');
+    expect(m.el.textContent).toContain('Claude Code wasn’t started from Friday');
     expect(m.el.textContent).toContain('Start it again with a higher limit, then continue the task.');
     expect(m.el.querySelector('.pn-limit-amount')).toBeNull();
     buttonBy(m.el, 'Continue task').click();

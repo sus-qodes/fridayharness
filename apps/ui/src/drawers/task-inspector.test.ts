@@ -632,7 +632,7 @@ describe('the task inspector: What the agent was given', () => {
     await settle();
     const el = drawer.el;
     expect(el.querySelector('img')).toBeNull();
-    expect(el.textContent).toContain('Delivered to claude-1');
+    expect(el.textContent).toContain('Delivered to Claude Code');
     expect(el.textContent).toContain('5,728 of 20,000 characters');
     expect(el.textContent).toContain('Current (source abcdef123456)');
     expect(el.querySelector('.dr-ctx-path')?.textContent).toBe(`src/${IMG}⟨U+202E⟩.ts`);
@@ -673,7 +673,7 @@ describe('the task inspector: What the agent was given', () => {
     });
     const why = { agent_key: 'codex-1', agent: 'you gave it this task', model: null, model_reason: null };
     expect(whyLine(why, board)).toBe('Why Codex: you gave it this task.');
-    expect(whyLine({ ...why, agent_key: 'codex-7' }, board)).toBe('Why codex-7: you gave it this task.');
+    expect(whyLine({ ...why, agent_key: 'codex-7' }, board)).toBe('Why Codex 7: you gave it this task.');
     expect(whyLine({ agent_key: null, agent: null, model: null, model_reason: null })).toBeNull();
     expect(whyLine(undefined)).toBeNull();
   });
@@ -1014,7 +1014,7 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
     expect(never({ waits_for: 'worker_starting', delegation_note: 'Friday is starting Codex for it' })).toBe(
       'Not started yet. Friday is starting Codex for it.',
     );
-    expect(never({ delegation_note: 'next for claude-1' })).toBe('Not started yet. Next for claude-1.');
+    expect(never({ delegation_note: 'next for claude-1' })).toBe('Not started yet. Next for Claude Code.');
     // An attempt nobody took up is not a start.
     expect(
       never(
@@ -1053,7 +1053,7 @@ describe('the task inspector: the frozen pair and the conversation (2026-12-05)'
       }),
       { kind: 'inspector', id: TID },
     );
-    expect(counted.el.querySelector('.dr-banner')?.textContent).toBe('Next for codex-1');
+    expect(counted.el.querySelector('.dr-banner')?.textContent).toBe('Next for Codex');
     counted.destroy();
   });
 

@@ -6,7 +6,7 @@
  */
 import type { IntegrationView, RunView, SnapshotTask, UiSnapshot } from '@friday/protocol';
 import { cleanText, truncate } from '../ui/format.js';
-import { agentName } from './agent-names.js';
+import { agentName, withAgentNames } from './agent-names.js';
 
 export type StoryTone = 'you' | 'work' | 'wait' | 'done';
 
@@ -30,6 +30,8 @@ export interface StoryInput {
    * no session of, which is then named by its key. Left out, every agent is named by its key.
    */
   agentNameOf?: (agentKey: string) => string | null;
+  /** A sentence of the service with its agents named as the screens name them; left out, as written. */
+  named?: (text: string) => string;
   /** Tasks a card under "Needs input" is about (an approval or a question). */
   asked: ReadonlySet<string>;
 }
@@ -80,7 +82,8 @@ function lineOf(t: SnapshotTask, input: StoryInput, alone: boolean): StoryLine |
       return line('you', `${who ?? 'The agent'} was interrupted on ${name}`);
     default: {
       // PROPOSED, READY: not started, and why when Friday knows.
-      const why = t.delegation_note ? cleanText(t.delegation_note).replace(/^waits:\s*/i, '') : '';
+      const note = t.delegation_note ? cleanText(t.delegation_note).replace(/^waits:\s*/i, '') : '';
+      const why = input.named ? input.named(note) : note;
       if (
         t.waits_for === 'your_turn' ||
         t.waits_for === 'agent_away' ||
@@ -134,6 +137,7 @@ export function storyOfGoal(snapshot: UiSnapshot | null, goalId: string): StoryL
     integrations: snapshot.integrations,
     agentKeyOf: (id) => (id ? (keys.get(id) ?? null) : null),
     agentNameOf: (key) => agentName(snapshot, key),
+    named: (text) => withAgentNames(snapshot, text),
     asked,
   });
 }

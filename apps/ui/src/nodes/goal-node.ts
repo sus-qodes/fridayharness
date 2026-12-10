@@ -452,8 +452,10 @@ export function createGoalNode(ctx: AppContext, initial: GoalCardModel): NodeVie
       foot,
       asked
         ? answerBadge(answer)
-        : goal.mode === 'do' && g.active
-          ? badge('One task, no plan', 'muted', 'Started immediately from your message, without a plan')
+        : // A change asked for in the Chat is one task and never has a plan: said so whatever its plan
+          // record holds, and never as "No plan yet" (2026-12-10).
+          goal.mode === 'do'
+          ? badge('One task', 'muted', 'Started from your message, without a plan')
           : g.active
             ? badge(`Plan v${g.active.version}`, 'muted', truncate(cleanText(g.active.summary), 300))
             : need?.planning
@@ -461,7 +463,9 @@ export function createGoalNode(ctx: AppContext, initial: GoalCardModel): NodeVie
               : need
                 ? null
                 : badge('No plan yet', 'muted'),
-      g.proposed ? badge(`v${g.proposed.version} proposed`, 'warn', 'A plan version is waiting for your review') : null,
+      g.proposed
+        ? badge(`Plan v${g.proposed.version} proposed`, 'warn', 'A plan version is waiting for your review')
+        : null,
       integration
         ? h(
             'span',

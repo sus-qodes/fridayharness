@@ -8,7 +8,7 @@
 import type { LivePlanVersion } from '@friday/protocol';
 import type { PlanGhost } from '../model/board.js';
 import { TASK_KIND } from '../model/status.js';
-import { visible } from '../model/text.js';
+import { everyFile, scopeWords, visible } from '../model/text.js';
 import { type AppContext, openModal } from '../shell/context.js';
 import { button, h, replace, setVar, toggleClass } from '../ui/dom.js';
 import { cleanText, humanize, shortId, truncate } from '../ui/format.js';
@@ -335,7 +335,7 @@ export function createPlanGhost(ctx: AppContext, initial: GhostCardModel): NodeV
             'div',
             { class: 'nd-scope' },
             h('span', { class: 'nd-label' }, 'Files it can change'),
-            pills(write, 3, (glob) => pill(visible(glob), 'mono', visible(glob))),
+            pills(write, 3, (glob) => pill(scopeWords(glob), everyFile(glob) ? '' : 'mono', visible(glob))),
           )
         : null,
     );

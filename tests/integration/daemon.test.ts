@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDaemon } from '@friday/daemon';
 import type { TaskView } from '@friday/protocol';
@@ -33,6 +34,44 @@ describe('daemon lifecycle and discovery', () => {
     await expect(
       createDaemon({ projectRoot: ws().projectDir, stateDir: ws().stateDir, tickMs: 0, logToFile: false }),
     ).rejects.toThrow(/already running/);
+  });
+
+  // Seen 2026-12-10: a daemon was killed, its lock stayed, and a day later its process id belonged
+  // to another program of the person's. The project could not be opened while that program ran.
+  it('takes over a lock left by a killed daemon whose id went to another program, and no other', async () => {
+    const td = await startTestDaemon(ws());
+    const priv = privateDirFor(td.project, { FRIDAY_STATE_DIR: ws().stateDir });
+    await td.daemon.close();
+    const lock = path.join(priv, 'daemon.lock');
+    expect(existsSync(lock)).toBe(false);
+    // Some other program, alive now.
+    const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+    try {
+      await new Promise((resolve) => other.once('spawn', resolve));
+      const pid = other.pid as number;
+      const start = () =>
+        createDaemon({ projectRoot: ws().projectDir, stateDir: ws().stateDir, tickMs: 0, logToFile: false });
+      // A lock written after that program started could be its own: still refused.
+      const later = new Date(Date.now() + 3_600_000).toISOString();
+      writeFileSync(lock, JSON.stringify({ pid, instance_id: 'inst_gone', at: later }));
+      await expect(start()).rejects.toThrow(/already running/);
+      // A lock written an hour before that program started cannot be: it is a leftover.
+      const earlier = new Date(Date.now() - 3_600_000).toISOString();
+      writeFileSync(lock, JSON.stringify({ pid, instance_id: 'inst_gone', at: earlier }));
+      if (process.platform === 'win32') {
+        const again = await start();
+        try {
+          expect(JSON.parse(readFileSync(lock, 'utf8'))).toMatchObject({ pid: process.pid });
+        } finally {
+          await again.close();
+        }
+      } else {
+        // Where the start of a process cannot be told safely, the old answer stands.
+        await expect(start()).rejects.toThrow(/already running/);
+      }
+    } finally {
+      other.kill();
+    }
   });
 
   it('close() removes discovery files and tokens and stops serving', async () => {

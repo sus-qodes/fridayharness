@@ -9,7 +9,8 @@
 //! the open project's.
 //!
 //! Some routes are owned by `confirm_and_send` (approving, trusting policy, halting, cancelling,
-//! stopping a turn of a conversation, stopping Friday, starting an agent) and so is any body asking
+//! stopping a turn of a conversation, merging a goal, pushing the folder's branch, stopping Friday,
+//! starting an agent) and so is any body asking
 //! for `danger-full-access`:
 //! `friday_request` refuses them, so Rust always sees the item and the body before they are sent
 //! and decides whether a native dialog is needed (FD-15, FD-28).
@@ -57,6 +58,9 @@ pub enum Confirm {
     LandGoal,
     /// `goals/{gid}/land/set-aside`: the same, after files in the way were set aside.
     LandGoalAside,
+    /// `folder/push`: pushes the folder's branch to its remote (2026-12-10). Always asked, with
+    /// the branch, the remote and the commits; what is sent names the commit that was shown.
+    PushFolder,
     StopDaemon,
     LaunchAgent,
     StartAgent,
@@ -160,6 +164,10 @@ pub static ROUTES: &[Route] = &[
     confirm("goals/{gid}/land/set-aside", Confirm::LandGoalAside),
     // The files set aside at a landing, written back into the folder (never over a changed file).
     post("goals/{gid}/set-aside/restore"),
+    // What a push of the folder's branch would do, read before the dialog; the push itself is
+    // only ever sent after it.
+    get("folder/push", &[]),
+    confirm("folder/push", Confirm::PushFolder),
     post("goals/{gid}/replan"),
     // When this goal's finished work is put into the project: the tick on the plan's Approve.
     post("goals/{gid}/landing"),
@@ -830,6 +838,7 @@ mod tests {
             p("conversations/conv_1/turns/turn_9/cancel"),
             p("goals/goal_1/land"),
             p("goals/goal_1/land/set-aside"),
+            p("folder/push"),
             p("daemon/stop"),
             p("agent-processes"),
             p("agent-processes/claude-1/start"),

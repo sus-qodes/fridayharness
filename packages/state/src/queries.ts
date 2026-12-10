@@ -964,6 +964,13 @@ export class Queries {
       .get<WorktreeView>(taskId);
   }
 
+  /** The task's newest worktree whatever became of it: released and removed ones too. */
+  newestWorktreeOfTask(taskId: string): WorktreeView | undefined {
+    return this.db
+      .prepare('SELECT * FROM worktrees WHERE task_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get<WorktreeView>(taskId);
+  }
+
   /** The active or preserved worktree at a path (case-insensitive on Windows). */
   worktreeAt(projectId: string, dir: string): WorktreeView | undefined {
     const norm = (p: string) => {

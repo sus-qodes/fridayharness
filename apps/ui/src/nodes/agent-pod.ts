@@ -38,9 +38,23 @@ export interface PodCardModel {
  */
 export const HOST_MAY_ASK_MS = 20_000;
 
+/**
+ * The agent's last tool, unless it was a tool of a task the agent no longer holds (2026-12-10).
+ * What the event stream showed last stays "current" until a turn-end arrives, and some hosts send
+ * none (Codex; a worker stopped before its own stop): the card said "Idle" on one line and
+ * "Working" on the next, long after the task had ended. The board says which task the agent holds,
+ * so a tool of another task is not what the agent is doing now. A tool that names no task (a
+ * session its person works in, outside any task) is shown as before.
+ */
+export function liveActivity(m: Pick<PodCardModel, 'pod' | 'activity'>): ToolActivity | null {
+  const cur = m.activity?.current ?? null;
+  if (!cur) return null;
+  return cur.taskId && cur.taskId !== m.pod.taskId ? null : cur;
+}
+
 /** Whether the card says the agent's own window may be asking its person. */
 export function mayBeAsking(m: Pick<PodCardModel, 'pod' | 'activity' | 'now'>): boolean {
-  const cur = m.activity?.current ?? null;
+  const cur = liveActivity(m);
   return (
     !!cur &&
     cur.decision === 'allow' &&
@@ -136,9 +150,18 @@ export function podModelName(m: Pick<PodCardModel, 'pod' | 'activity'>): { name:
   return requested ? { name: requested, requested: true } : null;
 }
 
-/** Spend and tokens as reported: the snapshot's last usage of the run, else the live one. */
+/**
+ * Spend and tokens as reported: the snapshot's last usage of the run, else the live one when it
+ * was reported for that same run.
+ *
+ * The live figure is kept per agent, and an agent reports once, when its attempt ends: while it
+ * worked on the next message the card showed the cost of the one before ("$0.07" on the card,
+ * "$0.03" on the goal for the same work, 2026-12-09). A figure of another attempt is not this one's.
+ */
 export function podUsage(m: Pick<PodCardModel, 'pod' | 'activity'>): { cost: string; tokens: string } {
-  const u = m.pod.usage ?? m.activity?.usage ?? null;
+  const live = m.activity?.usage ?? null;
+  const runId = m.pod.run?.run_id ?? null;
+  const u = m.pod.usage ?? (live && runId && live.runId === runId ? live : null);
   const tokens =
     u && (u.input_tokens !== null || u.output_tokens !== null) ? (u.input_tokens ?? 0) + (u.output_tokens ?? 0) : null;
   return { cost: usd(u?.cost_usd ?? null), tokens: tokens === null ? '—' : compact(tokens) };
@@ -176,7 +199,7 @@ export function createAgentPod(ctx: AppContext, initial: PodCardModel): NodeView
   function render(force = false): void {
     const m = model;
     const pod = m.pod;
-    const cur = m.activity?.current ?? null;
+    const cur = liveActivity(m);
     const usage = podUsage(m);
     const modelName = podModelName(m);
     const print = fingerprint([

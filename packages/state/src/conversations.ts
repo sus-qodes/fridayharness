@@ -161,6 +161,22 @@ const PREVIEW_MAX = 240;
 /** The worst outcome first: one check name keeps the worst a goal's tasks saw. */
 const OUTCOME_RANK = ['failed', 'blocked', 'cancelled', 'running', 'queued', 'skipped', 'passed'];
 
+/** Windows and macOS keep a file's capitals and find it by any: `readme.md` is `README.md` there. */
+const CASE_BLIND = process.platform === 'win32' || process.platform === 'darwin';
+
+/**
+ * Paths with each file named once, sorted. Where the file system does not tell capitals apart, two
+ * spellings of one file are one file, and the first one given is kept.
+ */
+export function eachFileOnce(paths: readonly string[], caseBlind = CASE_BLIND): string[] {
+  const kept = new Map<string, string>();
+  for (const p of paths) {
+    const key = caseBlind ? p.toLowerCase() : p;
+    if (p && !kept.has(key)) kept.set(key, p);
+  }
+  return [...kept.values()].sort();
+}
+
 const clip = (text: string, max: number): string => {
   const one = text.replace(/\s+/g, ' ').trim();
   return one.length <= max ? one : `${one.slice(0, max - 1).trimEnd()}…`;
@@ -1246,7 +1262,14 @@ export class ConversationService {
           ? tasks[0]
           : undefined);
     const attempts: TurnAttempt[] = [];
-    const paths = new Set<string>();
+    /**
+     * The files of the work, each once. The same file is named in two spellings where a file system
+     * does not tell capitals apart (2026-12-09: "2 files changed", README.md and readme.md): what a
+     * hook saw is written as the agent typed it, and the claim names the file again. The spelling
+     * of the claim is kept: it is the newest, and the one the diff is read by.
+     */
+    const seen: string[] = [];
+    const claimedPaths: string[] = [];
     const checks = new Map<string, string>();
     const verdicts: NonNullable<TurnWork['verification']>[] = [];
     const decisions: TurnDecision[] = [];
@@ -1296,10 +1319,10 @@ export class ConversationService {
               }
             : null,
         });
-        for (const p of run.observed_paths) paths.add(p);
+        seen.push(...run.observed_paths);
       }
       const claim = ([...runs].reverse().find((r) => r.claim)?.claim ?? null) as Claim | null;
-      for (const p of claim?.changed_paths ?? []) paths.add(String(p));
+      for (const p of claim?.changed_paths ?? []) claimedPaths.push(String(p));
       const verification = q.latestVerification(task.task_id);
       if (verification) {
         for (const c of verification.checks) worse(c.name, c.status.toLowerCase());
@@ -1333,7 +1356,7 @@ export class ConversationService {
         wait: null,
         workspace: own ? this.workspaceOf(own) : null,
         attempts,
-        changed_paths: [...paths].sort(),
+        changed_paths: eachFileOnce([...claimedPaths, ...seen]),
         checks: [...checks].map(([name, outcome]) => ({ name, outcome })),
         verification: verification ?? null,
         decisions,
@@ -1353,6 +1376,10 @@ export class ConversationService {
   /** Where a task works: its worktree, else the folder its newest attempt ran in. */
   private workspaceOf(task: TaskView): TurnWork['workspace'] {
     const worktree = this.state.q.worktreeForTask(task.task_id);
+    // A deleted worktree's folder is not on disk any more (after a merge, 2026-12-10): the Chat does
+    // not show it as a place to look. The path stays, for the links in a reply.
+    const last = worktree ? undefined : this.state.q.newestWorktreeOfTask(task.task_id);
+    if (last?.status === 'removed') return { branch: last.branch, path: last.path, isolated: true, removed: true };
     if (worktree) return { branch: worktree.branch, path: worktree.path, isolated: true };
     const run = this.state.q.runs(task.task_id).at(-1);
     if (!run?.execution_root) return null;

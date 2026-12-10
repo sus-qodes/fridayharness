@@ -128,6 +128,11 @@ export function titleCase(word: string): string {
   return word.length ? word[0]?.toUpperCase() + word.slice(1).toLowerCase() : word;
 }
 
+/** The first letter as a capital, the rest as written: words that follow others elsewhere, shown alone. */
+export function upperFirst(text: string): string {
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
 /** `READY_FOR_VERIFICATION` → `Ready for verification`. */
 export function humanize(value: string): string {
   return titleCase(value.replace(/[_.]+/g, ' ').trim());

@@ -9,7 +9,9 @@ import {
   agentNames,
   agentProduct,
   boardAgentNames,
+  productOfKey,
   senderName,
+  withAgentNames,
 } from './agent-names.js';
 
 /** Two Claude Code sessions and one Codex, listed out of order so the numbering has to sort them. */
@@ -121,5 +123,56 @@ describe('agents by the name a person knows them by', () => {
     expect(senderName(b, from('agent'))).toBe('agent_c2');
     expect(senderName(b, from('master_brain'))).toBe('Planning model');
     expect(senderName(b, from('system'))).toBe('Friday');
+  });
+
+  // The walk of 2026-12-09: a goal card read "claude-1 finished it" once the agent had gone.
+  it('names an agent that has gone from the key Friday gave it, and no other key', () => {
+    const empty = makeSnapshot({ agents: [], harnesses: [] });
+    expect(agentName(empty, 'claude-1')).toBe('Claude Code');
+    expect(agentName(empty, 'claude-2')).toBe('Claude Code 2');
+    expect(agentName(empty, 'codex-1')).toBe('Codex');
+    expect(agentName(empty, 'antigravity-run-1')).toBe('Antigravity');
+    expect(agentName(empty, 'antigravity-1')).toBe('Antigravity');
+    // The key stays in the tooltip, as for an agent the board knows.
+    expect(agentKeyTitle(empty, 'claude-1')).toBe('Agent key: claude-1');
+    // A name a person typed says nothing about the product behind it.
+    for (const key of ['backend', 'claude', 'claude-x', 'my-claude-1', 'claude-1 ', 'claude-0', 'cursor-1']) {
+      expect(productOfKey(key), key).toBeNull();
+      expect(agentName(empty, key), key).toBeNull();
+    }
+    // While the board knows the session, what it runs on wins over the shape of its key.
+    const own = makeSnapshot({
+      agents: [makeAgent({ agent_key: 'claude-1', harness_id: 'h1' })],
+      harnesses: [makeHarness({ harness_id: 'h1', vendor: 'codex' })],
+    });
+    expect(agentName(own, 'claude-1')).toBe('Codex');
+  });
+
+  it('names the agents inside a sentence the service wrote, and leaves paths and other words alone', () => {
+    const b = makeSnapshot({
+      agents: [makeAgent({ agent_key: 'backend', harness_id: 'h1' })],
+      harnesses: [makeHarness({ harness_id: 'h1', vendor: 'codex' })],
+    });
+    expect(withAgentNames(b, 'waits for “Settings” (codex-1 is working on it)')).toBe(
+      'waits for “Settings” (Codex is working on it)',
+    );
+    expect(withAgentNames(b, 'claude-2 has no session any more')).toBe('Claude Code 2 has no session any more');
+    // A key a person typed is named while the board knows its session.
+    expect(withAgentNames(b, 'backend cannot take it now: backend is busy')).toBe(
+      'Codex cannot take it now: Codex is busy',
+    );
+    // Not part of a path, a file name or a longer word.
+    for (const text of [
+      'see docs/codex-1.md',
+      'codex-1.log is full',
+      'the branch my-claude-1',
+      'backend-api waits',
+      'codex-1234',
+    ]) {
+      expect(withAgentNames(b, text), text).toBe(text);
+    }
+    // Without a board, only the keys Friday gives.
+    expect(withAgentNames(null, 'backend waits for codex-1.')).toBe('backend waits for Codex.');
+    expect(withAgentNames(b, '')).toBe('');
   });
 });

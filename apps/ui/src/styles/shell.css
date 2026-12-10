@@ -1176,6 +1176,12 @@
   background: var(--bg-surface);
 }
 
+.sh-project-setup-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
 /* ---- Motion (durations from the tokens: zero under reduced motion) */
 @keyframes sh-fade {
   from {

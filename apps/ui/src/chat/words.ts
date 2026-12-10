@@ -41,9 +41,30 @@ export function conversationState(c: Pick<ConversationSummary, 'state' | 'waitin
   }
 }
 
+/**
+ * A reply's text without its formatting marks, for a place that shows one plain line of it: an
+ * agent writes `**What it does:**`, and the list showed the asterisks (2026-12-09). Emphasis, code
+ * marks, a heading's `#`, a quote's `>` and a list's bullet go; what they marked stays.
+ *
+ * Only what is surely a mark goes. A star counts when it hugs a word on its inside and stands free
+ * on its outside, so `2 * 3 * 4`, `src/*.ts` and `src/**` stay whole; underscores are never
+ * taken, since `__init__` and `a_b_c` are names far more often than emphasis.
+ */
+export function withoutMarks(text: string): string {
+  return text
+    .replace(/^\s{0,3}(?:#{1,6}|>|[-*+])\s+/gm, '')
+    .replace(/\*\*(?=[^\s*])([\s\S]*?[^\s*])\*\*/g, '$1')
+    .replace(/(^|[\s([])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?=$|[\s.,;:!?)\]])/gm, '$1$2')
+    .replace(/`{1,3}([^`\n]+)`{1,3}/g, '$1')
+    .replace(/```\w*/g, '');
+}
+
 /** The last line of a conversation for its row: whose it is, when it is the person's own. */
 export function lastLine(c: Pick<ConversationSummary, 'last_text' | 'last_author'>): string {
-  const text = c.last_text ? truncate(visible(cleanText(c.last_text)).replace(/\s+/g, ' ').trim(), 120) : '';
+  const said = c.last_text
+    ? visible(cleanText(c.last_author === 'human' ? c.last_text : withoutMarks(c.last_text)))
+    : '';
+  const text = truncate(said.replace(/\s+/g, ' ').trim(), 120);
   if (!text) return 'No messages yet';
   return c.last_author === 'human' ? `You: ${text}` : text;
 }

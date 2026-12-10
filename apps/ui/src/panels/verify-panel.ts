@@ -9,7 +9,7 @@ import { CHECK_WORDS, statusLook, wordsFor } from '../model/status.js';
 import type { AppContext, Component, ModalRequest } from '../shell/context.js';
 import { openDrawer } from '../shell/context.js';
 import { append, button, h, replace } from '../ui/dom.js';
-import { duration, withCode } from '../ui/format.js';
+import { duration, humanize, withCode } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { checkName, checkOutput, findingsList, ranOutOfTime, summaryIsCodes } from './check-details.js';
 import {
@@ -28,7 +28,7 @@ import {
 } from './common.js';
 
 /** The daemon's refusal when the folder a task worked in no longer exists (apps/daemon verify.ts). */
-const FOLDER_GONE = /worked in is gone/;
+export const FOLDER_GONE = /worked in is gone/;
 
 export interface ClaimCheck {
   name: string;
@@ -116,7 +116,7 @@ export function checksWording(checks: readonly { name: string; required: boolean
 }
 
 /** What a run of the checks ended as, for its toast: "Checks passed", "Checks failed". */
-function checksToast(status: string): string {
+export function checksToast(status: string): string {
   // "Error" is a check that could not run.
   if (status === 'BLOCKED') return 'Checks couldn’t run';
   return `Checks ${wordsFor(CHECK_WORDS, status).toLowerCase()}`;
@@ -243,7 +243,7 @@ export function verifyModal(
                         {
                           class: `badge ${c.outcome === 'passed' ? 'badge-good' : c.outcome === 'failed' ? 'badge-danger' : 'badge-muted'}`,
                         },
-                        plain(c.outcome, 20),
+                        humanize(plain(c.outcome, 20)),
                       ),
                       h('span', null, plain(c.name, 200)),
                       c.command ? agentText(c.command, 'code') : null,
@@ -312,7 +312,7 @@ export function verifyModal(
               h(
                 'li',
                 { class: 'pn-item' },
-                h('span', { class: 'badge badge-muted' }, f.change),
+                h('span', { class: 'badge badge-muted' }, humanize(f.change)),
                 pathText(f.path),
                 f.binary ? h('span', { class: 'muted' }, 'binary') : null,
                 f.protected ? h('span', { class: 'muted' }, 'protected') : null,
@@ -393,6 +393,12 @@ export function verifyModal(
     h(
       'div',
       { class: 'pn-actions pn-actions-start' },
+      // Where the test, lint and build scripts Friday found in package.json are added with one
+      // click (2026-12-10): this section named the page and gave no way to it.
+      button('Open Settings > Checks', () => {
+        close();
+        openDrawer(ctx, { kind: 'settings', tab: 'checks' });
+      }),
       button(
         [icon('file', 14), 'Open config.yaml in VS Code'],
         () => ctx.platform.openInEditor(projectPath(root, '.friday/config.yaml')),

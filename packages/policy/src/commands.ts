@@ -247,6 +247,52 @@ function afterTimeout(ws: string[]): string[] | null {
 
 const has = (ws: string[], ...flags: string[]) => ws.some((x) => flags.includes(x.toLowerCase()));
 
+/**
+ * The options a package manager takes before its subcommand that only say where it runs or how much
+ * it prints (2026-12-10): `pnpm --filter frontend test` and `npm --prefix web test` asked a human,
+ * where `npm test -w frontend` ran. Each manager has its own list, in its own spelling: one that
+ * takes a value in npm (`-w frontend`) takes none in pnpm (`-w`, the workspace root), and a value
+ * stepped over by mistake would hide the subcommand (`pnpm -w publish test` publishes).
+ */
+const WORKSPACE_FLAGS: Record<string, { bare: readonly string[]; valued: readonly string[] }> = {
+  pnpm: {
+    bare: ['-r', '--recursive', '-w', '--workspace-root', '-s', '--silent'],
+    valued: ['--filter', '-F', '-C', '--dir'],
+  },
+  npm: {
+    bare: ['-s', '--silent', '-ws', '--workspaces', '--include-workspace-root', '--if-present'],
+    valued: ['--prefix', '-w', '--workspace'],
+  },
+  yarn: { bare: ['-s', '--silent'], valued: ['--cwd'] },
+  bun: { bare: ['--silent'], valued: ['--cwd', '--filter'] },
+};
+
+/**
+ * Where a package manager's subcommand stands: after the options of `WORKSPACE_FLAGS` (`--filter x`,
+ * `--filter=x`) and yarn's `workspace <name>`. 1 when it stands first, and where an option no list
+ * names comes before it: that one is then judged as the subcommand, which no rule knows.
+ */
+function afterWorkspaceFlags(cmd: string, ws: readonly string[]): number {
+  const flags = WORKSPACE_FLAGS[cmd];
+  if (!flags) return 1;
+  let k = 1;
+  while (k < ws.length) {
+    const w = ws[k] as string;
+    if (flags.bare.includes(w)) k += 1;
+    else if (flags.valued.includes(w)) {
+      // The value is a name or a folder, never an option: `--filter --recursive` is not stepped over.
+      if (k + 1 >= ws.length || (ws[k + 1] as string).startsWith('-')) return 1;
+      k += 2;
+    } else if (flags.valued.some((f) => f.startsWith('--') && w.startsWith(`${f}=`) && w.length > f.length + 1)) k += 1;
+    else break;
+  }
+  if (cmd === 'yarn' && (ws[k] ?? '').toLowerCase() === 'workspace' && k + 2 < ws.length) {
+    if ((ws[k + 1] as string).startsWith('-')) return 1;
+    k += 2;
+  }
+  return k < ws.length ? k : 1;
+}
+
 export function classifySegment(segment: string): CommandClass {
   const seen = { codeVariable: false };
   const c = classifyWords(unwrap(words(segment), seen));
@@ -382,6 +428,10 @@ function classifyWords(ws: string[]): CommandClass {
 
   const pkg = ['npm', 'pnpm', 'yarn', 'bun'].includes(cmd);
   if (pkg) {
+    // Where it runs stands before what it runs (`pnpm --filter frontend test`, `npm --prefix web test`):
+    // those words are stepped over, and what follows is judged as it always was.
+    const from = afterWorkspaceFlags(cmd, ws);
+    if (from > 1) return classifyWords([ws[0] as string, ...ws.slice(from)]);
     if (['publish', 'unpublish', 'deprecate', 'owner', 'dist-tag', 'login', 'adduser'].includes(sub))
       return 'network.publish';
     if (
@@ -587,6 +637,30 @@ function classifyWords(ws: string[]): CommandClass {
     'tr',
     'basename',
     'dirname',
+    // Printed like `echo` (2026-12-10): `printf 'x\n' >> README.md` asked a human where the same
+    // line with `echo` passed as a write of that file. What a redirection writes is judged on its own.
+    'printf',
+    // Tools that only read and print: none takes a file to write or a program to run.
+    'nl',
+    'tac',
+    'rev',
+    'od',
+    'hexdump',
+    'cmp',
+    'comm',
+    'fold',
+    'paste',
+    'column',
+    'seq',
+    'du',
+    'df',
+    'realpath',
+    'readlink',
+    'md5sum',
+    'sha1sum',
+    'sha256sum',
+    'sha512sum',
+    'cksum',
     // PowerShell's pipeline and path cmdlets (their script blocks are judged on their own).
     'where-object',
     '?',

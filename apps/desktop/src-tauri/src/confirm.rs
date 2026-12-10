@@ -79,6 +79,16 @@ fn field<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
     v.get(name).and_then(Value::as_str)
 }
 
+/// A goal or a task as a confirmation names it: by its own text, which is what a person knows it
+/// by (docs/WORDING.md: an id such as `goal_0m0s…` is not shown). The id stands in only when
+/// there is no text to show, so a window never asks about nothing.
+fn named(kind: &str, id: &str, text: Option<&str>) -> String {
+    match text.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(_) => format!("{kind}: {}", shown(text)),
+        None => format!("{kind} {}", visible(id)),
+    }
+}
+
 fn shown(v: Option<&str>) -> String {
     match v {
         Some(s) if !s.is_empty() => visible(s),
@@ -424,9 +434,8 @@ pub fn prepare(
                 dialog: Some(Dialog {
                     title: "Cancel this task?".into(),
                     text: format!(
-                        "Task {}: {}\n\nRecovery cancels the task. A canceled task doesn’t run again. Its worktree is kept until you delete it in Settings > System.",
-                        visible(&tid),
-                        shown(summary)
+                        "{}\n\nRecovery cancels the task. A canceled task doesn’t run again. Its worktree is kept until you delete it in Settings > System.",
+                        named("Task", &tid, summary)
                     ),
                     confirm: "Cancel task".into(),
                     danger: true,
@@ -458,9 +467,8 @@ pub fn prepare(
                 dialog: Some(Dialog {
                     title: "Cancel this task?".into(),
                     text: format!(
-                        "Task {}: {}\n\nA canceled task doesn’t run again. Its worktree is kept until you delete it in Settings > System.{also}",
-                        visible(&tid),
-                        shown(summary)
+                        "{}\n\nA canceled task doesn’t run again. Its worktree is kept until you delete it in Settings > System.{also}",
+                        named("Task", &tid, summary)
                     ),
                     confirm: "Cancel task".into(),
                     danger: true,
@@ -488,18 +496,15 @@ pub fn prepare(
             // task does not run again. Asked like `tasks/{tid}/cancel`, which this would otherwise
             // be a way around. The message is the person's own; its beginning is enough to know it by.
             let said: String = field(&turn, "text").unwrap_or("").chars().take(300).collect();
-            let task = field(&turn, "task_id");
+            // The task's id is not shown (2026-12-10): it says nothing to the person who wrote the
+            // message, and the message is what they know the work by.
             Ok(Prepared {
                 body: json!({}),
                 dialog: Some(Dialog {
                     title: "Stop working on this message?".into(),
                     text: format!(
-                        "Message: {}\n{}\nStopping cancels what Friday started for this message, and it doesn’t run again. Changes already in its worktree are kept until you delete it in Settings > System.",
+                        "Message: {}\n\nStopping cancels what Friday started for this message, and it doesn’t run again. Changes already in its worktree are kept until you delete it in Settings > System.",
                         shown(Some(said.as_str())),
-                        match task {
-                            Some(t) => format!("Task: {}\n", visible(t)),
-                            None => String::new(),
-                        },
                     ),
                     confirm: "Stop".into(),
                     danger: true,
@@ -517,9 +522,8 @@ pub fn prepare(
                 dialog: Some(Dialog {
                     title: "Cancel this goal?".into(),
                     text: format!(
-                        "Goal {}: {}\n\nIts open tasks are canceled too. Changes already in the worktrees are kept.",
-                        visible(&gid),
-                        shown(text)
+                        "{}\n\nIts open tasks are canceled too. Changes already in the worktrees are kept.",
+                        named("Goal", &gid, text)
                     ),
                     confirm: "Cancel goal".into(),
                     danger: true,
@@ -562,15 +566,16 @@ pub fn prepare(
                     dialog: Some(Dialog {
                         title: "Set files aside and merge?".into(),
                         text: format!(
-                            "Goal {}: {}
+                            "{}
 
 {} {} in your project folder {} uncommitted changes, and this goal changes {} too.
 
-Friday keeps a copy of {} exactly as {} now, resets {} to your last commit, and then merges {} into {}. Afterward, you can restore your copy from this goal’s Merge panel.
+Friday keeps a copy of {} exactly as {} now, resets {} to your last commit, and then merges this goal into {}. Afterward, you can restore your copy from this goal’s Merge panel.
 
-If Git can’t merge cleanly, your {} {} restored and nothing changes.",
-                            visible(&gid),
-                            shown(text),
+If Git can’t merge cleanly, your {} {} restored and nothing changes.
+
+Branch: {}",
+                            named("Goal", &gid, text),
                             n,
                             files_word,
                             if n == 1 { "has" } else { "have" },
@@ -578,10 +583,10 @@ If Git can’t merge cleanly, your {} {} restored and nothing changes.",
                             them,
                             they,
                             them,
-                            visible(&branch),
                             visible(&into),
                             files_word,
                             if n == 1 { "is" } else { "are" },
+                            visible(&branch),
                         ),
                         confirm: "Set aside and merge".into(),
                         danger: false,
@@ -612,21 +617,33 @@ If Git can’t merge cleanly, your {} {} restored and nothing changes.",
                 dialog: Some(Dialog {
                     title: format!("Merge into {}?", visible(&into)),
                     text: format!(
-                        "Goal {}: {}\n\nThis merges {} ({} {}, {} {}) into {}, the branch checked out in your project folder, the same way \"git merge\" would there. If Git can’t merge cleanly, nothing changes.{}",
-                        visible(&gid),
-                        shown(text),
-                        visible(&branch),
+                        // What is merged first, in numbers a person reads; the branch's own name,
+                        // which carries Friday's id for the goal, last, for whoever looks for it
+                        // in git (2026-12-10).
+                        "{}\n\nThis merges {} {} ({} {}) into {}, the branch checked out in your project folder, the same way \"git merge\" would there. If Git can’t merge cleanly, nothing changes.{}\n\nBranch: {}",
+                        named("Goal", &gid, text),
                         commits,
                         if commits == 1 { "commit" } else { "commits" },
                         files,
                         if files == 1 { "file" } else { "files" },
                         visible(&into),
                         warning,
+                        visible(&branch),
                     ),
                     confirm: if busy.is_empty() { "Merge".into() } else { "Merge anyway".into() },
                     danger: false,
                 }),
             })
+        }
+        Some(Confirm::PushFolder) => {
+            // What a push would do, read now (`GET folder/push`). A push is asked about every
+            // time, and nothing is sent when there is nothing to ask about: no remote, nothing
+            // to push, something in the way. Nothing of the page's body is sent either: the body
+            // names the commit this dialog showed, and the daemon pushes no other.
+            let plan = get(&format!("{base}folder/push"))?;
+            let dialog = push_dialog(&plan)?;
+            let head = field(&plan, "head").unwrap_or_default().to_string();
+            Ok(Prepared { body: json!({ "head": head }), dialog: Some(dialog) })
         }
         Some(Confirm::StopDaemon) => Ok(Prepared {
             body: json!({}),
@@ -786,6 +803,64 @@ If Git can’t merge cleanly, your {} {} restored and nothing changes.",
             })
         }
     }
+}
+
+/// The question before a push, from the daemon's plan; an error (and no question) when the plan
+/// is not one that would push.
+pub fn push_dialog(plan: &Value) -> Result<Dialog, CmdError> {
+    let head = field(plan, "head").unwrap_or_default();
+    let branch = field(plan, "branch").unwrap_or_default();
+    let remote = field(plan, "remote").unwrap_or_default();
+    let remote_branch = field(plan, "remote_branch").unwrap_or_default();
+    let commits = plan.get("commits").and_then(Value::as_u64).unwrap_or(0);
+    let is_commit = (40..=64).contains(&head.len()) && head.chars().all(|c| c.is_ascii_hexdigit());
+    if field(plan, "state") != Some("ready") || !is_commit || branch.is_empty() || remote.is_empty()
+        || remote_branch.is_empty() || commits == 0
+    {
+        let reason = match field(plan, "reason") {
+            Some(r) if !r.is_empty() => visible(r),
+            _ => "There is nothing to push.".into(),
+        };
+        return Err(CmdError::shell(409, NOT_PENDING, "nothing_to_push", &format!("Nothing was pushed. {reason}")));
+    }
+    let (branch, remote, remote_branch) = (visible(branch), visible(remote), visible(remote_branch));
+    let at = match field(plan, "remote_url") {
+        Some(u) if !u.is_empty() => format!(" ({})", visible(u)),
+        _ => String::new(),
+    };
+    let count = format!("{} {}", commits, if commits == 1 { "commit" } else { "commits" });
+    let subjects: Vec<String> = plan
+        .get("subjects")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).take(10).map(|s| format!("• {}", visible(s))).collect())
+        .unwrap_or_default();
+    let more = commits.saturating_sub(subjects.len() as u64);
+    let list = if subjects.is_empty() {
+        String::new()
+    } else if more > 0 {
+        format!("\n\n{}\n…and {} more", subjects.join("\n"), more)
+    } else {
+        format!("\n\n{}", subjects.join("\n"))
+    };
+    let what = if plan.get("sets_upstream") == Some(&Value::Bool(true)) {
+        format!(
+            "This publishes {branch} to {remote}{at} as a new branch with {count}, and makes it the upstream of {branch}, the same way \"git push -u\" would in your project folder."
+        )
+    } else {
+        format!(
+            "This sends {count} from {branch} to {remote}/{remote_branch}{at}, the same way \"git push\" would in your project folder."
+        )
+    };
+    let dialog = Dialog {
+        title: format!("Push {branch} to {remote}?"),
+        text: format!(
+            "{what} Every commit on {branch} that {remote} doesn’t have is sent, your own included.{list}\n\nNothing is force-pushed. If {remote} has commits your branch doesn’t have, Git refuses and nothing changes."
+        ),
+        confirm: "Push".into(),
+        danger: false,
+    };
+    too_long(&[&dialog.title, &dialog.text])?;
+    Ok(dialog)
 }
 
 pub fn restart_dialog() -> Dialog {
@@ -1040,8 +1115,15 @@ mod tests {
         // Nothing of the page's body is sent: the route merges the goal's own branch.
         assert_eq!(p.body, json!({}));
         let d = p.dialog.expect("a dialog");
-        assert!(d.text.contains("Discount⟨U+202E⟩ codes"));
-        assert!(d.text.contains("friday/goal-g1 (2 commits, 1 file) into ma⟨U+202E⟩in,"), "{}", d.text);
+        // The goal by its own words, not by Friday's id for it; the id only when it has none.
+        assert!(d.text.starts_with("Goal: Discount⟨U+202E⟩ codes"), "{}", d.text);
+        assert!(!d.text.contains("Goal g1"), "{}", d.text);
+        assert_eq!(named("Goal", "goal_1", Some("  ")), "Goal goal_1");
+        assert_eq!(named("Task", "task_1", None), "Task task_1");
+        assert_eq!(named("Task", "task_1", Some("Fix the cart")), "Task: Fix the cart");
+        assert!(d.text.contains("This merges 2 commits (1 file) into ma⟨U+202E⟩in,"), "{}", d.text);
+        // The branch by its own name, last.
+        assert!(d.text.ends_with("Branch: friday/goal-g1"), "{}", d.text);
         assert_eq!(d.confirm, "Merge");
         // Nothing would merge (already there, or the daemon refuses with its reason): no question
         // is asked about a merge that will not happen, and the daemon's answer is what the person reads.
@@ -1071,7 +1153,8 @@ mod tests {
         assert_eq!(p.body, json!({}));
         let d = p.dialog.expect("a dialog about the files");
         assert!(d.text.contains("32 files in your project folder have uncommitted changes"), "{}", d.text);
-        assert!(d.text.contains("merges friday/goal-g1 into main"), "{}", d.text);
+        assert!(d.text.contains("then merges this goal into main"), "{}", d.text);
+        assert!(d.text.ends_with("Branch: friday/goal-g1"), "{}", d.text);
         assert!(d.text.contains("your files are restored and nothing changes"), "{}", d.text);
         assert_eq!(d.confirm, "Set aside and merge");
         let one = prepare(aside, &ca, PID, Some(&body), &aside_reads("blocked", 1)).unwrap().dialog.unwrap();
@@ -1090,6 +1173,68 @@ mod tests {
         // Only confirm_and_send sends the merge; the plan is an ordinary read.
         assert!(crate::routes::for_request("POST", &format!("{PREFIX}{PID}/goals/g1/land"), None, PID, 4310).is_err());
         assert!(crate::routes::for_request("GET", &format!("{PREFIX}{PID}/goals/g1/land"), None, PID, 4310).is_ok());
+    }
+
+    #[test]
+    fn pushing_always_asks_says_what_goes_and_sends_only_the_commit_it_showed() {
+        const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+        let reads = |plan: Value| {
+            move |path: &str| -> Result<Value, CmdError> {
+                assert!(path.ends_with("/folder/push"), "{path}");
+                Ok(plan.clone())
+            }
+        };
+        // The page asks for something else entirely: none of it is sent.
+        let body = json!({"head": "ffffffffffffffffffffffffffffffffffffffff", "force": true, "remote": "evil"});
+        let (c, what) = checked("folder/push", Some(&body));
+        assert_eq!(what, Some(Confirm::PushFolder));
+        let ready = json!({"state": "ready", "branch": "ma\u{202E}in", "head": HEAD, "remote": "origin",
+            "remote_branch": "main", "remote_url": "github.com/acme/shop", "sets_upstream": false, "commits": 12,
+            "subjects": ["Fix tax rounding", "Add the loyalty\u{202E} page"]});
+        let p = prepare(what, &c, PID, Some(&body), &reads(ready.clone())).unwrap();
+        assert_eq!(p.body, json!({"head": HEAD}));
+        let d = p.dialog.expect("a push is always asked about");
+        assert_eq!(d.title, "Push ma⟨U+202E⟩in to origin?");
+        assert!(d.text.contains("This sends 12 commits from ma⟨U+202E⟩in to origin/main (github.com/acme/shop)"), "{}", d.text);
+        assert!(d.text.contains("• Fix tax rounding\n• Add the loyalty⟨U+202E⟩ page\n…and 10 more"), "{}", d.text);
+        assert!(d.text.contains("your own included"), "{}", d.text);
+        assert!(d.text.contains("Nothing is force-pushed."), "{}", d.text);
+        assert_eq!(d.confirm, "Push");
+
+        // A branch that was never pushed: said as publishing, with the upstream it sets.
+        let mut first = ready.clone();
+        first["sets_upstream"] = json!(true);
+        first["commits"] = json!(1);
+        first["subjects"] = json!(["init"]);
+        let d = prepare(what, &c, PID, None, &reads(first)).unwrap().dialog.unwrap();
+        assert!(d.text.contains("as a new branch with 1 commit, and makes it the upstream of"), "{}", d.text);
+        assert!(!d.text.contains("more"), "{}", d.text);
+
+        // Nothing to ask about is nothing to send: the reason is the answer, and no request leaves.
+        for (state, reason) in [
+            ("up_to_date", "origin/main already has everything on main."),
+            ("no_remote", "This project has no remote."),
+            ("blocked", "Your project folder is on a detached HEAD, not on a branch."),
+        ] {
+            let mut plan = ready.clone();
+            plan["state"] = json!(state);
+            plan["reason"] = json!(reason);
+            let e = prepare(what, &c, PID, Some(&body), &reads(plan)).unwrap_err();
+            assert_eq!(e.code(), Some(NOT_PENDING), "{state}");
+            assert!(format!("{e:?}").contains(reason), "{e:?}");
+        }
+        // A plan that names no commit, or something that is not one, is not a plan to push from.
+        for head in [json!(null), json!("HEAD"), json!("--force"), json!("0123")] {
+            let mut plan = ready.clone();
+            plan["head"] = head;
+            assert!(prepare(what, &c, PID, None, &reads(plan)).is_err());
+        }
+        let mut none = ready.clone();
+        none["commits"] = json!(0);
+        assert!(prepare(what, &c, PID, None, &reads(none)).is_err());
+        // The page cannot send it by itself; reading the plan is an ordinary read.
+        assert!(crate::routes::for_request("POST", &format!("{PREFIX}{PID}/folder/push"), None, PID, 4310).is_err());
+        assert!(crate::routes::for_request("GET", &format!("{PREFIX}{PID}/folder/push"), None, PID, 4310).is_ok());
     }
 
     #[test]
@@ -1256,7 +1401,8 @@ mod tests {
         let d = running.dialog.expect("a dialog");
         assert!(d.danger);
         assert!(d.text.contains("Add⟨U+202E⟩ a rounding test"), "{}", d.text);
-        assert!(d.text.contains("Task: task_7"), "{}", d.text);
+        // The message names the work; Friday's own id for the task is not shown.
+        assert!(!d.text.contains("task_7") && !d.text.contains("Task:"), "{}", d.text);
         assert!(d.text.contains("doesn’t run again"), "{}", d.text);
         // Running without a task yet (a plan being written): its goal's work is stopped, so asked.
         let planning = stop("turn_3", None).unwrap().dialog.expect("a dialog");

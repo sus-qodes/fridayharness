@@ -893,6 +893,8 @@ const OBSERVATION_TYPES = new Set([
   'folder.file_kept',
   'folder.file_replaced',
   'folder.file_restored',
+  // A person pushed the folder's branch to its remote, from the interface (2026-12-10).
+  'folder.pushed',
   // A person changed one of the settings the interface may change in config.yaml (2026-11-16).
   'config.edited',
   // A person chose how they plan on this machine (their own planner, kept outside config.yaml).

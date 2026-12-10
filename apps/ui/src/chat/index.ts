@@ -12,6 +12,7 @@
  * header says where each tool stands in a few words ("Claude Code: idle", `hosts.ts`).
  */
 import type { AgentProcess, ConversationTurn } from '@friday/protocol';
+import { LINE_MODES, type LineMode } from '../dock/quick-prompt.js';
 import { visible } from '../model/text.js';
 import { plannerState } from '../panels/common.js';
 import type { AppContext, Component } from '../shell/context.js';
@@ -42,6 +43,16 @@ export interface ChatView extends Component {
 
 /** What "Make this change" and "Make a plan" send: the turn they act on carries the substance. */
 const ACT_TEXT = { do: 'Make this change.', plan: 'Make a plan for this.' } as const;
+
+/**
+ * One example of each mode, for a project nobody has chatted in yet (2026-12-10). Each fits any
+ * project: none names a file or a tool the project may not have.
+ */
+export const EXAMPLES: readonly { mode: LineMode; text: string }[] = [
+  { mode: 'ask', text: 'Explain how this project is organized.' },
+  { mode: 'do', text: 'Add a section to the README on how to run this project.' },
+  { mode: 'plan', text: 'Add tests for the parts of the code that have none.' },
+];
 
 /** The processes Friday started are read again at most this often while the Chat shows. */
 const HOSTS_READ_GAP_MS = 2000;
@@ -89,6 +100,7 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
   });
 
   const timeline = chatTimeline(ctx, {
+    ...(opts.storage === undefined ? {} : { storage: opts.storage }),
     onStop: stop,
     onCancel: (turn) => ctx.act('Couldn’t cancel the message', () => model.cancel(turn.id)),
     // The same text, taken up the same way and about the same earlier turn, as a new message: the
@@ -110,11 +122,18 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
         composer.focus();
         return;
       }
-      return ctx.act(
-        mode === 'do' ? 'Couldn’t request the change' : 'Couldn’t request the plan',
-        () => model.send({ text: ACT_TEXT[mode], mode, from_turn: reply.id }),
-        mode === 'do' ? 'Sent. One agent is making this change.' : 'Sent. Friday is writing a plan for you to approve.',
-      );
+      return ctx
+        .act(
+          mode === 'do' ? 'Couldn’t request the change' : 'Couldn’t request the plan',
+          () => model.send({ text: ACT_TEXT[mode], mode, from_turn: reply.id }),
+          mode === 'do'
+            ? 'Sent. One agent is making this change.'
+            : 'Sent. Friday is writing a plan for you to approve.',
+        )
+        .then((into) => {
+          // A change asked for from an answer is followed by changes, as one typed in the box is.
+          if (mode === 'do' && into && !destroyed && model.state.openId === into) composer.setMode('do');
+        });
     },
     onRetryRead: () => void model.refresh(),
     onFocused: () => model.focused(),
@@ -143,6 +162,47 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
   const head = h('header', { class: 'ch-head' }, h('div', { class: 'ch-head-text' }, title, sub), headStatus);
 
   const emptySlot = h('div', { class: 'ch-empty-box' });
+  // A project nobody has chatted in yet: one example of each mode. A click writes it in the box
+  // with its mode selected, and sends nothing.
+  const examples = h(
+    'ul',
+    { class: 'ch-examples', hidden: true, aria: { label: 'Examples' } },
+    ...EXAMPLES.map((e) =>
+      h(
+        'li',
+        null,
+        h(
+          'button',
+          {
+            class: 'ch-example',
+            type: 'button',
+            dataset: { mode: e.mode },
+            title: 'Puts this in the message box. Nothing is sent until you press Send.',
+            on: {
+              click: () => {
+                composer.fill(e.text, e.mode);
+                renderExamples();
+              },
+            },
+          },
+          h('span', { class: 'ch-example-mode' }, LINE_MODES.find((m) => m.mode === e.mode)?.label ?? ''),
+          h('span', { class: 'ch-example-text' }, e.text),
+        ),
+      ),
+    ),
+  );
+  /** Shown for a first chat with an empty box: what is typed is never written over. */
+  function renderExamples(): void {
+    const state = model.state;
+    examples.hidden = !(
+      state.openId === null &&
+      !model.settling &&
+      state.list !== null &&
+      state.list.length === 0 &&
+      memory.draft(null).trim() === ''
+    );
+  }
+  emptySlot.addEventListener('input', renderExamples);
   const empty = h(
     'div',
     { class: 'ch-empty' },
@@ -154,6 +214,7 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
       'Ask only reads and answers. Do makes one change in an isolated copy of the project. Plan splits a goal into tasks you approve first.',
     ),
     emptySlot,
+    examples,
   );
   const foot = h('div', { class: 'ch-foot' });
   const main = h(
@@ -201,6 +262,7 @@ export function mountChat(ctx: AppContext, container: HTMLElement, opts: ChatOpt
     timeline.el.hidden = isNew;
     foot.hidden = isNew;
     head.hidden = isNew;
+    renderExamples();
     el.dataset.state = settling ? 'settling' : isNew ? 'new' : 'open';
 
     const summary = model.summary;

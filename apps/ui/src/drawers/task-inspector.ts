@@ -18,7 +18,7 @@ import type {
   VerificationView,
 } from '@friday/protocol';
 import { openGoalConversation } from '../chat/index.js';
-import { agentName } from '../model/agent-names.js';
+import { agentName, withAgentNames } from '../model/agent-names.js';
 import { hostLabel, modelName } from '../model/models.js';
 import {
   CHECK_WORDS,
@@ -31,12 +31,13 @@ import {
   waitNoteText,
   wordsFor,
 } from '../model/status.js';
-import { visible } from '../model/text.js';
+import { scopeWords, visible } from '../model/text.js';
+import { taskDuration } from '../nodes/task-node.js';
 import { checkName, checkOutput, findingsList, ranOutOfTime, summaryIsCodes } from '../panels/check-details.js';
 import { cancelTask } from '../shell/cancel-task.js';
 import { type AppContext, type Component, type DrawerRequest, openDrawer, openModal } from '../shell/context.js';
 import { append, button, type Child, h, replace } from '../ui/dom.js';
-import { cleanText, duration, humanize, plural, shortId, timeAgo, truncate } from '../ui/format.js';
+import { cleanText, duration, humanize, plural, shortId, timeAgo, truncate, upperFirst } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import {
   agentEl,
@@ -299,9 +300,9 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         { class: 'row-wrap' },
         statusPill(t.status),
         t.status === 'WAITING' && t.waiting_reason
-          ? badge(WAITING_REASON[t.waiting_reason] ?? t.waiting_reason, 'warn')
+          ? badge(upperFirst(WAITING_REASON[t.waiting_reason] ?? humanize(t.waiting_reason)), 'warn')
           : null,
-        badge(kind?.label ?? t.kind, 'info'),
+        badge(kind?.label ?? humanize(t.kind), 'info'),
         badge(
           PRIORITY[t.priority]?.label ?? t.priority,
           t.priority === 'urgent' || t.priority === 'high' ? 'warn' : 'muted',
@@ -605,7 +606,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
         ? h(
             'div',
             { class: 'dr-banner dr-banner-warn', role: 'note' },
-            h('p', null, t.delegation_note),
+            h('p', null, withAgentNames(board, t.delegation_note ?? '')),
             prepared ? h('p', null, mono(prepared.branch), ' · ', mono(prepared.path)) : null,
             prepared?.warnings.map((warning) => h('p', null, warning)),
             prepared
@@ -630,7 +631,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
               // ("Waiting for Claude Code: back at 3:00 pm"), or free again with work behind it
               // (on its way to the worker that continues it), says its note by itself, as its
               // card does (`waitNoteText`).
-              truncate(waitNoteText(t, cleanText(t.delegation_note), hasStarted(t, v.run)), 400),
+              truncate(withAgentNames(board, waitNoteText(t, cleanText(t.delegation_note), hasStarted(t, v.run))), 400),
             )
           : null,
       whyLine(t.why, ctx.store.select('board'))
@@ -663,7 +664,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             ? h(
                 'span',
                 { class: 'row-wrap' },
-                scope.write.map((g) => h('span', { class: 'pill dr-pill-write' }, visible(g))),
+                scope.write.map((g) => h('span', { class: 'pill dr-pill-write', title: visible(g) }, scopeWords(g))),
               )
             : h('span', { class: 'muted' }, 'Nothing'),
           h('span', { class: 'muted' }, 'Can read'),
@@ -671,7 +672,7 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
             ? h(
                 'span',
                 { class: 'row-wrap' },
-                scope.read.map((g) => h('span', { class: 'pill' }, visible(g))),
+                scope.read.map((g) => h('span', { class: 'pill', title: visible(g) }, scopeWords(g))),
               )
             : h('span', { class: 'muted' }, 'The whole project'),
         ),
@@ -692,9 +693,8 @@ export function createTaskInspector(ctx: AppContext, request: DrawerRequest): Co
           ['Started', t.started_at ? h('span', { title: t.started_at }, timeAgo(t.started_at, ctx.now())) : '—'],
           [
             'Duration',
-            t.started_at
-              ? duration((t.completed_at ? Date.parse(t.completed_at) : ctx.now()) - Date.parse(t.started_at))
-              : '—',
+            // As the task's card measures it: until the agent handed its work in.
+            ((ms) => (ms === null ? '—' : duration(ms)))(taskDuration(t, ctx.now(), v.run?.ended_at ?? null)),
           ],
         ]),
       ),

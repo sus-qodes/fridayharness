@@ -63,10 +63,16 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
   const { state, project, logger } = ctx;
   const pid = project.project_id;
   const configured = project.config.verification.checks;
+  // A question a person asked changes nothing and its check runs none of the project's code (only
+  // that nothing was changed, and no credential was added), so Friday checks it by itself in every
+  // project. Read before the rule below (2026-12-10): in a project without project checks that
+  // rule refused the automatic check of an answer, which then waited for the person like a change.
+  const asked = state.q.findTask(pid, taskId);
+  const question = Boolean(asked?.goal_id && state.q.findGoal(pid, asked.goal_id)?.mode === 'ask');
   // Without project checks Friday's own checks judge the claim (diff, evidence, credentials): for
   // a human's request always, for the automatic actor once this clone trusts automatic
   // verification; otherwise the task waits for a human.
-  if (configured.length === 0 && actor.kind !== 'human' && !ctx.policy().auto_verification) {
+  if (configured.length === 0 && actor.kind !== 'human' && !question && !ctx.policy().auto_verification) {
     throw new FridayError(
       'verification_unavailable',
       "no project checks are configured and automatic verification is not trusted here, so the task waits for a human to verify it (Friday's scope, evidence and credential checks run then), or to record a result with --result passed|failed",
@@ -94,7 +100,6 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
   const shared = samePath(root, project.root);
   const checks = selectChecks(configured, task.kind);
   let fitted: FittedChecks<(typeof checks)[number]> = { run: checks, skipped: [], why: null };
-  const question = Boolean(task.goal_id && state.q.findGoal(pid, task.goal_id)?.mode === 'ask');
   // What is verified must be read from git: every task worktree, and the main checkout of a project
   // kept in git. A checkout git cannot read is not verified at all (review F05); only a project
   // outside git is judged without a diff.

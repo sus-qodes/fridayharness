@@ -270,6 +270,21 @@ describe('waiting items: work to verify and goals to land (review of 2026-11-16)
     ]);
   });
 
+  it('an answer to a question is Friday’s to check in every project: the person’s only when that didn’t happen (2026-12-10)', () => {
+    const goals = [makeGoal({ goal_id: 'g_ask', mode: 'ask' }), makeGoal({ goal_id: 'g_do', mode: 'do' })];
+    const verifies = (tasks: ReturnType<typeof claimed>[]) =>
+      waitingItems(makeSnapshot({ goals, tasks }), NOW)
+        .filter((i) => i.kind === 'verify')
+        .map((i) => i.id);
+    // Automatic checks are off: a change waits for the person at once, an answer does not.
+    expect(
+      verifies([claimed({ task_id: 'answer', goal_id: 'g_ask' }), claimed({ task_id: 'change', goal_id: 'g_do' })]),
+    ).toEqual(['change']);
+    // Friday is paused, or its check could not run: after a minute the answer is the person's too.
+    const stuck = new Date(NOW - 61_000).toISOString();
+    expect(verifies([claimed({ task_id: 'answer', goal_id: 'g_ask', updated_at: stuck })])).toEqual(['answer']);
+  });
+
   it('lists a completed goal until a person landed it, and never work that is already in the folder', () => {
     const done = makeGoal({ goal_id: 'goal_done', status: 'COMPLETED', request: 'Add discount codes' });
     const land = (landing: unknown) =>

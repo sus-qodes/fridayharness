@@ -141,7 +141,7 @@ export async function folderStatus(root: string): Promise<Entry[]> {
 }
 
 /** What the person is in the middle of in this folder, or null: Land never touches it. */
-async function inProgress(root: string): Promise<string | null> {
+export async function inProgress(root: string): Promise<string | null> {
   const marks: [string, string][] = [
     ['MERGE_HEAD', 'a merge'],
     ['CHERRY_PICK_HEAD', 'a cherry-pick'],
@@ -518,6 +518,9 @@ async function putBack(root: string, i: { touched: string[]; status: Entry[] }):
 
 /** One landing at a time for a project: a second click, or a second window, waits its turn out. */
 const landing = new Set<string>();
+
+/** Whether a goal is being merged in the project right now: a push waits for it. */
+export const isLanding = (projectId: string): boolean => landing.has(projectId);
 
 /**
  * Lands a completed goal (2026-11-16): merges `friday/goal-<id>` into the branch the main checkout

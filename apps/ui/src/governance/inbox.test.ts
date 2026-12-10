@@ -49,7 +49,7 @@ describe('inbox drawer', () => {
     // The header's word, one name for the drawer (review §4).
     expect(d.title).toBe('Messages');
     expect(d.el.querySelector('img')).toBeNull();
-    expect(d.el.textContent).toContain('claude-1');
+    expect(d.el.textContent).toContain('Claude Code');
     expect(d.el.textContent).toContain(`Contract ${HOSTILE}`);
     const preview = d.el.querySelector('.gv-inbox-preview')?.textContent ?? '';
     expect(preview.startsWith(HOSTILE)).toBe(true);
@@ -81,7 +81,7 @@ describe('inbox drawer', () => {
     (d.el.querySelector('.gv-inbox-row') as HTMLButtonElement).click();
     await flush();
     const reply = d.el.querySelector('.gv-inbox-actions textarea') as HTMLTextAreaElement;
-    expect(d.el.querySelector(`label[for="${reply.id}"]`)?.textContent).toBe('Reply to claude-1');
+    expect(d.el.querySelector(`label[for="${reply.id}"]`)?.textContent).toBe('Reply to Claude Code');
     buttonNamed(d.el, 'Reply').click();
     await flush();
     expect(ctx.transport.to('POST', '/messages')).toHaveLength(0);
