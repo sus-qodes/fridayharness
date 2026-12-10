@@ -21,26 +21,27 @@ export function attachedSessions(board: UiSnapshot | null): number {
   return board.harnesses.filter((h) => h.attach_mode === 'attach' && h.status !== 'TERMINATED').length;
 }
 
-export const ATTACHED_NOTE = 'Sessions attached in VS Code need a prompt there to continue.';
+export const ATTACHED_NOTE =
+  'Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.';
 
 /** What a pause did, in one sentence. */
 export function pauseText(result: ControlResult): string {
   const sent = (result?.tasks ?? []).filter((t) => t.stop === 'sent').length;
-  const base = "Friday is paused: nothing new starts and agents' changes are refused until you resume.";
+  const base = 'Friday is paused. Nothing new starts and agents’ changes are denied until you resume.';
   if (sent === 0) return base;
-  return `${base} Stop sent to ${plural(sent, 'attempt')} that cannot be held at the tool boundary; their work is preserved.`;
+  return `${base} Friday asked ${plural(sent, 'agent')} it can’t hold in place to stop. Their changes are kept.`;
 }
 
 /** What a resume did, in one sentence. */
 export function resumeText(board: UiSnapshot | null): string {
-  return attachedSessions(board) > 0 ? `Friday runs again. ${ATTACHED_NOTE}` : 'Friday runs again.';
+  return attachedSessions(board) > 0 ? `Friday resumed. ${ATTACHED_NOTE}` : 'Friday resumed.';
 }
 
 /** Pause and resume share one toast: the newest says which Friday is now. */
 const CONTROL_TOAST = 'control';
 
 export async function pauseFriday(ctx: AppContext, reason?: string): Promise<ControlResult | undefined> {
-  const r = await ctx.act('Pause Friday', () => ctx.api.pause(reason));
+  const r = await ctx.act('Couldn’t pause Friday', () => ctx.api.pause(reason));
   if (r) {
     ctx.toast({ kind: 'success', text: pauseText(r), key: CONTROL_TOAST });
     ctx.refresh();
@@ -50,7 +51,7 @@ export async function pauseFriday(ctx: AppContext, reason?: string): Promise<Con
 
 export async function resumeFriday(ctx: AppContext): Promise<ControlResult | undefined> {
   const board = ctx.store.select('board');
-  const r = await ctx.act('Resume Friday', () => ctx.api.resume());
+  const r = await ctx.act('Couldn’t resume Friday', () => ctx.api.resume());
   if (r) {
     ctx.toast({ kind: 'success', text: resumeText(board), key: CONTROL_TOAST });
     ctx.refresh();

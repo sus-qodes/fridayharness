@@ -278,4 +278,17 @@ describe('the first message of a spawned attempt (plan M10b.2)', () => {
     expect(holdsContract('## Task [task.contract · task_record:task_1 · task]\n...')).toBe(true);
     expect(holdsContract("Friday could not compile this task's context (boom).")).toBe(false);
   });
+
+  it("carries the record of the task's conversation either way, since the packet's contract never holds it", () => {
+    const record =
+      "--- Earlier in this conversation (Friday's own record) ---\nIt is background.\nTurn 1 · the person (ask)\n> Why?\n--- End of the record ---";
+    const asked = { ...p, instruction: `Add a.ts.\n\nMake this change.\n\n${record}` };
+    expect(firstTaskMessage(asked, true)).toBe(
+      `Task task_1: start now. Its contract, acceptance criteria and scope are in your instructions.\n\n${record}`,
+    );
+    // Without the packet the instruction is given whole, and the record is said once.
+    const whole = firstTaskMessage(asked, false);
+    expect(whole).toContain('Task task_1: Add a.ts.\n\nMake this change.');
+    expect(whole.split('--- End of the record ---')).toHaveLength(2);
+  });
 });

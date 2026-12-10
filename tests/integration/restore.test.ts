@@ -126,7 +126,8 @@ describe('restore and restart (R08)', () => {
     const fe = await FakeHarness.connect(tdA, { agentKey: 'fe-1', key: 'fake:fe-1', role: 'frontend', loop: false });
     const api1 = a.state.createTask(pid, human, {
       summary: 'api',
-      scope: { write: ['backend/**'], read: [] },
+      kind: 'research',
+      scope: { write: [], read: ['backend/**'] },
       ready: true,
     });
     a.state.assignTask(pid, human, api1.task_id, 'be-1');
@@ -138,7 +139,8 @@ describe('restore and restart (R08)', () => {
     });
     const page = a.state.createTask(pid, human, {
       summary: 'page',
-      scope: { write: ['frontend/**'], read: [] },
+      kind: 'research',
+      scope: { write: [], read: ['frontend/**'] },
       ready: true,
     });
     a.state.assignTask(pid, human, page.task_id, 'fe-1');

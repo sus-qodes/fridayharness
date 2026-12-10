@@ -6,11 +6,13 @@
  * dist-release is taken), installed into a temporary npm prefix and driven as a user would.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { FakePlannerModel } from '@friday/planner';
 import { useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli, REPO_ROOT } from '../helpers/cli.js';
+import { startTestDaemon } from '../helpers/daemon.js';
 
 const ws = useTestWorkspace();
 let savedStateDir: string | undefined;
@@ -60,17 +62,13 @@ describe('friday start', () => {
       let url = '';
       try {
         expect(first.code, first.stderr).toBe(0);
-        const all = first.stdout.trim().split('\n');
-        // The setup lines come first: the code graph is built before Friday starts.
-        expect(all[0]).toBe('Setting up your project');
-        expect(all.some((l) => l.startsWith('  Code graph ready: '))).toBe(true);
-        const lines = all.slice(all.findIndex((l) => l.startsWith('Initialized Friday')));
+        const lines = first.stdout.trim().split('\n');
+        expect(lines.some((line) => line.startsWith('Setting up your project'))).toBe(false);
         // Three lines, and one more while the project has no approved intent (ADR-0034 §2).
         expect(lines.length).toBeLessThanOrEqual(4);
         if (lines.length === 4) expect(lines[3]).toContain('friday intent');
         expect(lines[0]).toContain('Initialized Friday');
         expect(lines[1]).toContain('Started Friday hidden');
-        expect(existsSync(path.join(dir, '.friday', 'graph', 'setup.json'))).toBe(true);
         const m = /(http:\/\/127\.0\.0\.1:\d+)\/ui\//.exec(first.stdout);
         expect(m, first.stdout).not.toBeNull();
         url = (m as RegExpExecArray)[1] as string;
@@ -97,6 +95,46 @@ describe('friday start', () => {
     },
     90_000,
   );
+
+  it('leaves intent empty on startup even when a planner and README are ready', async () => {
+    const model = new FakePlannerModel([]);
+    const td = await startTestDaemon(ws(), { git: true, brain: { model } });
+    writeFileSync(path.join(ws().projectDir, 'README.md'), '# Project documentation\n');
+    expect(await td.operator.get(td.operator.projectPath('/brain'))).toMatchObject({ planner_available: true });
+    const output = await cli(['--json', '--project', ws().projectDir, 'start', '--no-open']);
+    expect(output.code, output.stderr).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ intent: 'none', started: false });
+    expect(td.daemon.state.latestIntentDraft(td.project.project_id)).toBeNull();
+    expect((await td.operator.get<{ calls: unknown[] }>(td.operator.projectPath('/model-calls'))).calls).toHaveLength(
+      0,
+    );
+  });
+
+  it('skips a pending automatic draft left by an older version', async () => {
+    const model = new FakePlannerModel([]);
+    const td = await startTestDaemon(ws(), { git: true, brain: { model, autoStart: false } });
+    const { state, brain } = td.daemon;
+    const pid = td.project.project_id;
+    state.enqueueBrainJobs(
+      pid,
+      [
+        {
+          kind: 'intent',
+          goal_id: null,
+          task_id: null,
+          reason: 'no project intent yet when Friday started',
+          payload: {},
+          dedupe_key: 'legacy-startup-intent',
+          source_sequence: state.store.head(pid),
+        },
+      ],
+      state.q.brainCursor(pid),
+    );
+    await brain?.brain.runOnce();
+    expect(model.requests).toHaveLength(0);
+    expect(state.latestIntentDraft(pid)).toMatchObject({ status: 'done' });
+    expect(state.q.proposedProjectIntent(pid)).toBeUndefined();
+  });
 
   it.skipIf(!process.env.FRIDAY_TEST_PACK)(
     'the install archive installs into an empty prefix, and its friday starts Friday and serves the Studio in a fresh repository',

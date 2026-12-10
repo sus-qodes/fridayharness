@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { UNREACHABLE_MESSAGE } from '../sync/sync-engine.js';
+import { sentence } from './connection.js';
 import { type LoginReason, loginCopy, loginScreen, NO_SESSION_MESSAGE, USED_LINK_MESSAGE } from './login-screen.js';
 
 const REASONS: LoginReason[] = [
@@ -27,13 +29,13 @@ describe('login screens (plan §7.1)', () => {
     expect(NO_SESSION_MESSAGE).toBe(
       'Open Friday from its shortcut or the desktop app, or run friday ui in the project.',
     );
-    expect(USED_LINK_MESSAGE).toBe('This link was already used or has expired; open Friday again.');
+    expect(USED_LINK_MESSAGE).toBe('This link was already used or has expired. Open Friday again.');
     expect(loginScreen('no-session').el.querySelector('.sh-login-command')?.textContent).toBe('friday ui');
     expect(loginScreen('used-link').el.textContent).toContain(USED_LINK_MESSAGE);
     expect(loginScreen('sw-removed').el.textContent).toContain(
-      'Friday removed a leftover service worker for this address; open Friday again.',
+      'Friday removed a leftover service worker for this address. Open Friday again.',
     );
-    expect(loginScreen('unreachable').el.textContent).toContain('Friday is not reachable here');
+    expect(loginScreen('unreachable').el.textContent).toContain(sentence(UNREACHABLE_MESSAGE));
   });
 
   it('shows a hostile project name and detail as text, hidden characters made visible', () => {
@@ -60,7 +62,7 @@ describe('login screens (plan §7.1)', () => {
 
   it('offers its action as a real button', () => {
     const run = vi.fn();
-    const screen = loginScreen('unreachable', { action: { label: 'Try again', run } });
+    const screen = loginScreen('unreachable', { action: { label: 'Retry', run } });
     const b = screen.el.querySelector('button') as HTMLButtonElement;
     expect(b.type).toBe('button');
     b.click();

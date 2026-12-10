@@ -207,7 +207,7 @@ export function resolveTaskRoleContract(input: {
   return make(
     blocked(
       input.task,
-      "The task's kind and scope do not identify one role. Which role should do this work?",
+      'The task’s kind and scope don’t identify one role. Which role should do this work?',
       registryVersion,
     ),
   );

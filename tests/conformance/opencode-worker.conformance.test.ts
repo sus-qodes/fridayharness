@@ -90,7 +90,7 @@ class OpenCodeSubject implements ConformanceHarness {
 
 async function subject(): Promise<ConformanceSubject> {
   const clock = new FakeClock(new Date().toISOString());
-  const td = await startTestDaemon(ws(), { clock });
+  const td = await startTestDaemon(ws(), { clock, git: true });
   const dir = path.join(ws().root, 'opencode');
   mkdirSync(dir, { recursive: true });
   const deps = dependencies(dir);

@@ -7,6 +7,7 @@ import type { AppContext } from '../shell/context.js';
 import { createCodeGraph } from './code-graph.js';
 import { createDiffViewer } from './diff-viewer.js';
 import { createMemoryBank } from './memory-bank.js';
+import { createProjectSetup } from './project-setup.js';
 import { createTaskInspector } from './task-inspector.js';
 import { createTerminal } from './terminal.js';
 
@@ -15,6 +16,7 @@ export function registerDrawers(ctx: AppContext): void {
   ctx.registry.drawer('diff', createDiffViewer);
   ctx.registry.drawer('graph', createCodeGraph);
   ctx.registry.drawer('memory', createMemoryBank);
+  ctx.registry.drawer('project-setup', createProjectSetup);
   ctx.registry.drawer('terminal', createTerminal);
 }
 

@@ -91,7 +91,7 @@ describe('layoutNeighbourhood', () => {
     expect([...xs(-1)][0]).toBeLessThan([...xs(0)][0] as number);
     expect([...xs(1)][0]).toBeGreaterThan([...xs(0)][0] as number);
     expect([...xs(2)][0]).toBeGreaterThan([...xs(1)][0] as number);
-    expect(l.columns.map((c) => c.label)).toEqual(['Used by', 'This file', 'Imports', 'Two steps away']);
+    expect(l.columns.map((c) => c.label)).toEqual(['Imported by', 'This file', 'Imports', 'Two steps away']);
   });
 
   it('never overlaps nodes of a layer and fits them in the drawing', () => {

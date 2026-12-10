@@ -18,7 +18,16 @@ import {
   SPAWN_TOOLS,
 } from '@friday/adapter-claude';
 import { SPAWNED_AGENT_TOOLS } from '@friday/mcp-server';
-import type { TaskStartParams, TaskView, UsageReport } from '@friday/protocol';
+import {
+  type ConversationDetail,
+  type ConversationSummary,
+  type ConversationTurn,
+  RECORD_CLOSES,
+  RECORD_OPENS,
+  type TaskStartParams,
+  type TaskView,
+  type UsageReport,
+} from '@friday/protocol';
 import { type DaemonClient, firstTaskMessage } from '@friday/sdk';
 import { FakeClock, useTestWorkspace } from '@friday/test-support';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -50,6 +59,8 @@ interface Script {
   refuseResume?: boolean;
   refuseReuse?: boolean;
   initAfterResult?: boolean;
+  /** A resumed session first gives an empty result for something it queued itself. */
+  notifyOnResume?: boolean;
   turns: Step[][];
   resume?: Step[];
 }
@@ -59,7 +70,17 @@ function claude(
   td: TestDaemon,
   agent: string,
   script: Script,
-  opts: { harnessKey?: string; dir?: string; bootstrap?: DaemonClient; stateDir?: string } = {},
+  opts: {
+    harnessKey?: string;
+    dir?: string;
+    bootstrap?: DaemonClient;
+    stateDir?: string;
+    /** The agent's own cap per attempt, asked at each attempt (the launcher's agents). */
+    maxBudgetUsd?: () => number | undefined;
+    effort?: string;
+    /** What the adapter logs, line by line. */
+    log?: (line: string) => void;
+  } = {},
 ) {
   const sent: string[] = [];
   const dir = opts.dir ?? path.join(ws().root, `claude-${agent}`);
@@ -89,10 +110,15 @@ function claude(
     },
     hook: { command: process.execPath, args: [bundledHookPath()] },
     workDir: path.join(dir, 'attempts'),
-    maxBudgetUsd: 0.5,
+    maxBudgetUsd: opts.maxBudgetUsd ?? 0.5,
+    ...(opts.effort ? { effort: opts.effort } : {}),
     ...(opts.harnessKey ? { harnessKey: opts.harnessKey } : {}),
     // FRIDAY_TEST_DEBUG=1 shows what the adapter saw.
-    ...(process.env.FRIDAY_TEST_DEBUG ? { log: (m: string) => console.error(`[${agent}] ${m}`) } : {}),
+    ...(opts.log
+      ? { log: opts.log }
+      : process.env.FRIDAY_TEST_DEBUG
+        ? { log: (m: string) => console.error(`[${agent}] ${m}`) }
+        : {}),
   });
   ws().track({ close: () => adapter.close() });
   const entries = (): Record<string, unknown>[] =>
@@ -131,10 +157,68 @@ async function assigned(td: TestDaemon, agent: string, write: string[], summary 
 }
 
 const status = (td: TestDaemon, id: string) => td.daemon.state.q.task(td.project.project_id, id);
+
+/** A message sent in a conversation (a new one without `cid`), its task given to the agent; resolves once it is answered. */
+async function asked(td: TestDaemon, agent: string, text: string, cid?: string) {
+  const sent = await td.operator.post<{ conversation?: ConversationSummary; turn: ConversationTurn }>(
+    td.operator.projectPath(cid ? `/conversations/${cid}/turns` : '/conversations'),
+    { text },
+  );
+  const conversation = cid ?? (sent.conversation?.id as string);
+  const taskId = sent.turn.task_id as string;
+  await td.operator.post(td.operator.projectPath(`/tasks/${taskId}/assign`), { agent_key: agent });
+  const reply = await eventually(
+    async () =>
+      (await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${conversation}`))).turns.find(
+        (t) => t.kind === 'reply' && t.reply_to === sent.turn.id,
+      ),
+    Boolean,
+    `the reply to "${text}"`,
+  );
+  const run = td.daemon.state.q.runs(taskId).at(-1);
+  return { cid: conversation, taskId, reply: reply as ConversationTurn, run };
+}
 const daemon = (opts: { clock?: FakeClock; extraConfig?: string } = {}) =>
   startTestDaemon(ws(), { git: true, brain: false, extensions: [claudeCodeHooks()], ...opts });
 
 describe('Claude Code in spawn mode', () => {
+  it('launches a scoped regression review with the effort Friday assigned', async () => {
+    const td = await daemon();
+    const c = claude(
+      td,
+      'cl-review',
+      {
+        turns: [
+          [
+            {
+              op: 'final',
+              status: 'completed',
+              summary: 'Found that page two repeats the last item of page one',
+              changed_paths: [],
+            },
+          ],
+        ],
+      },
+      { effort: 'low' },
+    );
+    await c.adapter.start();
+    const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+      summary: 'Review a pagination change for cursor boundary regressions',
+      kind: 'review',
+      ready: true,
+      scope: { write: [], read: ['src/pagination.ts', 'tests/pagination.test.ts'] },
+      acceptance_criteria: ['Verify that the second page excludes the cursor and that ties do not skip rows'],
+    });
+    await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'cl-review' });
+    const launch = await eventually(() => c.entries().find((entry) => entry.flags), Boolean, 'review session launch');
+    expect(launch?.flags).toMatchObject({ '--model': 'claude-opus-5-5', '--effort': 'medium' });
+    expect(td.daemon.state.q.routingDecisions(td.project.project_id, { task_id: task.task_id })[0]).toMatchObject({
+      task_class: 'code_reviewer_and_security',
+      effort: 'medium',
+      effort_reason: 'independent code review',
+    });
+  });
+
   it('restricts the session, judges every tool call through Friday’s hooks, and claims the work', async () => {
     const td = await daemon();
     const pid = td.project.project_id;
@@ -225,9 +309,11 @@ describe('Claude Code in spawn mode', () => {
         .filter((e) => e.hook === 'PreToolUse' && (e.input as { command?: string }).command === 'git commit -m wip')
         .at(-1)?.reason,
     );
-    expect(commitReason).toMatch(/A human decides this \(approval apr_/);
-    const pending = td.daemon.state.q.approvals(pid, 'pending').filter((a) => a.capability === 'shell.git.commit');
-    expect(pending).toHaveLength(1);
+    expect(commitReason).toMatch(/The person was asked in Friday \(approval apr_/);
+    // One request for it, and it ended with the attempt: no card outlives the agent that asked (2026-11-18).
+    const asked = td.daemon.state.q.approvals(pid).filter((a) => a.capability === 'shell.git.commit');
+    expect(asked.map((a) => a.status)).toEqual(['revoked']);
+    expect(td.daemon.state.q.approvals(pid, 'pending')).toEqual([]);
 
     // The claim lists what changed; the session's settings and the model it ran are recorded.
     const claim = run?.claim as { changed_paths: string[]; summary: string };
@@ -374,6 +460,130 @@ describe('Claude Code in spawn mode', () => {
     expect(String((error?.payload as { message?: string } | undefined)?.message)).toMatch(
       /tools Friday did not give it \(WebFetch\), MCP servers \(someone\), plugins \(helper\) and skills \(deploy\), which Friday cannot judge/,
     );
+  });
+
+  it('stops at the agent’s own spending limit for a person to decide, and goes on once the limit is raised', async () => {
+    const td = await daemon();
+    const pid = td.project.project_id;
+    let limit: number | undefined = 0.5;
+    const c = claude(
+      td,
+      'cl-cap',
+      {
+        turns: [
+          [
+            { op: 'write', path: 'src/a.ts', text: 'a' },
+            { op: 'budget', cost: 0.52 },
+            { op: 'final', status: 'completed', summary: 'done', changed_paths: ['src/a.ts'] },
+          ],
+        ],
+      },
+      { maxBudgetUsd: () => limit },
+    );
+    await c.adapter.start();
+    const id = await assigned(td, 'cl-cap', ['src/**'], 'costs more than the limit');
+    await eventually(
+      () => status(td, id),
+      (t) => t.status === 'WAITING',
+      'the stop at the limit',
+    );
+    // Blocked, not an agent error: the recovery sweep must not run it again at the same limit.
+    expect(status(td, id).waiting_reason).toBe('blocked');
+    expect(await td.daemon.recovery.sweep()).toEqual([]);
+    expect(status(td, id)).toMatchObject({ status: 'WAITING', waiting_reason: 'blocked' });
+    const questions = td.daemon.state.q.escalations(pid, 'pending').filter((e) => e.task_id === id);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toMatchObject({ kind: 'recovery_needed' });
+    expect(questions[0]?.question).toBe(
+      'cl-cap stopped at its spending limit. This attempt cost $0.52, and reached the limit of $0.5 per attempt. The work so far is kept. Raise the limit to let the task continue, or cancel it.',
+    );
+    expect(JSON.parse(String(questions[0]?.details_json))).toMatchObject({
+      reason: 'budget_exceeded',
+      scope: 'agent',
+      agent_key: 'cl-cap',
+      host: 'claude-code',
+      attach_mode: 'spawn',
+      attempt: 1,
+      cost_usd: 0.52,
+      cap_usd: 0.5,
+    });
+    // Nothing benched the host: it did not fail.
+    const errors = td.daemon.state.store
+      .readByRef(pid, 'task', id)
+      .filter((e) => e.type === 'agent.event' && (e.payload as { event_type: string }).event_type === 'error')
+      .map((e) => e.payload as { message: string; failure?: unknown; spending_cap?: unknown });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({
+      message: 'the Claude Code turn ended: error_max_budget_usd',
+      spending_cap: { cap_usd: 0.5, cost_usd: 0.52 },
+    });
+    expect(errors[0]?.failure).toBeUndefined();
+
+    // The limit is raised (the agent itself keeps running), and the task continues: the next
+    // attempt's session gets the new limit and goes past where the first one stopped.
+    limit = 2;
+    await td.operator.post(td.operator.projectPath(`/tasks/${id}/recover`), { action: 'reassign', reason: 'raised' });
+    expect(td.daemon.state.q.escalations(pid, 'pending').filter((e) => e.task_id === id)).toEqual([]);
+    await td.operator.post(td.operator.projectPath(`/tasks/${id}/assign`), { agent_key: 'cl-cap' });
+    await eventually(
+      () => status(td, id),
+      (t) => t.status === 'READY_FOR_VERIFICATION' || t.status === 'COMPLETED',
+      'the claim of the second attempt',
+    );
+    const caps = c
+      .entries()
+      .filter((e) => e.flags)
+      .map((e) => (e.flags as Record<string, string>)['--max-budget-usd']);
+    expect(caps).toEqual(['0.5', '2']);
+  });
+
+  it('does not take the empty result a continued session gives first for the answer of the task (2026-11-18)', async () => {
+    const td = await daemon();
+    const c = claude(td, 'cl-1', {
+      notifyOnResume: true,
+      turns: [
+        [{ op: 'final', status: 'blocked', summary: 'waiting', blocked_reason: 'the install needs a decision' }],
+        [
+          { op: 'write', path: 'src/after.ts', text: 'export const after = 1;\n' },
+          { op: 'final', status: 'completed', summary: 'installed and checked', changed_paths: [] },
+        ],
+      ],
+    });
+    await c.adapter.start();
+    const id = await assigned(td, 'cl-1', ['src/**']);
+    await eventually(
+      () => status(td, id).status,
+      (s) => s === 'WAITING',
+      'the blocked turn',
+    );
+    // A person continues it. The session comes back with an empty result of its own first: that was
+    // recorded as the completion claim "done", and the work the person asked for never ran.
+    await td.operator.post(td.operator.projectPath(`/tasks/${id}/continue`), {});
+    await eventually(
+      () => status(td, id).status,
+      (s) => s === 'READY_FOR_VERIFICATION',
+      'the claim after it was continued',
+    );
+    const run = td.daemon.state.q.findRun(status(td, id).current_run_id as string);
+    const claim = run?.claim as { changed_paths: string[]; summary: string };
+    expect(claim.summary).toBe('installed and checked');
+    expect(claim.changed_paths).toEqual(['src/after.ts']);
+  });
+
+  it('reports a turn that answered nothing as blocked for a person, never as done (2026-11-18)', async () => {
+    const td = await daemon();
+    const c = claude(td, 'cl-1', { turns: [[{ op: 'silent' }]] });
+    await c.adapter.start();
+    const id = await assigned(td, 'cl-1', ['src/**']);
+    await eventually(
+      () => `${status(td, id).status}:${status(td, id).waiting_reason}`,
+      (s) => s === 'WAITING:blocked',
+      'the silent turn',
+    );
+    const waited = td.daemon.state.store
+      .readByRef(td.project.project_id, 'task', id)
+      .find((e) => e.type === 'task.waiting');
+    expect(JSON.stringify(waited?.payload)).toContain('without doing or saying anything');
   });
 
   it('takes an answer with only its status as a claim of what the worktree changed (plan M13.4)', async () => {
@@ -538,6 +748,97 @@ describe('Claude Code in spawn mode', () => {
     expect(second?.claim).toBeTruthy();
   });
 
+  it('continues its session for a follow-up in a conversation, with the new task as the message and as its instructions (2026-12-05)', async () => {
+    const td = await daemon();
+    const c = claude(td, 'cl-1', {
+      turns: [
+        [{ op: 'final', status: 'completed', summary: 'They are added in the test.', changed_paths: [] }],
+        [{ op: 'final', status: 'completed', summary: 'The test fails then.', changed_paths: [] }],
+      ],
+    });
+    await c.adapter.start();
+    const Q1 = 'How do a and b add up?';
+    const Q2 = 'And what happens when the sum is 4?';
+    const first = await asked(td, 'cl-1', Q1);
+    expect(first.reply.text).toBe('They are added in the test.');
+    const second = await asked(td, 'cl-1', Q2, first.cid);
+    expect(second.reply.text).toBe('The test fails then.');
+    expect(second.taskId).not.toBe(first.taskId);
+
+    // Friday named the session that answered before, and the note is the new task itself.
+    const start = c.adapter.received.filter((m) => m.method === 'task.start').at(-1)?.params as TaskStartParams;
+    expect(start).toMatchObject({ task_id: second.taskId, attempt: 1, continue_session: first.run?.session_ref });
+    expect(first.run?.session_ref).toBeTruthy();
+    expect(start.note).toContain(Q2);
+    expect(start.note).toContain('A person asked the question below');
+    expect(start.note).not.toContain(RECORD_OPENS);
+    expect(start.instruction).toContain(RECORD_OPENS);
+    // The host resumed that session, in the same folder, and the run is recorded in it.
+    const starts = c.entries().filter((e) => e.flags) as { flags: Record<string, string> }[];
+    expect(starts.map((s) => (s.flags['--resume'] ? 'resume' : 'new'))).toEqual(['new', 'resume']);
+    expect(starts[1]?.flags['--resume']).toBe(first.run?.session_ref);
+    expect(second.run?.session_ref).toBe(first.run?.session_ref);
+    expect(second.run?.execution_root).toBe(first.run?.execution_root);
+    // Its first message is the person's new message under its brief: not the words of a rework,
+    // not the pointer of a new attempt, and not the record the session already holds.
+    const messages = c.entries().filter((e) => typeof e.received_message === 'string') as {
+      received_message: string;
+    }[];
+    expect(messages).toHaveLength(2);
+    expect(messages[1]?.received_message).toBe(start.note);
+    expect(messages[1]?.received_message).not.toMatch(/refused your completion claim|start now|ended unexpectedly/);
+    // Its instructions are the new task's: the task before is not what the session is told it works on.
+    const told = c.entries().filter((e) => typeof e.instructions === 'string') as { instructions: string }[];
+    expect(told).toHaveLength(2);
+    expect(told[0]?.instructions).toContain(`task="${first.taskId}"`);
+    expect(told[1]?.instructions).toContain(`task="${second.taskId}"`);
+    expect(told[1]?.instructions).not.toContain(first.taskId);
+    expect(told[1]?.instructions).toContain('[task.contract');
+    // The handle of the session is in no view of the conversation.
+    const view = await td.operator.get<ConversationDetail>(td.operator.projectPath(`/conversations/${first.cid}`));
+    expect(JSON.stringify(view)).not.toContain(first.run?.session_ref as string);
+  });
+
+  it('starts a follow-up in a new session, told the task and what was said before, when the host lost the old one (2026-12-05)', async () => {
+    const td = await daemon();
+    const c = claude(td, 'cl-1', {
+      turns: [
+        [{ op: 'final', status: 'completed', summary: 'They are added in the test.', changed_paths: [] }],
+        [{ op: 'final', status: 'completed', summary: 'never played: a new session plays the first turn' }],
+      ],
+    });
+    await c.adapter.start();
+    const Q1 = 'How do a and b add up?';
+    const first = await asked(td, 'cl-1', Q1);
+    // The host lost the session: `--resume` finds nothing.
+    rmSync(path.join(c.dir, 'work', `session-${first.run?.session_ref}.json`));
+    const second = await asked(td, 'cl-1', 'And what happens when the sum is 4?', first.cid);
+    const start = c.adapter.received.filter((m) => m.method === 'task.start').at(-1)?.params as TaskStartParams;
+    expect(start.continue_session).toBe(first.run?.session_ref);
+    const starts = c.entries().filter((e) => e.flags) as { flags: Record<string, string> }[];
+    expect(starts.map((s) => (s.flags['--resume'] ? 'resume' : 'new'))).toEqual(['new', 'resume', 'new']);
+    // The new session is given the task as any new attempt is, and the record with it: what the
+    // person asked before and what was answered, quoted between its two lines.
+    const messages = c.entries().filter((e) => typeof e.received_message === 'string') as {
+      received_message: string;
+    }[];
+    const opening = messages.at(-1)?.received_message ?? '';
+    expect(opening).toBe(
+      firstTaskMessage(
+        { task_id: second.taskId, instruction: start.instruction, acceptance_criteria: start.acceptance_criteria },
+        true,
+      ),
+    );
+    expect(opening.startsWith(`Task ${second.taskId}: start now.`)).toBe(true);
+    expect(opening).toContain(RECORD_OPENS);
+    expect(opening).toContain(`> ${Q1}`);
+    expect(opening).toContain('> They are added in the test.');
+    expect(opening.endsWith(RECORD_CLOSES)).toBe(true);
+    const told = c.entries().filter((e) => typeof e.instructions === 'string') as { instructions: string }[];
+    expect(told.at(-1)?.instructions).toContain(`task="${second.taskId}"`);
+    expect(second.reply.text).toBe('They are added in the test.');
+  });
+
   it('passes a message for its agent into the running session, and acknowledges it once taken', async () => {
     const td = await daemon();
     const c = claude(td, 'cl-1', {
@@ -622,6 +923,52 @@ describe('Claude Code in spawn mode', () => {
       .filter((e) => e.flags)
       .at(-1)?.flags as Record<string, string>;
     expect(resumed['--resume']).toBe(sessionRef);
+  });
+
+  it("keeps the session's id out of what it says when the session of a resumed run is gone (review of 2026-12-05)", async () => {
+    const clock = new FakeClock(new Date().toISOString());
+    const td = await daemon({ clock });
+    const pid = td.project.project_id;
+    const script: Script = {
+      turns: [[{ op: 'bash', command: 'node --test', long: true }]],
+      resume: [{ op: 'final', status: 'completed', summary: 'finished after the restart', changed_paths: [] }],
+    };
+    const dir = path.join(ws().root, 'claude-cl-1');
+    const first = claude(td, 'cl-1', script, { harnessKey: 'claude:restarting', dir });
+    await first.adapter.start();
+    const id = await assigned(td, 'cl-1', ['src/**']);
+    await eventually(
+      () => first.workDone(id),
+      (n) => n > 5,
+      'the long command to work',
+    );
+    const run = td.daemon.state.q.findRun(status(td, id).current_run_id as string);
+    const ref = run?.session_ref as string;
+    expect(ref).toMatch(/^[0-9a-f-]{36}$/);
+    await first.adapter.crash();
+    clock.advance(31_000);
+    td.daemon.tick();
+    expect(status(td, id).status).toBe('HARNESS_LOST');
+    // The host lost the session meanwhile: `--resume` finds nothing, and says which session.
+    rmSync(path.join(dir, 'work', `session-${ref}.json`));
+    const logged: string[] = [];
+    const second = claude(td, 'cl-1', script, { harnessKey: 'claude:restarting', dir, log: (m) => logged.push(m) });
+    await second.adapter.start();
+    const errorOf = () =>
+      td.daemon.state.store
+        .readByRef(pid, 'run', run?.run_id as string)
+        .find((e) => e.type === 'agent.event' && (e.payload as { event_type: string }).event_type === 'error');
+    const error = await eventually(errorOf, Boolean, 'the error of the run whose session is gone');
+    // The host's words are kept, without the handle that reopens the agent's conversation: the
+    // message is stored, shown beside the tool and handed to the next agent.
+    const message = String((error?.payload as { message?: string } | undefined)?.message);
+    expect(message).toContain('Claude Code stopped: No conversation found with session ID: (its session)');
+    expect(message).not.toContain(ref);
+    const benched = td.daemon.state.q
+      .readinessEvidence(pid, { host: 'claude-code' })
+      .filter((e) => e.source === `run:${run?.run_id}`);
+    expect(JSON.stringify(benched)).not.toContain(ref);
+    expect(logged.join(' ')).not.toContain(ref);
   });
 
   it('starts no turn for a start Friday no longer wants (review M8-R03)', async () => {

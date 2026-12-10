@@ -5,6 +5,7 @@
 import { type HookVendor, type HostModule, isHookVendor } from '../types.js';
 import { antigravity } from './antigravity.js';
 import { claudeCode } from './claude-code.js';
+import { codex } from './codex.js';
 import { cursor } from './cursor.js';
 import { gemini } from './gemini.js';
 
@@ -13,6 +14,7 @@ export const HOST_MODULES: Record<HookVendor, HostModule> = {
   cursor,
   antigravity,
   gemini,
+  codex,
 };
 
 export const hostModule = (vendor: HookVendor): HostModule => HOST_MODULES[vendor];
@@ -46,6 +48,7 @@ export function importedByCursor(env: NodeJS.ProcessEnv, raw: Record<string, unk
 
 export { ANTIGRAVITY_NO_DECISION } from './antigravity.js';
 export { claudeHookOutput } from './claude-code.js';
+export { patchFiles } from './codex.js';
 export { type FailureContext, failureJudgment, wireHook, wireHost, withoutAsk } from './common.js';
 export {
   CURSOR_LAUNCHER_FILE,

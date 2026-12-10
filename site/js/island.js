@@ -115,7 +115,10 @@
     this.lastT = Number.isFinite(t) ? t : null;
     var moving = this.springs.step(dt);
     this.apply();
-    if (moving) this.frame = window.requestAnimationFrame(function (next) { self.tick(next); });
+    if (moving)
+      this.frame = window.requestAnimationFrame(function (next) {
+        self.tick(next);
+      });
     else this.lastT = null;
   };
 
@@ -149,10 +152,14 @@
 
     el.addEventListener('pointerleave', function () {
       if (self.state !== 'expanded' || self.openedBy !== 'hover') return;
-      self.timer('hover', function () {
-        if (self.pinned && !self.folded) self.fold();
-        else if (!self.pinned) self.close();
-      }, TIMINGS.hoverGraceS * 1000);
+      self.timer(
+        'hover',
+        function () {
+          if (self.pinned && !self.folded) self.fold();
+          else if (!self.pinned) self.close();
+        },
+        TIMINGS.hoverGraceS * 1000,
+      );
     });
 
     var openButton = el.querySelector('.nt-compact-open');
@@ -249,16 +256,20 @@
       this.tag.textContent = 'VERIFYING';
       this.tag.setAttribute('data-status', 'VERIFYING');
     }
-    this.timer('celebrate', function () {
-      self.el.classList.remove('nt-celebrate');
-      if (self.state === 'expanded') self.close();
-      self.setDucks('tool_execution');
-      if (self.tag) {
-        self.tag.textContent = '2 RUNNING';
-        self.tag.setAttribute('data-status', 'RUNNING');
-      }
-      self.resumeCycle();
-    }, TIMINGS.greetingS * 1000);
+    this.timer(
+      'celebrate',
+      function () {
+        self.el.classList.remove('nt-celebrate');
+        if (self.state === 'expanded') self.close();
+        self.setDucks('tool_execution');
+        if (self.tag) {
+          self.tag.textContent = '2 RUNNING';
+          self.tag.setAttribute('data-status', 'RUNNING');
+        }
+        self.resumeCycle();
+      },
+      TIMINGS.greetingS * 1000,
+    );
     this.opts.onResolved && this.opts.onResolved(this);
   };
 

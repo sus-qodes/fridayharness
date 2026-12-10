@@ -77,7 +77,7 @@ export function mountDrawerHost(ctx: AppContext, layers: LayerStack): DrawerHost
     const body = h('div', { class: 'sh-drawer-body scroll' });
     const closeBtn = button(icon('close', 16), () => closeFor(request), {
       class: 'btn btn-ghost btn-icon sh-drawer-close',
-      ariaLabel: 'Close the panel',
+      ariaLabel: 'Close panel',
       title: 'Close (Esc)',
     });
     const backBtn = request.back
@@ -105,7 +105,7 @@ export function mountDrawerHost(ctx: AppContext, layers: LayerStack): DrawerHost
     } catch (e) {
       removeLayer();
       panel.remove();
-      ctx.toast({ kind: 'error', text: 'This panel could not open', detail: cleanText((e as Error)?.message ?? '') });
+      ctx.toast({ kind: 'error', text: 'Couldn’t open this panel.', detail: cleanText((e as Error)?.message ?? '') });
       closeDrawer(ctx);
       return;
     }

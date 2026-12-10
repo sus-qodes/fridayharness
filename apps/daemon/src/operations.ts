@@ -154,6 +154,8 @@ export class OperationManager {
     if (!run || run.harness_id !== caller.harness_id || (p.run_id && p.run_id !== run.run_id)) {
       return denied("this session does not hold the task's current attempt");
     }
+    const block = state.workspaceMutationBlock(task, run);
+    if (block) return denied(block);
     const role = state.q.findAgent(caller.agent_id)?.role ?? '';
     if (op.roles.length && !op.roles.includes(role)) {
       return denied(`${op.name} is for agents of the role${op.roles.length > 1 ? 's' : ''} ${op.roles.join(', ')}`);
@@ -271,7 +273,7 @@ export class OperationManager {
       if (def.roles.length && !def.roles.includes(role)) {
         return `${op.name} is for agents of the role${def.roles.length > 1 ? 's' : ''} ${def.roles.join(', ')}`;
       }
-      return null;
+      return state.workspaceMutationBlock(task, run);
     };
     let started: OperationRunView;
     try {

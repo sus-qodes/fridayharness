@@ -5,10 +5,14 @@
  */
 export const PACKAGE_NAME = '@friday/routing';
 
+export * from './benchmarks.js';
+export * from './brain-catalog.js';
 export * from './decide.js';
+export * from './quota-pools.js';
 export * from './readiness.js';
 export * from './registry.js';
 export * from './registry-artifact.js';
 export * from './role-registry.js';
 export * from './role-resolution.js';
 export * from './roles.js';
+export * from './worker-preview.js';

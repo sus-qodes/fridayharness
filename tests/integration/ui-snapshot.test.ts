@@ -10,7 +10,7 @@ import { escalationFromEvent } from '../../apps/ui/src/sync/rows.js';
 import { startTestDaemon, type TestDaemon } from '../helpers/daemon.js';
 import { FakeHarness } from '../helpers/fake-harness.js';
 import { postHook, toolHook } from '../helpers/hooks.js';
-import { attachedSession, NO_WORKTREES, raw, signIn } from '../helpers/ui.js';
+import { attachedSession, LEGACY_SHARED_WORKSPACE, raw, signIn } from '../helpers/ui.js';
 
 /** The board snapshot (docs/frontend/PLAN.md §5.3, FD-08). */
 
@@ -47,7 +47,8 @@ describe('the board snapshot', () => {
     expect(snap.ui_api).toBe(UI_API_VERSION);
     expect(snap.project).toMatchObject({ has_commit: true, worktrees_mode: 'per_task' });
     expect(snap.config.loaded_hash).toBe(snap.config.current_hash);
-    expect(snap.verification).toEqual({ checks: [], auto_on_completion: false });
+    // Automatic verification: neither asked for in config.yaml nor in force.
+    expect(snap.verification).toEqual({ checks: [], auto_on_completion: false, auto_requested: false });
     const t = snap.tasks.find((x) => x.task_id === task.task_id);
     expect(t).toMatchObject({ status: 'WAITING', agent_key: 'dev-1', waiting_note: 'need the API key name' });
     expect(snap.runs[task.task_id]?.base_commit).toMatch(/^[0-9a-f]{40}$/);
@@ -180,7 +181,7 @@ describe('the board snapshot', () => {
     const td = await startTestDaemon(ws(), {
       git: true,
       clock,
-      extraConfig: NO_WORKTREES,
+      ...LEGACY_SHARED_WORKSPACE,
       brain: { autoStart: false },
     });
     const op = td.operator;

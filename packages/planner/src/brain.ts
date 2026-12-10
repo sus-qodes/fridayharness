@@ -10,7 +10,7 @@ import {
 import { ROLE_REGISTRY_SOURCE, type RoleDecision, type RoleDecisionInput } from '@friday/routing';
 import type { BrainJob, BrainJobInput, FridayState } from '@friday/state';
 import { consolidatePlan } from './consolidate.js';
-import { type DelegationCandidate, delegate } from './delegate.js';
+import { type DelegationCandidate, delegate, type RunningWork } from './delegate.js';
 import { buildEscalation, type EscalationReason } from './escalate.js';
 import {
   draftProjectIntent,
@@ -40,7 +40,7 @@ import {
 import { existingTasks, proposalFromDraft, proposalFromReplan } from './proposals.js';
 import type { ModelRequest, PlannerModel } from './providers/types.js';
 import { classifyTaskRoles, ROLE_CLASSIFIER_PROMPT_VERSION, type RoleClassifierSettings } from './role-classifier.js';
-import { draftJsonSchema, type NeedsHuman } from './schemas.js';
+import { draftJsonSchema, type NeedsHuman, withoutAssignments } from './schemas.js';
 import { type BrainAction, failureAction, type TriggerFacts, triggersFor } from './triggers.js';
 import { type ExistingTask, type PlanTaskBounder, validateReplanDraft } from './validate.js';
 
@@ -64,6 +64,8 @@ export interface BrainSettings {
 export interface RemotePolicy {
   allowRemote: boolean;
   dailyBudgetUsd: number;
+  /** The requests a day a planner without a known price is held to (`PlannerPolicy.dailyCalls`). */
+  dailyCalls?: number;
   /** Why remote calls are off, for the human. */
   refusal?: string;
 }
@@ -74,6 +76,15 @@ export interface BrainDeps {
   /** The planning model; null when none is configured (`plannerUnavailable` says why). */
   model: PlannerModel | null;
   plannerUnavailable?: string;
+  /**
+   * Why the model cannot be called now though one is configured (the project does not allow remote
+   * calls, this machine has not approved them, no key is stored), or null when it can. Read at each
+   * decision. Without it a configured model counted as a planner that plans, so a setup that never
+   * could (the default: provider anthropic, no key) answered every failed check with a planning
+   * call that was refused and a "Friday cannot plan" question, where a setup with no planner at
+   * all sends the task back to its agent (2026-11-17).
+   */
+  plannerReady?: () => string | null;
   settings: BrainSettings;
   /** Read before every model call; defaults to `settings`. */
   remotePolicy?: () => RemotePolicy;
@@ -101,6 +112,13 @@ export interface BrainDeps {
     task: TaskView,
     agentId: string,
   ) => { fit: number; cost: number; cost_class?: CostClass | null; blocked?: string } | null;
+  /**
+   * What was said before a goal in the conversation it came from (2026-12-05): the daemon's own
+   * bounded, redacted record, or null for a goal with nothing before it. It goes into a planning
+   * prompt beside the goal as background (`notesBlock`), so the goal's request stays the person's
+   * words alone, on the board and everywhere else it is shown.
+   */
+  goalNotes?: (goalId: string) => string | null;
 }
 
 export interface BrainStep {
@@ -410,7 +428,9 @@ export class MasterBrain {
           kind: 'rework',
           goal_id: a.goal_id,
           task_id: a.task_id,
-          reason: 'verification failed and no planner can revise the plan',
+          reason: this.#direct(a.goal_id)
+            ? 'verification failed and the request was started directly, without a plan to revise'
+            : 'verification failed and no planner can revise the plan',
           payload: { detail: a.reason },
           dedupe_key: `rework:${a.task_id}`,
         };
@@ -607,16 +627,29 @@ export class MasterBrain {
     return (t) => this.#deps.state.boundPlanTask(t);
   }
 
+  /**
+   * Whether the goal was started directly (Ask or Do, the goal's stored mode): a person wrote its
+   * one task and started it, so no planner made its plan and none revises it unless a person asks.
+   */
+  #direct(goalId: string | null): boolean {
+    if (!goalId) return false;
+    const mode = this.#deps.state.q.findGoal(this.#deps.projectId, goalId)?.mode;
+    return mode === 'ask' || mode === 'do';
+  }
+
   #facts(): TriggerFacts {
     const { state, projectId, settings } = this.#deps;
     return {
       goalOf: (taskId) => state.q.findTask(projectId, taskId)?.goal_id ?? null,
+      direct: (goalId) => this.#direct(goalId),
       goalOfPlan: (planId) => state.q.planVersions(planId)[0]?.goal_id ?? null,
       roleClassificationAttempted: (taskId) =>
         state
           .brainJobs(projectId, ['pending', 'waiting', 'calling', 'done', 'failed'])
           .some((j) => j.kind === 'role' && j.task_id === taskId),
       failuresOf: (taskId) => state.q.verificationFailures(taskId),
+      setupTrouble: (taskId) => state.worktreeSetupTrouble(projectId, taskId),
+      checkTrouble: (taskId) => state.checksNotRun(taskId),
       replansOf: (goalId) => {
         const g = state.q.findGoal(projectId, goalId);
         return (g?.plan_id ? state.q.planVersions(g.plan_id) : []).filter(
@@ -626,6 +659,8 @@ export class MasterBrain {
       brainEscalation: (id) => {
         const row = state.q.escalation(id);
         if (row?.requested_by_kind !== 'master_brain' || !row.goal_id) return null;
+        // An answer to "the install failed" is a person's decision on record; the plan is not at fault.
+        if (row.kind === 'setup_failed' || row.kind === 'check_not_run') return null;
         if (row.kind !== 'ambiguous_intent') return { goal_id: String(row.goal_id), replan: true, force: false };
         // A question asked by a proposal: re-propose (replacing it) only if it is still undecided.
         const d = JSON.parse(String(row.details_json ?? '{}')) as { plan_id?: string; plan_version?: number };
@@ -633,9 +668,12 @@ export class MasterBrain {
         const pending = v?.status === 'PROPOSED';
         return { goal_id: String(row.goal_id), replan: pending, force: pending };
       },
-      planner: this.#deps.model
-        ? { available: true, reason: '' }
-        : { available: false, reason: this.#deps.plannerUnavailable ?? 'no planner is configured' },
+      planner: (() => {
+        const why = this.#deps.model
+          ? (this.#deps.plannerReady?.() ?? null)
+          : (this.#deps.plannerUnavailable ?? 'no planner is configured');
+        return why === null ? { available: true, reason: '' } : { available: false, reason: why };
+      })(),
       limits: {
         escalateAfterFailures: settings.escalateAfterFailures,
         maxReplans: settings.maxReplans,
@@ -725,6 +763,13 @@ export class MasterBrain {
       ...(live.refusal ? { remoteRefusal: live.refusal } : {}),
       spentTodayUsd: model.remote ? state.q.modelSpend(projectId, model.provider, dayStart) : 0,
       dailyBudgetUsd: live.dailyBudgetUsd,
+      // A planner without a known price is held to requests a day, counted from the same records.
+      ...(model.remote && model.unpriced
+        ? {
+            callsToday: state.q.modelCallsSince(projectId, model.provider, dayStart),
+            ...(live.dailyCalls !== undefined ? { dailyCalls: live.dailyCalls } : {}),
+          }
+        : {}),
       ...(settings.prices ? { prices: settings.prices } : {}),
     };
   }
@@ -920,7 +965,7 @@ export class MasterBrain {
       }
       // The model answered twice with an unusable classification. Persist the question so the task
       // stays blocked visibly instead of silently reverting to the generic role question.
-      const question = `The role classifier could not choose one role (${outcome.message}). Which role should do this work?`;
+      const question = `The role classifier couldn’t choose one role (${outcome.message}). Which role should do this work?`;
       return (
         this.#recordClassification(taskId, latest, {
           status: 'clarification_required',
@@ -957,9 +1002,10 @@ export class MasterBrain {
   }
 
   /**
-   * A task failed verification and no planner can revise the plan: send it back to its agent with
-   * verification's note, as `friday task rework` does, instead of waiting for a human to type
-   * that. The failure rules still escalate at the limit (`failureAction`), so this cannot loop.
+   * A task failed verification and nothing revises its plan (no planner can, or the request was
+   * started directly and has no plan to revise): send it back to its agent with verification's
+   * note, as `friday task rework` does, instead of waiting for a human to type that. The failure
+   * rules still escalate at the limit (`failureAction`), so this cannot loop.
    */
   #reworkFailed(taskId: string, why: string): string {
     const { state, projectId } = this.#deps;
@@ -969,7 +1015,9 @@ export class MasterBrain {
     const note = verification?.summary ? `verification failed: ${verification.summary}` : 'verification failed';
     const failures = state.q.verificationFailures(taskId);
     const limit = this.#deps.settings.escalateAfterFailures;
-    state.reworkTask(projectId, MASTER_BRAIN, taskId, `${note} (no planner to revise the plan: ${why})`);
+    // The note is the agent's next message: a direct request never had a planner to miss.
+    const reason = this.#direct(task.goal_id) ? note : `${note} (no planner to revise the plan: ${why})`;
+    state.reworkTask(projectId, MASTER_BRAIN, taskId, reason);
     return `reworked ${taskId} with verification's note (failure ${failures} of ${limit} before a human decides)`;
   }
 
@@ -980,6 +1028,10 @@ export class MasterBrain {
    */
   async #draftIntent(job: BrainJob): Promise<JobOutcome> {
     const { state, projectId, settings } = this.#deps;
+    // Older CLI versions queued this job at startup. Leave it for a person to request explicitly.
+    if (job.reason === 'no project intent yet when Friday started') {
+      return { status: 'done', result: 'Open Project setup and choose Draft from project docs to request a draft.' };
+    }
     const waiting = state.q.proposedProjectIntent(projectId);
     if (waiting && !job.payload.force) {
       return { status: 'done', result: `skipped: project intent v${waiting.version} is waiting for a decision` };
@@ -1083,6 +1135,8 @@ export class MasterBrain {
         instructions: PLAN_INSTRUCTIONS,
         prompt: planPrompt(promptGoal(goal), {
           feedback: [feedback, ...decisions].filter(Boolean).join('\n') || null,
+          sideBySide: this.#sideBySide(),
+          notes: this.#notes(goalId),
         }),
         schema: draftJsonSchema('plan'),
         schemaName: 'plan',
@@ -1109,10 +1163,13 @@ export class MasterBrain {
     // A plan asked for with a human's feedback is proposed as the model wrote it: the feedback may
     // be how the human wants the work split.
     const teams = state.planBounds?.().teams ?? {};
+    // A model never reserves work for an agent: the agent a task is for is a person's choice.
+    const drafted = withoutAssignments(outcome.draft);
     const d = feedback
-      ? outcome.draft
-      : consolidatePlan(outcome.draft, {
+      ? drafted
+      : consolidatePlan(drafted, {
           teamRoles: new Set(Object.keys(teams).filter((r) => (teams[r]?.length ?? 0) > 0)),
+          sideBySide: this.#sideBySide(),
         }).draft;
     const v = state.proposePlan(
       projectId,
@@ -1136,6 +1193,15 @@ export class MasterBrain {
     const goal = state.q.goal(projectId, goalId);
     if (goal.status === 'COMPLETED' || goal.status === 'CANCELLED') {
       return { status: 'done', result: `skipped: goal is ${goal.status}` };
+    }
+    // A request started directly (Ask, Do) is planned only when a person asks for it themselves
+    // (`requestReplan`). The trigger table queues no revision for it; this holds for a job that
+    // was queued anyway (by an older version, or a fault), before any model call.
+    if (!force && this.#direct(goalId)) {
+      return {
+        status: 'done',
+        result: 'skipped: the request was started directly, and nobody asked for a plan of it',
+      };
     }
     const versions = goal.plan_id ? state.q.planVersions(goal.plan_id) : [];
     const answer = note ? `The human asked: ${note}` : null;
@@ -1176,6 +1242,7 @@ export class MasterBrain {
         instructions: REPLAN_INSTRUCTIONS,
         prompt: replanPrompt({
           goal: promptGoal(goal),
+          notes: this.#notes(goalId),
           decisions: this.#decisions(goalId),
           facts: state.q
             .goalFacts(projectId, goalId)
@@ -1197,7 +1264,8 @@ export class MasterBrain {
     const callId = this.#recordCalls(outcome.calls, goalId, goal.plan_id);
     if (this.#closed && !outcome.ok && outcome.reason === 'provider') return this.#interruptedByShutdown(job);
     if (!outcome.ok) return { status: 'done', result: this.#plannerFailed(outcome, goalId, taskId) };
-    const d = outcome.draft;
+    // A model never reserves work for an agent: the agent a task is for is a person's choice.
+    const d = withoutAssignments(outcome.draft);
     // Freshness (review F06): the revision must still fit the plan and the tasks as they are now.
     const nowGoal = state.q.goal(projectId, goalId);
     const nowActive = nowGoal.plan_id ? state.q.latestPlanVersion(nowGoal.plan_id, ['ACTIVE']) : undefined;
@@ -1296,10 +1364,26 @@ export class MasterBrain {
     return out.slice(-10);
   }
 
+  /**
+   * The record of the conversation a goal came from, for a planning prompt. A record that cannot
+   * be read is left out and said in the log: the goal is still planned from its own words.
+   */
+  #notes(goalId: string): string | null {
+    try {
+      return this.#deps.goalNotes?.(goalId) ?? null;
+    } catch (e) {
+      this.#deps.log?.('warn', 'the conversation of a goal could not be read for its plan', {
+        goal_id: goalId,
+        message: (e as Error).message,
+      });
+      return null;
+    }
+  }
+
   #autoApprove(planId: string, version: number): string {
     const { state, projectId } = this.#deps;
     const v = state.q.planVersion(planId, version);
-    if (v?.status !== 'PROPOSED' || v.needs_human) return 'skipped';
+    if (version !== 1 || v?.status !== 'PROPOSED' || v.needs_human) return 'skipped';
     try {
       const r = state.approvePlan(
         projectId,
@@ -1364,35 +1448,36 @@ export class MasterBrain {
       : goal
         ? `goal ${goal.goal_id} (${goal.request.slice(0, 80)})`
         : 'the Master Brain';
+    const What = `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
     const spec: Record<EscalationReason, { question: string; options: string[]; action: string }> = {
       planner_unavailable: {
-        question: `Friday cannot plan ${what}: ${detail}. How should it continue?`,
+        question: `Friday can’t plan ${what}. Reason: ${detail}. How should it continue?`,
         options: ['enable the provider, then run "friday goal replan"', 'write the plan with "friday plan propose"'],
-        action: 'wait for a planner or a human-written plan',
+        action: 'wait for a planning model, or for a plan you write',
       },
       budget_exceeded: {
-        question: `Today's model budget does not cover planning ${what} (${detail}). Raise the budget or wait until tomorrow?`,
+        question: `Today’s spending limit doesn’t cover planning ${what} (${detail}). Raise the limit or wait until tomorrow?`,
         options: ['raise providers.anthropic.daily_budget_usd', 'wait', 'write the plan by hand'],
-        action: 'pause planning until the budget allows it',
+        action: 'pause planning until the spending limit allows it',
       },
       invalid_plan: {
-        question: `The planner could not produce a valid plan for ${what}. Write it by hand, or ask again with more guidance?`,
+        question: `The planning model couldn’t produce a valid plan for ${what}. Write the plan yourself, or ask again with more guidance?`,
         options: ['"friday plan propose" with a plan file', '"friday goal replan --note …" with guidance'],
-        action: 'wait for a human-written plan or guidance',
+        action: 'wait for a plan you write, or for your guidance',
       },
       repeated_verification_failures: {
-        question: `${what} failed verification again. How should Friday continue?`,
+        question: `${What} failed its checks again. How should Friday continue?`,
         options: [
           'rework it again with guidance ("friday goal replan --note …")',
           'send it back yourself and pick the agent ("friday task rework <task>", then "friday task assign <task> --agent <key>")',
           'cancel it ("friday task cancel <task>")',
         ],
-        action: 'stop automatic rework until a human decides',
+        action: 'stop automatic retries until you decide',
       },
       replan_limit: {
         question: `The plan for ${what} was already revised the maximum number of times. Continue, simplify the goal, or stop?`,
         options: ['revise again ("friday goal replan --note …")', 'cancel the goal'],
-        action: 'stop automatic revisions until a human decides',
+        action: 'stop automatic revisions until you decide',
       },
       ambiguous_intent: { question: detail, options: [], action: 'wait for the answer' },
       plan_rejected: {
@@ -1402,15 +1487,32 @@ export class MasterBrain {
           'rework a task yourself ("friday task rework <task>")',
           'cancel the failed tasks or the goal',
         ],
-        action: 'wait for a human decision before revising again',
+        action: 'wait for your decision before revising again',
+      },
+      setup_failed: {
+        question: `The checks for ${what} failed, and its dependencies weren’t installed in its worktree (${detail}). This looks like a setup problem, not the agent’s work. How should Friday continue?`,
+        options: [
+          'fix what kept it from installing, then install again ("friday task setup <task>")',
+          'send it back to its agent ("friday task rework <task>")',
+          'cancel it ("friday task cancel <task>")',
+        ],
+        action: 'wait, because another attempt would fail the same way',
+      },
+      check_not_run: {
+        question: `The work on ${what} wasn’t checked. Reason: ${detail}. This is the setup of this computer or of the project’s checks, not the agent’s work. How should Friday continue?`,
+        options: [
+          'install what the check needs, or correct the check, then send the task back to its agent',
+          'cancel it',
+        ],
+        action: 'wait, because another attempt would end the same way',
       },
       action_failed: {
-        question: `The Master Brain could not finish its work on ${what}: ${detail}. How should it continue?`,
+        question: `Friday couldn’t finish its planning work on ${what}. Reason: ${detail}. How should it continue?`,
         options: [
           'fix the cause, then "friday goal replan"',
           'continue by hand ("friday plan propose", "friday task …")',
         ],
-        action: 'stop retrying until a human decides',
+        action: 'stop retrying until you decide',
       },
     };
     const s = spec[reason];
@@ -1423,7 +1525,12 @@ export class MasterBrain {
       question: s.question,
       options: s.options,
       proposed_action: s.action,
-      evidence: [...(taskId ? this.#evidence(taskId, null) : []), ...errors],
+      evidence: [
+        ...(taskId ? this.#evidence(taskId, null) : []),
+        ...errors,
+        // What the install printed last, for the card that offers to run it again.
+        ...(reason === 'setup_failed' && taskId ? state.worktreeSetupEvidence(projectId, taskId) : []),
+      ],
     });
     const id = state.raiseEscalation(projectId, MASTER_BRAIN, {
       kind: esc.reason,
@@ -1461,7 +1568,7 @@ export class MasterBrain {
 
   // ---------------------------------------------------------------- delegation
 
-  #candidates(nowIso: string): { c: DelegationCandidate; spawn: boolean; free: boolean }[] {
+  #candidates(nowIso: string) {
     const { state, projectId } = this.#deps;
     const reserved = new Map<string, string>();
     for (const t of state.q.tasks(projectId, { statuses: ['READY'] })) {
@@ -1469,6 +1576,7 @@ export class MasterBrain {
     }
     return state.q.agents(projectId).flatMap((a) => {
       const h = a.harness_id ? state.q.findHarness(a.harness_id) : undefined;
+      if (typeof h?.capabilities?.pilot_task_id === 'string') return [];
       // A session below the project's enforcement requirement cannot take work (review F09).
       if (h && state.enforcementGap(h) !== null) return [];
       const live = Boolean(h && state.q.isHarnessLive(h.harness_id, nowIso));
@@ -1489,12 +1597,25 @@ export class MasterBrain {
             recent_paths: stats.recent_paths,
             goals_done: stats.goals_done,
             cost: 0,
-          },
+            waits_for_person: Boolean(h) && h?.attach_mode !== 'spawn',
+            // Each task of an agent Friday starts gets a folder of its own, where worktrees are on.
+            own_folder: h?.attach_mode === 'spawn' && state.config.worktreeMode === 'per_task',
+          } satisfies DelegationCandidate,
+          harness: h,
           spawn: h?.attach_mode === 'spawn',
           free: live && !a.shadow && a.status === 'AVAILABLE' && !a.current_task_id,
         },
       ];
     });
+  }
+
+  /**
+   * How many agents can work at the same time now: every connected agent Friday starts in a folder
+   * of its own, and one more for the project folder when an agent its person runs is connected.
+   */
+  #sideBySide(): number {
+    const live = this.#candidates(this.#deps.state.clock.now()).filter((x) => x.c.harness_live && !x.c.shadow);
+    return live.filter((x) => x.c.own_folder).length + (live.some((x) => !x.c.own_folder) ? 1 : 0);
   }
 
   /** Assigns READY plan tasks of active goals, best first (ADR-0013 §9). */
@@ -1512,13 +1633,18 @@ export class MasterBrain {
         .filter((e) => e.kind === 'recovery_needed' || e.kind === 'routing_violated')
         .map((e) => String(e.task_id)),
     );
-    // Plan tasks of active goals, and loose tasks a human reserved for an agent: a spawned agent
-    // cannot claim a reservation, so it is pushed (below); other loose tasks stay a human's.
+    // Plan tasks of active goals; loose tasks a human reserved for an agent (a spawned agent cannot
+    // claim a reservation, so it is pushed below); and loose tasks that came back (2026-11-17): one
+    // that an agent already held and that is READY again, after its agent was lost or it was
+    // released, gets the next free agent. Before, such a task was taken by nobody while two agents
+    // were idle. A loose task a person made ready and gave to nobody yet stays theirs to give.
     const ready = state.q
       .tasks(projectId, { statuses: ['READY'] })
       .filter(
         (t) =>
-          ((t.goal_id && active.has(t.goal_id)) || (!t.goal_id && t.reserved_for_agent_key)) && !asked.has(t.task_id),
+          (t.goal_id
+            ? active.has(t.goal_id)
+            : Boolean(t.reserved_for_agent_key) || state.q.runs(t.task_id).length > 0) && !asked.has(t.task_id),
       )
       .sort(
         (a, b) => (PRIORITY[a.priority] ?? 9) - (PRIORITY[b.priority] ?? 9) || a.created_at.localeCompare(b.created_at),
@@ -1541,21 +1667,45 @@ export class MasterBrain {
           } catch (e) {
             // The agent's route blocks the task: the state recorded it, and the other READY tasks
             // are still delegated (review of M13).
-            if (!isFridayError(e, 'routing_blocked')) throw e;
+            if (!isFridayError(e, 'routing_blocked') && !isFridayError(e, 'worktree_required')) throw e;
           }
         }
         continue;
       }
       // A review or research task without a write scope is read-only (the policy keeps it so), so
       // it conflicts with nothing; an implementation task without a scope may write anywhere.
+      // Where each works matters (2026-11-18): tasks in folders of their own may change the same
+      // files, tasks in one folder may not.
       const running = state.q
         .tasks(projectId, { statuses: ['ASSIGNED', 'RUNNING', 'WAITING'] })
         .filter((t) => !((t.kind === 'review' || t.kind === 'research') && (t.scope?.write ?? []).length === 0))
-        .map((t) => t.scope?.write ?? []);
+        .map((t): RunningWork => {
+          const run = t.current_run_id ? state.q.findRun(t.current_run_id) : undefined;
+          return {
+            write: t.scope?.write ?? [],
+            // Its attempt works on the task's own branch, or waits for the folder of that branch.
+            own_folder: Boolean(run && (run.branch_ref || run.workspace === 'pending')),
+            task_id: t.task_id,
+            agent_key: (t.assigned_agent_id && state.q.findAgent(t.assigned_agent_id)?.agent_key) || null,
+          };
+        });
       // The model each agent's harness would run for this task, and its cost (ADR-0031 §9). An
       // agent whose route blocks the task is no candidate (review F01).
-      const fitted = candidates.map((x) => ({ x, fit: this.#deps.modelFit?.(task, x.c.agent_id) ?? null }));
-      const open = fitted.filter((f) => !f.fit?.blocked);
+      const fitted = candidates.map((x) => ({
+        x,
+        fit: this.#deps.modelFit?.(task, x.c.agent_id) ?? null,
+        workspaceBlock: state.worktreeBlock(task, x.harness),
+      }));
+      const open = fitted.filter((f) => !f.fit?.blocked && !f.workspaceBlock);
+      const workspaceBlock = !open.length && fitted.find((f) => !f.fit?.blocked && f.workspaceBlock)?.workspaceBlock;
+      if (workspaceBlock) {
+        state.delegateTask(projectId, MASTER_BRAIN, task.task_id, {
+          agent_key: null,
+          reason: `waits: ${workspaceBlock}`,
+          scores: [],
+        });
+        continue;
+      }
       const blockedFit = fitted.find((f) => f.fit?.blocked)?.fit;
       if (!open.length && blockedFit?.blocked) {
         state.noteRoutingBlocked(projectId, task.task_id, blockedFit.blocked);
@@ -1586,7 +1736,7 @@ export class MasterBrain {
         });
       } catch (e) {
         // Routing changed between the fit and the assignment; the state recorded the block.
-        if (isFridayError(e, 'routing_blocked')) continue;
+        if (isFridayError(e, 'routing_blocked') || isFridayError(e, 'worktree_required')) continue;
         throw e;
       }
       if (r.mode !== 'none' && r.mode !== 'waiting')

@@ -1,5 +1,5 @@
 /**
- * The Studio's "Waiting for you" list (plan §7.5; review §4, owner decision 6): pending approvals
+ * The Studio's "Needs input" list (plan §7.5; review §4, owner decision 6): pending approvals
  * that have not expired, pending questions, agents waiting for a human (WAITING blocked or
  * human_approval), proposed plans, messages that wait for the human's reply, memories that need
  * review, and a policy loosening this clone has not trusted. The first three open their card in
@@ -12,16 +12,25 @@
  * tray's line and the Notch's chip read too: the rail never lists what the header does not count.
  * The one difference is an approval whose decision is in flight, which leaves the rail at once.
  */
-import type { SnapshotInboxItem, UiSnapshot } from '@friday/protocol';
+import type { UiSnapshot } from '@friday/protocol';
+import { conversationLink, goalOfWaiting } from '../chat/links.js';
+import { senderName } from '../model/agent-names.js';
 import { classifyEscalation } from '../model/escalations.js';
 import { visible } from '../model/text.js';
-import { itemSignature, type WaitingItem, waitingItems } from '../notch/derive.js';
+import {
+  attentionWords,
+  itemSignature,
+  turnHost,
+  turnPrompt,
+  type WaitingItem,
+  waitingItems,
+} from '../notch/derive.js';
 import { type AppContext, type Component, openDrawer, openModal } from '../shell/context.js';
 import { button, h, replace, setText } from '../ui/dom.js';
 import { cleanText, plural, truncate } from '../ui/format.js';
 import { type IconName, icon } from '../ui/svg.js';
 import { type ApprovalCard, approvalCard } from './approval-card.js';
-import { agentKeyOf, isExpired, nextId } from './common.js';
+import { agentNameOf, approvalTitle, isExpired, nextId, requesterName } from './common.js';
 import { isDeciding } from './decisions.js';
 import { questionCard } from './question-card.js';
 import { waitingCard } from './waiting-card.js';
@@ -61,21 +70,33 @@ const ICONS: Record<TrayItem['kind'], IconName> = {
   approval: 'shield',
   question: 'question',
   waiting: 'hourglass',
+  turn: 'hourglass',
+  quiet: 'hourglass',
+  stopped: 'stop',
+  asking: 'question',
   plan: 'goal',
+  verify: 'check',
+  answer: 'message',
+  land: 'branch',
   message: 'message',
   memory: 'memory',
   policy: 'shield',
 };
 
 /** Rows that open another place instead of a card under themselves. */
-const OPENS_PLACE = new Set<TrayItem['kind']>(['plan', 'message', 'memory', 'policy']);
-
-function senderOf(m: SnapshotInboxItem): string {
-  if (m.from.kind === 'agent') return m.from.agent_key ?? m.from.id;
-  if (m.from.kind === 'master_brain') return 'Master Brain';
-  if (m.from.kind === 'system') return 'Friday';
-  return m.from.kind;
-}
+const OPENS_PLACE = new Set<TrayItem['kind']>([
+  'turn',
+  'quiet',
+  'stopped',
+  'asking',
+  'plan',
+  'verify',
+  'answer',
+  'land',
+  'message',
+  'memory',
+  'policy',
+]);
 
 export interface DecisionsTrayOptions {
   onCollapse?: () => void;
@@ -89,7 +110,7 @@ export function mountDecisionsTray(
   const titleId = nextId('tray-title');
   const count = h('span', { class: 'badge badge-warn gv-tray-count' }, '0');
   const list = h('ul', { class: 'gv-tray-list', aria: { labelledby: titleId } });
-  const empty = h('p', { class: 'empty gv-tray-empty' }, 'Nothing waits for you.');
+  const empty = h('p', { class: 'empty gv-tray-empty' }, 'You’re all caught up.');
   const collapseBtn = opts.onCollapse
     ? button(icon('chevronRight', 16), opts.onCollapse, {
         class: 'sh-rail-collapse-btn',
@@ -104,7 +125,7 @@ export function mountDecisionsTray(
     h(
       'header',
       { class: 'gv-tray-head' },
-      h('h2', { class: 'gv-tray-title', id: titleId }, 'Waiting for you'),
+      h('h2', { class: 'gv-tray-title', id: titleId }, 'Needs input'),
       count,
       collapseBtn,
     ),
@@ -122,10 +143,9 @@ export function mountDecisionsTray(
     switch (item.kind) {
       case 'approval': {
         const a = item.approval;
-        const who = agentKeyOf(board, a.requested_by_id) ?? a.requested_by_kind;
         return {
-          label: `Approval: ${visible(a.capability)}`,
-          sub: `${visible(who)} · ${truncate(visible(a.target ?? 'no target'), 90)}`,
+          label: approvalTitle(requesterName(board, a), a.capability),
+          sub: truncate(visible(a.target ?? 'No target'), 90),
         };
       }
       case 'question': {
@@ -134,27 +154,59 @@ export function mountDecisionsTray(
       }
       case 'waiting':
         return {
-          label: `${visible(item.task.agent_key ?? 'An agent')} waits`,
+          label: `${agentNameOf(board, item.task.agent_key, 'An agent')} needs your input`,
           sub: truncate(cleanText(item.task.waiting_note ?? item.task.summary), 110),
+        };
+      case 'stopped':
+      case 'asking': {
+        const w = attentionWords(item, turnHost(item.host));
+        return {
+          label: w.title,
+          sub: `${truncate(cleanText(w.line), 150)} · ${truncate(cleanText(item.task.summary), 70)}`,
+        };
+      }
+      case 'quiet':
+        return {
+          label: `${agentNameOf(board, item.agentKey, 'An agent')} hasn’t reported for a while`,
+          sub: `Check ${turnHost(item.host)}. It may be closed, or waiting for you there · ${truncate(cleanText(item.task.summary), 80)}`,
+        };
+      case 'turn':
+        return {
+          label: `Start this task in ${turnHost(item.host)}`,
+          sub: `${agentNameOf(board, item.agentKey, 'The agent')} starts the task when you type ${turnPrompt(item.host)} there · ${truncate(cleanText(item.task.summary), 80)}`,
         };
       case 'plan':
         return { label: `Proposed plan v${item.version}`, sub: truncate(cleanText(item.request), 110) };
+      case 'verify':
+        return {
+          label: 'Changes to review',
+          sub: `${agentNameOf(board, item.task.agent_key, 'An agent')} finished · ${truncate(cleanText(item.task.summary), 90)}`,
+        };
+      case 'answer':
+        return item.failed
+          ? { label: 'A question wasn’t answered', sub: truncate(cleanText(item.question), 110) }
+          : {
+              label: 'Your answer is ready',
+              sub: `${agentNameOf(board, item.agentKey, 'An agent')} · ${truncate(cleanText(item.question), 100)}`,
+            };
+      case 'land':
+        return { label: 'Goal ready to merge', sub: truncate(cleanText(item.request), 110) };
       case 'message': {
         const m = item.message;
         return {
-          label: 'A message waits for your reply',
-          sub: `${visible(senderOf(m))} · ${truncate(cleanText(m.subject ?? m.preview), 110)}`,
+          label: 'A message needs your reply',
+          sub: `${visible(senderName(board, m.from))} · ${truncate(cleanText(m.subject ?? m.preview), 110)}`,
         };
       }
       case 'memory':
         return {
           label: `${plural(item.count, 'memory', 'memories')} ${item.count === 1 ? 'needs' : 'need'} review`,
-          sub: 'Agents recorded them; approve or retract each in Project memory.',
+          sub: 'Agents recorded them. Approve or retract each one in Memory.',
         };
       case 'policy':
         return {
-          label: 'Policy change not yet trusted',
-          sub: "The project's files loosen Friday's defaults; nothing of it applies until you trust it.",
+          label: 'Project settings need your approval',
+          sub: 'This project’s files ask to let Friday or its agents do more than the defaults. None of it applies on this computer until you allow it.',
         };
     }
   };
@@ -187,7 +239,13 @@ export function mountDecisionsTray(
 
   /** Where a row without a card is decided. */
   const openPlace = (item: TrayItem): void => {
-    if (item.kind === 'plan') openModal(ctx, { kind: 'plan-review', id: item.goalId });
+    if (item.kind === 'turn' || item.kind === 'quiet' || item.kind === 'stopped' || item.kind === 'asking') {
+      ctx.store.patch('ui', { selectedTaskId: item.taskId });
+      openDrawer(ctx, { kind: 'inspector', id: item.taskId });
+    } else if (item.kind === 'plan') openModal(ctx, { kind: 'plan-review', id: item.goalId });
+    else if (item.kind === 'verify') openModal(ctx, { kind: 'verify', id: item.taskId });
+    else if (item.kind === 'land') openModal(ctx, { kind: 'land', id: item.goalId });
+    else if (item.kind === 'answer') openModal(ctx, { kind: 'answer', id: item.goalId });
     else if (item.kind === 'message') openDrawer(ctx, { kind: 'inbox', id: item.message.delivery_id });
     else if (item.kind === 'memory') openDrawer(ctx, { kind: 'memory', tab: 'review' });
     else if (item.kind === 'policy') openDrawer(ctx, { kind: 'settings', tab: 'policy' });
@@ -226,14 +284,18 @@ export function mountDecisionsTray(
       item.kind === 'approval'
         ? button(icon('expand', 14), () => openModal(ctx, { kind: 'approval', id: item.approval.approval_id }), {
             class: 'btn btn-ghost btn-icon gv-tray-full',
-            ariaLabel: 'Open the full view of this approval',
+            ariaLabel: 'Open full view of this approval',
           })
         : null;
     const slot = h('div', { class: 'gv-tray-slot', id: slotId, hidden: true });
+    // What belongs to a goal links into that goal's conversation, where the same decision waits
+    // under its message (2026-12-05). The row itself does what it did before.
+    const goalId = goalOfWaiting(ctx.store.select('board'), item);
     const el = h(
       'li',
       { class: ['gv-tray-item', `gv-tray-${item.kind}`], dataset: { key: item.key } },
       h('div', { class: 'gv-tray-line' }, toggle, extra),
+      goalId ? conversationLink(ctx, goalId) : null,
       slot,
     );
     const row: Row = { item, el, toggle, label, sub, slot, card: null };

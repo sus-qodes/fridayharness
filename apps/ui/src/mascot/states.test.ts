@@ -308,6 +308,6 @@ group('state looks', () => {
   it('describes a pause as a pause', () => {
     expect(describe('sleeping', root({ board: { control: PAUSED } }))).toBe('Friday is paused');
     expect(describe('sleeping', root())).toBe('Friday is resting');
-    expect(describe('approval', root())).toBe('An approval waits for you');
+    expect(describe('approval', root())).toBe('An approval needs your input');
   });
 });

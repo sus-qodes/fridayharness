@@ -10,13 +10,21 @@
  *    (this origin's, then the daemon's copy laid over them), the dispatcher and the sync engine;
  * 4. the context (toasts, confirm, `act`, reactions, refresh, the browser platform, the keyboard,
  *    the registry), every area's `register`, then the layout: header, banners, connection strip,
- *    the Studio, the decisions rail, the dock, the palette, the in-page Notch, drawers, modals,
- *    toasts; then every area's `start` (sound, notifier), then the sync engine.
+ *    the Studio, the Chat, the decisions rail, the dock, the palette, the in-page Notch, drawers,
+ *    modals, toasts; then every area's `start` (sound, notifier), then the sync engine.
+ *
+ * Three views share the stage (2026-12-05): the Canvas (the board with its dock and its rail), the
+ * Chat (the project's conversations) and Settings. A project opens into the Chat (`initialView`),
+ * or into the work view it was left in on this computer; the store itself starts on the canvas.
+ * *Waiting for you* stands beside the board, and beside a conversation once the header's count is
+ * pressed there: its rows link into the conversations, so nobody is sent to the board to find them.
  *
  * A session that ends (401) clears it from the tab and shows the login screen. `createAppContext`
  * and `mountShell` are also what the desktop entry uses with its own transport.
  */
 import { FridayApi } from '../api/client.js';
+import { lastView, mountChat, rememberView } from '../chat/index.js';
+import { mountProjectSetupNotice } from '../drawers/project-setup.js';
 import { decisionItems } from '../governance/tray.js';
 import { createMascotStage } from '../mascot/stage.js';
 import { feedbackSheet } from '../panels/feedback-sheet.js';
@@ -34,7 +42,7 @@ import {
 import { guardServiceWorkers } from '../platform/sw-guard.js';
 import { AuthError, OfflineError } from '../platform/transport.js';
 import { loadPrefs, startPrefsSync, watchPrefs } from '../store/prefs.js';
-import { createStore, type FridayStore, type ReactionKind } from '../store/state.js';
+import { createStore, type FridayStore, type ReactionKind, type StudioView } from '../store/state.js';
 import { Dispatcher } from '../sync/dispatcher.js';
 import { SyncEngine, UNREACHABLE_MESSAGE } from '../sync/sync-engine.js';
 import { startOnboardingTour, type TourHandle } from '../tour/onboarding.js';
@@ -50,10 +58,13 @@ import {
   type AppContext,
   type Component,
   type ConfirmOptions,
+  leaveSettings,
+  openDrawer,
   openModal,
   type Platform,
   Registry,
   type Toast,
+  workViewOf,
 } from './context.js';
 import { mountDrawerHost } from './drawer-host.js';
 import { mountHeader } from './header.js';
@@ -67,7 +78,10 @@ import { createToastHost, type ToastHost } from './toast.js';
  * pill's *N waiting* chip are two doors to one place, so they share one function (plan §7.5).
  */
 export interface ShellHooks {
-  /** Shows the *Waiting for you* rail: scrolled to its top and given the keyboard. */
+  /**
+   * Shows the *Waiting for you* rail, scrolled to its top and given the keyboard: beside the board,
+   * or beside the conversation when the Chat is the work view in use.
+   */
   onShowWaiting: () => void;
 }
 
@@ -77,6 +91,8 @@ export interface AreaSet {
   register: ((ctx: AppContext) => void)[];
   /** The Studio canvas: the main area. */
   studio: (ctx: AppContext, container: HTMLElement) => Component;
+  /** The Chat view; left out, the shell mounts the project's conversations (`chat/index.ts`). */
+  chat?: (ctx: AppContext, container: HTMLElement) => Component;
   /** The dock, at the bottom of the Studio. */
   dock: (ctx: AppContext, container: HTMLElement) => Component;
   /** The command palette (an overlay). */
@@ -150,6 +166,7 @@ export type ShellRegion =
   | 'top'
   | 'stage'
   | 'studio'
+  | 'chat'
   | 'notch'
   | 'dock'
   | 'rail'
@@ -158,12 +175,25 @@ export type ShellRegion =
   | 'settingsHub';
 
 export interface ShellOptions {
-  /** The connection strip's "Try again" (the sync engine's `retry`). */
+  /** The connection strip's "Retry" (the sync engine's `retry`). */
   onRetry?: () => void;
+  /** The strip's words and button once Friday stopped, where the app starts it itself (`StripOptions.stopped`). */
+  stopped?: { message: string; action: string };
   /** Reloads the page (the stale-page banner). */
   reload?: () => void;
   /** Draws the in-page Notch when `areas.notch` is given (default true). */
   notch?: boolean;
+  /**
+   * The view a project opens into (the boot passes `chat`). The work view this project was left in
+   * on this computer comes first. Left out, the view is the store's own (the canvas) and nothing is
+   * remembered: the shell of a unit test.
+   */
+  initialView?: StudioView;
+  /**
+   * Where the Chat's memory of this project is kept (the open conversation, the drafts, the last
+   * view). Left out, the page's `localStorage`; null keeps it for as long as the page lives.
+   */
+  storage?: Storage | null;
 }
 
 export interface ShellHandle extends Component {
@@ -185,14 +215,14 @@ export function mountShell(
   const components: Component[] = [];
   const stops: (() => void)[] = [];
   const failed = (what: string, e: unknown): void => {
-    ctx.toast({ kind: 'error', text: `${what} could not start`, detail: errorDetail(e), timeoutMs: 0 });
+    ctx.toast({ kind: 'error', text: `Couldn’t start ${what}.`, detail: errorDetail(e), timeoutMs: 0 });
   };
 
   for (const register of areas.register) {
     try {
       register(ctx);
     } catch (e) {
-      failed('A part of the interface', e);
+      failed('part of the interface', e);
     }
   }
 
@@ -200,9 +230,10 @@ export function mountShell(
   const studio = h('div', { class: 'sh-studio' });
   const notch = h('div', { class: 'sh-notch-layer' });
   const dock = h('div', { class: 'sh-dock-layer' });
+  const chat = h('div', { class: ['sh-chat', 'ch-region'], hidden: true });
   const settingsHub = h('div', { class: 'sh-settings-hub' });
-  const stage = h('div', { class: 'sh-stage' }, studio, settingsHub, notch, dock);
-  const rail = h('aside', { class: ['sh-rail', 'scroll'], tabIndex: -1, aria: { label: 'Waiting for you' } });
+  const stage = h('div', { class: 'sh-stage' }, studio, chat, settingsHub, notch, dock);
+  const rail = h('aside', { class: ['sh-rail', 'scroll'], tabIndex: -1, aria: { label: 'Needs input' } });
   const main = h('div', { class: 'sh-main' }, stage, rail);
   const palette = h('div', { class: 'sh-palette-layer' });
   const overlays = h('div', { class: 'sh-overlays' }, palette, services.confirms.el, services.toasts.el);
@@ -217,22 +248,34 @@ export function mountShell(
   } catch {}
 
   const expandBtn = button(
-    [icon('chevronLeft', 14), h('span', null, 'Waiting for you'), expandBadge],
+    [icon('chevronLeft', 14), h('span', null, 'Needs input'), expandBadge],
     () => setRailCollapsed(false),
     {
       class: 'sh-rail-expand-btn',
-      ariaLabel: 'Expand Waiting for you panel',
-      title: 'Expand Waiting for you panel (Ctrl+\\)',
+      ariaLabel: 'Expand Needs input panel',
+      title: 'Expand Needs input panel (Ctrl+\\)',
     },
   );
   expandBtn.style.display = 'none';
   stage.appendChild(expandBtn);
 
+  // Beside a conversation the list shows only once it was asked for (the header's count), and
+  // until it is closed there; the Chat's own list already marks the conversations that wait.
+  let waitingInChat = false;
+
+  function setWaitingInChat(open: boolean): void {
+    if (waitingInChat === open) return;
+    waitingInChat = open;
+    renderView();
+  }
+
   function setRailCollapsed(collapsed: boolean): void {
     railCollapsed = collapsed;
-    rail.classList.toggle('sh-rail-collapsed', collapsed);
-    const isSettings = ctx.store.select('ui').activeView === 'settings';
-    expandBtn.style.display = collapsed && !isSettings ? 'inline-flex' : 'none';
+    // Folded away beside the board only: beside a conversation the list is open or not there.
+    rail.classList.toggle('sh-rail-collapsed', collapsed && ctx.store.select('ui').activeView !== 'chat');
+    // The rail stands beside the board only: the button that brings it back does too.
+    const onCanvas = ctx.store.select('ui').activeView === 'canvas';
+    expandBtn.style.display = collapsed && onCanvas ? 'inline-flex' : 'none';
     try {
       localStorage.setItem('friday.rail.collapsed', String(collapsed));
     } catch {}
@@ -264,45 +307,80 @@ export function mountShell(
   // A collapsed rail is opened first.
   const hooks: ShellHooks = {
     onShowWaiting: () => {
-      if (railCollapsed) {
-        setRailCollapsed(false);
+      const ui = ctx.store.select('ui');
+      // From Settings the list shows beside the work view the person came from.
+      const work = workViewOf(ui);
+      if (work === 'chat') {
+        // The person stays in the conversation: the list opens beside it (2026-12-05; before, the
+        // count threw them onto the board).
+        if (ui.activeView !== 'chat') ctx.store.patch('ui', { activeView: 'chat' });
+        setWaitingInChat(true);
+      } else {
+        if (ui.activeView !== 'canvas') ctx.store.patch('ui', { activeView: 'canvas' });
+        if (railCollapsed) {
+          setRailCollapsed(false);
+        }
       }
       rail.scrollTop = 0;
       focusQuietly(rail);
     },
   };
 
-  mount('The header', top, () => mountHeader(ctx, { onShowWaiting: hooks.onShowWaiting }));
-  mount('The banners', top, () => mountBanners(ctx, { reload: opts.reload }));
-  mount('The connection strip', top, () => mountConnectionStrip(ctx.store, { onRetry: opts.onRetry }));
-  mount('The Studio', studio, () => areas.studio(ctx, studio));
-  mount('The Settings Hub', settingsHub, () => mountSettingsHub(ctx));
-  mount('The decisions', rail, () => areas.tray(ctx, rail, { onCollapse: () => setRailCollapsed(true) }));
+  mount('the header', top, () => mountHeader(ctx, { onShowWaiting: hooks.onShowWaiting }));
+  mount('the banners', top, () => mountBanners(ctx, { reload: opts.reload }));
+  mount('the connection status', top, () =>
+    mountConnectionStrip(ctx.store, { onRetry: opts.onRetry, ...(opts.stopped ? { stopped: opts.stopped } : {}) }),
+  );
+  if (ctx.registry.drawers.has('project-setup')) mount('Project setup', top, () => mountProjectSetupNotice(ctx));
+  mount('Canvas', studio, () => areas.studio(ctx, studio));
+  mount('Chat', chat, () =>
+    areas.chat
+      ? areas.chat(ctx, chat)
+      : mountChat(ctx, chat, opts.storage === undefined ? {} : { storage: opts.storage }),
+  );
+  mount('Settings', settingsHub, () => mountSettingsHub(ctx));
+  mount('the Needs input panel', rail, () =>
+    areas.tray(ctx, rail, {
+      // Beside a conversation the button closes the list; beside the board it folds the rail away.
+      onCollapse: () => {
+        if (ctx.store.select('ui').activeView === 'chat') setWaitingInChat(false);
+        else setRailCollapsed(true);
+      },
+    }),
+  );
   const checklistArea = areas.gettingStarted;
-  if (checklistArea) mount('Getting started', rail, () => mountChecklist(ctx, checklistArea));
-  mount('The dock', dock, () => areas.dock(ctx, dock));
-  mount('The palette', palette, () => areas.palette(ctx, palette));
+  if (checklistArea) mount('the Getting started checklist', rail, () => mountChecklist(ctx, checklistArea));
+  mount('the dock', dock, () => areas.dock(ctx, dock));
+  mount('the command palette', palette, () => areas.palette(ctx, palette));
   const notchArea = areas.notch;
-  if (notchArea && opts.notch !== false) mount('The Notch', notch, () => notchArea(ctx, notch, hooks));
+  if (notchArea && opts.notch !== false) mount('the Notch', notch, () => notchArea(ctx, notch, hooks));
   // Drawers and modals sit under the confirm dialogs and the toasts.
   ctx.registry.modal('feedback', (c, _r, close) => feedbackSheet(c, close));
-  mount('The drawers', overlays, () => mountDrawerHost(ctx, services.layers), services.confirms.el);
-  mount('The dialogs', overlays, () => mountModalHost(ctx, services.layers), services.confirms.el);
+  mount('panels', overlays, () => mountDrawerHost(ctx, services.layers), services.confirms.el);
+  mount('dialogs', overlays, () => mountModalHost(ctx, services.layers), services.confirms.el);
   // The onboarding tour (plan §7.10): Friday walks first-time users through the loop. The
   // spotlight dims under the stage, and both sit above the drawers.
+  // It is a tour of the board: every stop points at the dock, the canvas or the rail. A project
+  // that opens into the Chat hides those, so the tour starts the first time the board shows
+  // (2026-12-05); it pointed at nothing otherwise.
   let tour: TourHandle | null = null;
+  let startTour: (() => void) | null = null;
   mount(
-    'The tour',
+    'the tour',
     overlays,
     () => {
       const spotlight = createSpotlight();
       const stage = createMascotStage(ctx, { size: 72 });
-      tour = startOnboardingTour(ctx, { stage, spotlight });
+      startTour = () => {
+        startTour = null;
+        tour = startOnboardingTour(ctx, { stage, spotlight });
+      };
       const wrap = h('div', { class: 'sh-tour' });
       wrap.append(spotlight.el, stage.el);
       return {
         el: wrap,
         destroy() {
+          startTour = null;
           tour?.destroy();
           tour = null;
         },
@@ -310,6 +388,12 @@ export function mountShell(
     },
     services.confirms.el,
   );
+
+  /** The shortcut: beside a conversation it opens and closes the list, beside the board it folds the rail. */
+  function toggleRail(): void {
+    if (ctx.store.select('ui').activeView === 'chat') setWaitingInChat(!waitingInChat);
+    else setRailCollapsed(!railCollapsed);
+  }
 
   let popSettingsKeys: (() => void) | null = null;
   const popGlobalKeys = ctx.keys.push({
@@ -319,28 +403,23 @@ export function mountShell(
         key: ',',
         ctrl: true,
         run: () => {
-          const ui = ctx.store.select('ui');
-          // Leaving Settings closes its drawer too, or it would stay open over the canvas.
-          ctx.store.patch(
-            'ui',
-            ui.activeView === 'settings'
-              ? { activeView: 'canvas', ...(ui.drawer?.kind === 'settings' ? { drawer: null } : {}) }
-              : { activeView: 'settings' },
-          );
+          // Leaving Settings returns to the view the person came from, the Chat or the board.
+          if (ctx.store.select('ui').activeView === 'settings') leaveSettings(ctx);
+          else openDrawer(ctx, { kind: 'settings' });
         },
-        description: 'Toggle Settings Hub',
+        description: 'Toggle Settings',
       },
       {
         key: '\\',
         ctrl: true,
-        run: () => setRailCollapsed(!railCollapsed),
-        description: 'Toggle Waiting for you panel',
+        run: () => toggleRail(),
+        description: 'Toggle Needs input panel',
       },
       {
         key: 'b',
         ctrl: true,
-        run: () => setRailCollapsed(!railCollapsed),
-        description: 'Toggle Waiting for you panel',
+        run: () => toggleRail(),
+        description: 'Toggle Needs input panel',
       },
       {
         key: '/',
@@ -348,22 +427,78 @@ export function mountShell(
         run: () => {
           openModal(ctx, { kind: 'feedback' });
         },
-        description: 'Open Friday Oversight & Feedback sheet',
+        description: 'Open feedback',
       },
     ],
   });
   stops.push(popGlobalKeys);
 
+  // A task or a goal picked while Settings is showing (the palette's result, a notice) is shown
+  // where it is: on the board. The selection at the time Settings opened does not count. Picked
+  // while the Chat shows, the Chat stays when the same action opens a drawer or a dialog for it:
+  // that shows over the conversation. A pick that opens nothing (a goal from the palette, a notice
+  // about a task) would change nothing a person can see there, so the board is shown for it too.
+  let selectionSeen = ctx.store.select('ui').selectedTaskId ?? null;
+  let selectionOver = false;
+  const opened = (ui: { drawer?: unknown; modal?: unknown }): string =>
+    JSON.stringify([ui.drawer ?? null, ui.modal ?? null]);
+  stops.push(
+    ctx.store.subscribe('ui', (ui) => {
+      const selected = ui.selectedTaskId ?? null;
+      if (selected === selectionSeen) return;
+      selectionSeen = selected;
+      if (!selected) return;
+      if (ui.activeView === 'settings') ctx.store.patch('ui', { activeView: 'canvas' });
+      if (ui.activeView !== 'chat') return;
+      // Looked at once the action that picked it is over: what it opens, it opens right after.
+      const before = opened(ui);
+      queueMicrotask(() => {
+        const now = ctx.store.select('ui');
+        if (selectionOver || now.activeView !== 'chat' || (now.selectedTaskId ?? null) !== selected) return;
+        if (opened(now) === before) ctx.store.patch('ui', { activeView: 'canvas' });
+      });
+    }),
+    () => {
+      selectionOver = true;
+    },
+  );
+
+  // The work view in use is remembered per project on this computer, so the project opens where
+  // it was left; only where the boot asked for a first view (not in a shell mounted bare).
+  const remembers = opts.initialView !== undefined;
+  let remembered: StudioView | null = null;
+
   function renderView(): void {
-    const isSettings = ctx.store.select('ui').activeView === 'settings';
+    const ui = ctx.store.select('ui');
+    const view = ui.activeView;
+    // The last work view is where leaving Settings returns to (`workViewOf`). Recorded here for
+    // every way a view is shown; the change runs this function again.
+    if (view !== 'settings' && ui.workView !== view) {
+      ctx.store.patch('ui', { workView: view });
+      return;
+    }
+    // `ui` changes with every move of the camera: the storage is written only when the view did.
+    if (remembers && view !== 'settings' && view !== remembered) {
+      remembered = view;
+      rememberView(ctx.api.projectId, view, opts.storage);
+    }
+    const isSettings = view === 'settings';
+    const isChat = view === 'chat';
+    const isCanvas = view === 'canvas';
     app.classList.toggle('sh-view-settings', isSettings);
+    app.classList.toggle('sh-view-chat', isChat);
+    app.classList.toggle('sh-waiting-open', isChat && waitingInChat);
     stage.classList.toggle('sh-settings-mode', isSettings);
-    studio.hidden = isSettings;
-    dock.hidden = isSettings;
-    notch.hidden = isSettings;
-    rail.hidden = isSettings;
+    // The dock and the in-page Notch belong to the board. The rail stands beside the board, and
+    // beside a conversation while it was asked for there.
+    studio.hidden = !isCanvas;
+    dock.hidden = !isCanvas;
+    notch.hidden = !isCanvas;
+    rail.hidden = !(isCanvas || (isChat && waitingInChat));
+    chat.hidden = !isChat;
     settingsHub.hidden = !isSettings;
-    expandBtn.style.display = railCollapsed && !isSettings ? 'inline-flex' : 'none';
+    expandBtn.style.display = railCollapsed && isCanvas ? 'inline-flex' : 'none';
+    if (isCanvas) startTour?.();
 
     if (railCollapsed) {
       setRailCollapsed(true);
@@ -377,15 +512,8 @@ export function mountShell(
             {
               key: 'Escape',
               inFields: false,
-              run: () => {
-                const drawer = ctx.store.select('ui').drawer;
-                // The Settings drawer closes with the view, or it would stay open over the canvas.
-                ctx.store.patch('ui', {
-                  activeView: 'canvas',
-                  ...(drawer?.kind === 'settings' ? { drawer: null } : {}),
-                });
-              },
-              description: 'Return to Canvas',
+              run: () => leaveSettings(ctx),
+              description: 'Close Settings',
             },
           ],
         });
@@ -404,20 +532,24 @@ export function mountShell(
     }
   });
   stops.push(ctx.store.subscribe('ui', renderView));
+  if (opts.initialView) {
+    const first = lastView(ctx.api.projectId, opts.storage) ?? opts.initialView;
+    if (first !== ctx.store.select('ui').activeView) ctx.store.patch('ui', { activeView: first });
+  }
   renderView();
 
   for (const start of areas.start ?? []) {
     try {
       stops.push(start(ctx));
     } catch (e) {
-      failed('A background service', e);
+      failed('a background service', e);
     }
   }
 
   let destroyed = false;
   return {
     el: app,
-    regions: { top, stage, studio, notch, dock, rail, palette, overlays, settingsHub },
+    regions: { top, stage, studio, chat, notch, dock, rail, palette, overlays, settingsHub },
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -455,6 +587,8 @@ export interface BootEnv {
   window?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
   document?: Document;
   reload?: () => void;
+  /** The view the project opens into (default the Chat). */
+  initialView?: StudioView;
 }
 
 export type BootOutcome =
@@ -518,9 +652,8 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
         session = readSession(env.sessionStorage);
         if (!session) {
           if (e instanceof AuthError) return showLogin('used-link');
-          if (e instanceof OfflineError)
-            return showLogin('unreachable', { action: { label: 'Try again', run: reload } });
-          return showLogin('error', { detail: errorDetail(e), action: { label: 'Try again', run: reload } });
+          if (e instanceof OfflineError) return showLogin('unreachable', { action: { label: 'Retry', run: reload } });
+          return showLogin('error', { detail: errorDetail(e), action: { label: 'Retry', run: reload } });
         }
       }
     } else {
@@ -558,12 +691,18 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
         void engine.refresh();
       },
     });
+    // What happens without anyone asking (an agent that ended on its own) is said here.
+    dispatcher.notice = (t) => services.toasts.show(t);
     root.replaceChildren();
     const shell = mountShell(ctx, services, root, areas, {
       onRetry: () => {
         void engine.retry();
       },
       reload,
+      // A project opens into its conversations; the board is one click away (2026-12-05).
+      initialView: env.initialView ?? 'chat',
+      // The page's storage, as the preferences use it (a test passes its own).
+      ...(env.localStorage === undefined ? {} : { storage: env.localStorage }),
     });
 
     let stopped = false;
@@ -597,7 +736,7 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
         const detail = next.lastError && next.lastError !== UNREACHABLE_MESSAGE ? next.lastError : null;
         queueMicrotask(() => {
           stop();
-          showLogin('unreachable', { detail, action: { label: 'Try again', run: reload } });
+          showLogin('unreachable', { detail, action: { label: 'Retry', run: reload } });
         });
       }
     });
@@ -605,6 +744,6 @@ export async function bootBrowserWith(root: HTMLElement, areas: AreaSet, env: Bo
     void engine.start();
     return { kind: 'running', ctx, engine, shell, stop };
   } catch (e) {
-    return showLogin('error', { detail: errorDetail(e), action: { label: 'Try again', run: reload } });
+    return showLogin('error', { detail: errorDetail(e), action: { label: 'Retry', run: reload } });
   }
 }

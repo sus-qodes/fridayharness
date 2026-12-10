@@ -87,7 +87,7 @@ describe('readiness evidence (ADR-0035 ยง1)', () => {
       dispatchable: false,
       blocking: { stage: 'detected', status: 'missing' },
     });
-    expect(after.reason).toContain('no session is connected and no doctor check has seen it');
+    expect(after.reason).toContain('no session of it is connected, and no setup check has looked for it');
   });
 
   it('a completion claim shows the host and model signed in for seven days, renewed by each claim', () => {
@@ -335,6 +335,59 @@ describe('host failures bench the host or model; work failures never (ADR-0035 ย
     expect(benches('codex').map((e) => [e.model, e.expires_at])).toEqual([[SOL, at(RATE_LIMIT_BENCH_MS)]]);
     clock.advance(RATE_LIMIT_BENCH_MS + 1);
     expect(state.readiness.assess(PROJECT, 'codex', SOL).dispatchable).toBe(true);
+  });
+
+  it('a used-up quota benches the whole host until a reset that may be days away, and the next route names it', () => {
+    state.setRouter(({ task, harness }) => ({
+      decision: {
+        mode: 'registry',
+        task_class: task.kind,
+        model: harness.vendor === 'codex' ? SOL : SONNET,
+        binding: true,
+        source: 'registry',
+        reason: 'test',
+        reason_codes: [],
+      },
+    }));
+    const said = "Codex stopped: You've hit your usage limit. Try again in 6 days 21 hours.";
+    const a = attempt('cx-1', 'codex');
+    fail(a, said, { kind: 'quota', retry_after_s: 594_000 });
+    expect(state.q.task(PROJECT, a.task_id)).toMatchObject({ status: 'WAITING', waiting_reason: 'agent_error' });
+    const [bench] = benches('codex');
+    // The sign-in is one quota whatever model it runs: the bench names no model.
+    expect(bench).toMatchObject({
+      stage: 'benched',
+      model: null,
+      source: `run:${a.run_id}`,
+      detail: `quota: ${said}`,
+      expires_at: at(594_000_000),
+    });
+    // A day later it is still out, and so are the host's other models, unlike after a rate limit:
+    // they would only meet the same used-up quota.
+    clock.advance(86_400_000);
+    for (const model of [SOL, ASTRA, null]) {
+      expect(state.readiness.assess(PROJECT, 'codex', model), String(model)).toMatchObject({
+        dispatchable: false,
+        blocking: { stage: 'benched', status: 'failed' },
+        bench_until: bench?.expires_at,
+      });
+    }
+    // Another host is not touched by it.
+    expect(state.readiness.assess(PROJECT, 'claude-code', SONNET).blocking?.stage).not.toBe('benched');
+    // The next attempt's route says a quota stopped the one before, on the model that attempt ran.
+    state.recoverTask(PROJECT, human, a.task_id, 'reassign', { reason: 'its host reached its quota' });
+    const b = attempt('cc-1', 'claude-code', a.task_id);
+    expect(state.q.routingDecisions(PROJECT, { task_id: a.task_id })[0]).toMatchObject({
+      run_id: b.run_id,
+      failover_from: { run_id: a.run_id, host: 'codex', model: SOL, kind: 'quota', detail: said },
+    });
+    // Without a reset time, 30 minutes, as a rate limit.
+    const c = attempt('cx-2', 'codex');
+    fail(c, 'Codex stopped: usage limit reached', { kind: 'quota' });
+    expect(benches('codex')[0]).toMatchObject({ model: null, expires_at: at(RATE_LIMIT_BENCH_MS) });
+    // Past the reset every model of the host is back, and a person can lift it sooner.
+    expect(state.readiness.clear(PROJECT, human, 'codex', ASTRA).map((e) => e.stage)).toEqual(['benched']);
+    expect(state.readiness.assess(PROJECT, 'codex', ASTRA).blocking?.stage).not.toBe('benched');
   });
 
   it('a sign-in failure benches the host until it is seen signed in again, or a human clears it', () => {

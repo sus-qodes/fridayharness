@@ -84,7 +84,7 @@ describe('the memory bank', () => {
     const list = drawer.el.querySelector('.dr-mem-list[aria-label="Memories"]') as Element;
     expect(subjects(list)).toEqual(['Human rule', `Agent ${IMG} note`, 'Task convention']);
     expect(list.querySelector('.dr-mem-pinned .dr-pin')).not.toBeNull();
-    expect(list.querySelector('.dr-mem-pinned')?.textContent).toContain('Human-approved');
+    expect(list.querySelector('.dr-mem-pinned')?.textContent).toContain('Approved by you');
     expect(list.querySelector('.dr-mem-pinned')?.textContent).toContain('never fades');
     drawer.destroy();
   });
@@ -199,7 +199,7 @@ describe('the memory bank', () => {
     await settle();
     const calls = ctx.transport.to('POST', '/memory/mem_review/retract');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toEqual({ reason: 'retracted in the memory bank' });
+    expect(calls[0]?.body).toEqual({ reason: 'retracted in Memory' });
     drawer.destroy();
   });
 
@@ -210,7 +210,7 @@ describe('the memory bank', () => {
       },
     });
     await settle();
-    expect(drawer.el.querySelector('.dr-error')?.textContent).toContain('memory is unavailable');
+    expect(drawer.el.querySelector('.dr-error')?.textContent).toBe('Couldn’t search memories. Memory is unavailable.');
     drawer.destroy();
   });
 
@@ -248,7 +248,7 @@ describe('the memory bank', () => {
     const none = { 'GET /memory/review': { memories: [] } };
     const asked = setup(none, { kind: 'memory', tab: 'review' });
     await settle();
-    expect(asked.drawer.el.querySelector('.dr-mem-review')?.textContent).toBe('No memory needs review now.');
+    expect(asked.drawer.el.querySelector('.dr-mem-review')?.textContent).toBe('No memories need review.');
     asked.drawer.destroy();
     const plain = setup(none);
     await settle();

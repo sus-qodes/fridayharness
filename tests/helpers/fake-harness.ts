@@ -20,6 +20,7 @@ export interface FakeHarnessOptions {
   protocolVersion?: string;
   capabilities?: Record<string, unknown>;
   sessionId?: string;
+  cwd?: string;
   /** Decides how to answer task.start / task.resume (default: accept). */
   onMessage?: TaskHandler;
   /** Run the outbox delivery loop in the background (default: true for spawn mode). */
@@ -74,7 +75,15 @@ export class FakeHarness implements ConformanceHarness {
       },
       ...(opts.agentKey ? { agent_key: opts.agentKey } : {}),
       ...(opts.role ? { role: opts.role } : {}),
-      ...(opts.sessionId ? { host: { session_id: opts.sessionId, pid: process.pid } } : {}),
+      ...(opts.sessionId || opts.cwd
+        ? {
+            host: {
+              ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
+              ...(opts.cwd ? { cwd: opts.cwd } : {}),
+              pid: process.pid,
+            },
+          }
+        : {}),
       ...(opts.enforcement === null ? {} : { enforcement_level: opts.enforcement ?? 'L1' }),
       protocol_version: opts.protocolVersion ?? CURRENT_PROTOCOL_VERSION,
     };

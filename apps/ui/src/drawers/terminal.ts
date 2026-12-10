@@ -1,6 +1,6 @@
 /**
  * The live stream drawer (plan §7.4, handoff Part 05 §6, ERRATA F23, F38, review M9k): the bottom
- * drawer for one agent, titled "Live stream: <key>". Friday does not relay agents' raw output; it
+ * drawer for one agent, titled "Live stream · <agent>". Friday does not relay agents' raw output; it
  * shows Friday's record of the agent (tool decisions, completions, failures, unmediated writes,
  * progress notes, usage, scope and ownership conflicts) in the tabs Combined, Tools and Errors, and,
  * for an agent started from the interface, its launched process's redacted output with escape
@@ -9,7 +9,7 @@
  * `prefs.terminalHeight`.
  */
 import type { AgentProcess } from '@friday/protocol';
-import { visible } from '../model/text.js';
+import { agentKeyTip, agentLabel, agentName } from '../model/agent-names.js';
 import { type AppContext, type Component, type DrawerRequest, openDrawer } from '../shell/context.js';
 import type { AgentActivity, LogLine } from '../store/state.js';
 import { button, h, replace, setVar } from '../ui/dom.js';
@@ -89,7 +89,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
     placeholder: 'Filter',
     autocomplete: 'off',
     spellcheck: false,
-    aria: { label: 'Filter the lines' },
+    aria: { label: 'Filter lines' },
     on: {
       input: () => {
         filterText = filter.value;
@@ -99,7 +99,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
   });
   const clearButton = button([icon('cross', 14), 'Clear'], () => clear(), {
     class: 'btn btn-ghost',
-    title: 'Hide the lines shown so far (in this drawer only)',
+    title: 'Hide the lines shown so far (in this panel only)',
   });
   const lockButton = button([icon('pause', 14), 'Scroll lock'], () => toggleLock(), {
     class: 'btn btn-ghost',
@@ -109,7 +109,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
   const body = h('div', {
     class: 'dr-term-body scroll',
     role: 'log',
-    aria: { label: `Activity of ${key}` },
+    aria: { label: `Activity of ${agentLabel(boardAtOpen, key, 'the agent')}` },
     tabIndex: 0,
   });
   const panel = tabPanel(tabBar, initialTab, body);
@@ -119,7 +119,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
     tabIndex: 0,
     aria: {
       orientation: 'horizontal',
-      label: 'Resize the terminal',
+      label: 'Resize the panel',
       valuemin: MIN_HEIGHT,
       valuemax: MAX_HEIGHT,
       valuenow: height,
@@ -195,7 +195,9 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
     const task = agent?.current_task_id ? board?.tasks.find((t) => t.task_id === agent.current_task_id) : undefined;
     const current = activity()?.current;
     // Each snapshot brings new objects: redraw only what changed, so a focused link keeps focus.
+    const name = agentName(board, key);
     const signature = JSON.stringify([
+      name,
       agent?.status,
       harness?.name,
       harness?.attach_mode,
@@ -215,20 +217,27 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
         'div',
         { class: 'row-wrap' },
         icon('terminal', 16),
-        mono(key, 'dr-term-key'),
+        // The name every screen gives the agent; the key Friday knows it by is in the tooltip.
+        name ? h('span', { class: 'dr-term-key', ...agentKeyTip(board, key) }, name) : mono(key, 'dr-term-key'),
         agent
           ? badge(
               humanize(agent.status),
               agent.status === 'DISCONNECTED' || agent.status === 'UNHEALTHY' ? 'warn' : 'info',
             )
-          : badge('not connected', 'muted'),
-        harness ? h('span', { class: 'muted' }, `${cleanText(harness.name)} · ${harness.attach_mode}`) : null,
-        proc ? badge(`process ${proc.status}`, proc.status === 'exited' ? 'muted' : 'good') : null,
+          : badge('Not connected', 'muted'),
+        harness
+          ? h(
+              'span',
+              { class: 'muted' },
+              `${cleanText(harness.name)} · ${harness.attach_mode === 'spawn' ? 'started by Friday' : 'connected from your editor'}`,
+            )
+          : null,
+        proc ? badge(`Process ${proc.status}`, proc.status === 'exited' ? 'muted' : 'good') : null,
         task
           ? button(
               [statusPill(task.status), truncate(cleanText(task.summary), 60)],
               () => openDrawer(ctx, { kind: 'inspector', id: task.task_id }),
-              { class: 'dr-link', title: 'Inspect the task' },
+              { class: 'dr-link', title: 'View task' },
             )
           : null,
         current
@@ -243,7 +252,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
       h(
         'p',
         { class: 'dr-term-note muted' },
-        "Friday's record of this agent: tool decisions, completions, failures, progress notes and usage.",
+        'Friday’s record of this agent: tool decisions, completions, failures, progress notes and usage.',
       ),
     );
   }
@@ -276,7 +285,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
               proc.pid ? ` · pid ${proc.pid}` : '',
               ` · started ${timeAgo(proc.started_at, ctx.now())}`,
               proc.exit_code !== null ? ` · exit code ${proc.exit_code}` : '',
-              proc.shadow ? ' · shadow: another session holds this key' : '',
+              proc.shadow ? ' · shadow (another session holds this key)' : '',
             )
           : null,
         lines.length
@@ -374,7 +383,7 @@ export function createTerminal(ctx: AppContext, request: DrawerRequest): Compone
   return {
     el,
     // The pod's button says "Open the live stream"; the drawer says what it is, then whose.
-    title: `Live stream: ${visible(key)}`,
+    title: `Live stream · ${agentLabel(boardAtOpen, key, 'Agent')}`,
     destroy() {
       destroyed = true;
       stopPolling();

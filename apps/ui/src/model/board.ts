@@ -19,7 +19,9 @@ import type {
   UsageView,
   VerificationView,
 } from '@friday/protocol';
+import { agentName } from './agent-names.js';
 import type { LayoutGroup, LayoutInput, LayoutItem, LayoutPod } from './layout.js';
+import { storyHeight, storyOfGoal } from './story.js';
 
 /** Task statuses that end a task. */
 export const TERMINAL_STATUSES: ReadonlySet<string> = new Set(['COMPLETED', 'CANCELLED', 'ABANDONED']);
@@ -92,6 +94,8 @@ export interface GoalGroup {
 export interface PodModel {
   id: string;
   agentKey: string;
+  /** The agent as every screen names it ("Claude Code", "Claude Code 2"); null when the board knows no session of it. */
+  name: string | null;
   agent: AgentView;
   harness: HarnessEntry | null;
   /** The visible task the agent works on. */
@@ -280,6 +284,7 @@ export function deriveBoard(snapshot: UiSnapshot | null, opts: BoardOptions = { 
     const pod: PodModel = {
       id: podId(agent.agent_key),
       agentKey: agent.agent_key,
+      name: agentName(snapshot, agent.agent_key),
       agent,
       harness: agent.harness_id ? (board.harnessById.get(agent.harness_id) ?? null) : null,
       taskId,
@@ -416,14 +421,23 @@ export interface TaskCardParts {
   badges: boolean;
 }
 
+/**
+ * Which note a task card carries: the one rule for what the card draws (`task-node.ts`) and for
+ * the height kept for it. The board's own note (`delegation_note`) comes first, on a started task
+ * too: one held for its tool's quota, or on its way to the worker that continues it, stopped as
+ * WAITING or HARNESS_LOST, and the card drew its note where no height was kept for it, so the
+ * bottom of the card was cut off (2026-12-05). Else what a waiting agent says it needs.
+ */
+export function taskCardNote(
+  task: Pick<SnapshotTask, 'status' | 'waiting_note' | 'delegation_note'>,
+): TaskCardParts['note'] {
+  if (task.delegation_note) return 'delegation';
+  return task.status === 'WAITING' && task.waiting_note ? 'blocked' : null;
+}
+
 export function taskCardParts(board: Board, task: SnapshotTask, dropped: boolean): TaskCardParts {
   const snapshot = board.snapshot;
-  const note =
-    task.status === 'WAITING' && task.waiting_note
-      ? 'blocked'
-      : task.status === 'READY' && task.delegation_note
-        ? 'delegation'
-        : null;
+  const note = taskCardNote(task);
   const badges =
     dropped ||
     !!checksSummary(snapshot?.verifications[task.task_id]) ||
@@ -443,8 +457,10 @@ export function taskCardHeight(parts: TaskCardParts): number {
   return h;
 }
 
-export function goalCardHeight(goal: GoalView): number {
-  return NODE_SIZE.goal.h + (goal.constraints.length || goal.inferred_constraints.length ? 26 : 0);
+export function goalCardHeight(goal: GoalView, storyLines = 0): number {
+  return (
+    NODE_SIZE.goal.h + (goal.constraints.length || goal.inferred_constraints.length ? 26 : 0) + storyHeight(storyLines)
+  );
 }
 
 /** The layout input: groups in board order, then the loose tasks, then the pods. */
@@ -467,12 +483,17 @@ export function layoutInputOf(board: Board): LayoutInput {
       const ghost = board.ghosts.get(id) as PlanGhost;
       items.push({ id, ...NODE_SIZE.ghost, deps: ghost.deps });
     }
-    groups.push({ id: g.id, root: { id: g.id, w: NODE_SIZE.goal.w, h: goalCardHeight(g.goal), deps: [] }, items });
+    const story = storyOfGoal(board.snapshot, g.goal.goal_id).length;
+    groups.push({
+      id: g.id,
+      root: { id: g.id, w: NODE_SIZE.goal.w, h: goalCardHeight(g.goal, story), deps: [] },
+      items,
+    });
   }
   if (board.loose.length) {
     groups.push({
       id: LOOSE_GROUP,
-      label: 'Loose tasks',
+      label: 'Tasks without a goal',
       items: board.loose.map((id) => {
         const t = board.tasks.get(id) as SnapshotTask;
         return { id, w: NODE_SIZE.task.w, h: taskCardHeight(taskCardParts(board, t, false)), deps: t.dependencies };
@@ -483,15 +504,61 @@ export function layoutInputOf(board: Board): LayoutInput {
   return { groups, pods };
 }
 
-/** Agents a task can be given to (Reassign): connected, not shadows, not the current holder. */
-export function assignableAgents(snapshot: UiSnapshot | null, task: SnapshotTask): AgentView[] {
+/** One agent a task can be given to, with what a person needs to choose it. */
+export interface AgentChoice {
+  agent_key: string;
+  role: string;
+  /** `claude-code`, `antigravity`, …; null when Friday has not seen the agent's host. */
+  host: string | null;
+  connected: boolean;
+  /** The agent as every screen names it ("Claude Code", "Claude Code 2"); its key when the board knows no session of it. */
+  name: string;
+  /** True when `name` is that name, not the key. */
+  named: boolean;
+  /** "Antigravity · not open now", for a menu or a select. */
+  label: string;
+  /** What happens once it is given: it starts by itself, or waits for its person. */
+  note: string;
+}
+
+/** An agent in one of these is not at a live session now; a terminated one is not offered at all. */
+const NOT_CONNECTED: ReadonlySet<string> = new Set(['DISCONNECTED', 'UNHEALTHY', 'TERMINATED']);
+
+/**
+ * Every agent a task can be given to, connected or not: a task given to an agent that is not
+ * connected is reserved for it and waits (an Antigravity session takes it when its person types
+ * /friday). Not shadows, not the current holder; connected agents first, then by key.
+ */
+export function agentChoices(snapshot: UiSnapshot | null, exceptKey: string | null = null): AgentChoice[] {
   if (!snapshot) return [];
-  return snapshot.agents.filter(
-    (a) =>
-      !a.shadow &&
-      a.status !== 'TERMINATED' &&
-      a.status !== 'DISCONNECTED' &&
-      a.status !== 'UNHEALTHY' &&
-      a.agent_key !== task.agent_key,
-  );
+  const hostOf = new Map(snapshot.harnesses.map((h) => [h.harness_id, h.vendor]));
+  return snapshot.agents
+    .filter((a) => !a.shadow && a.status !== 'TERMINATED' && a.agent_key !== exceptKey)
+    .map((a) => {
+      const host = (a.harness_id && hostOf.get(a.harness_id)) || null;
+      const connected = !NOT_CONNECTED.has(a.status);
+      const name = agentName(snapshot, a.agent_key);
+      const attachedByPerson = host === 'antigravity';
+      const state = connected ? '' : attachedByPerson ? 'not open now' : 'not connected';
+      return {
+        agent_key: a.agent_key,
+        role: a.role,
+        host,
+        connected,
+        name: name ?? a.agent_key,
+        named: !!name,
+        label: [name ?? a.agent_key, state].filter(Boolean).join(' · '),
+        note: attachedByPerson
+          ? 'the task starts after you type /friday in Antigravity'
+          : connected
+            ? 'the agent starts the task'
+            : 'the task starts after this agent connects',
+      };
+    })
+    .sort((x, y) => Number(y.connected) - Number(x.connected) || x.agent_key.localeCompare(y.agent_key));
+}
+
+/** Agents a task can be given to (Reassign): any agent but its holder, connected or not. */
+export function assignableAgents(snapshot: UiSnapshot | null, task: SnapshotTask): AgentChoice[] {
+  return agentChoices(snapshot, task.agent_key);
 }

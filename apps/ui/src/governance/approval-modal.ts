@@ -3,12 +3,13 @@
  * target the task's current diff (`+N −M` per file, a link to the diff drawer) and an impact list
  * from the code graph; the note that a grant is bound to this task, attempt and exact target; a
  * reach selector (once, this attempt, this task); Approve, held for 1.2 s for high risk or a task
- * reach; Reject with feedback; Reject and release the task.
+ * reach; Deny with feedback; Deny and unassign.
  *
  * Friday does not know what an agent will write, so there is no "proposed change" (ERRATA F31).
  */
 import type { ApprovalRow, TaskDiff } from '@friday/protocol';
 import type { GraphQuery, Reach } from '../api/client.js';
+import { knownCapability } from '../model/capability-words.js';
 import { visible } from '../model/text.js';
 import { type AppContext, type Component, type ModalRequest, openDrawer } from '../shell/context.js';
 import { append, button, h, replace, setText } from '../ui/dom.js';
@@ -16,14 +17,17 @@ import { plural, timeAgo, timeUntil } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { ARMING_TEXT, armDecisions, type Clock } from './arming.js';
 import {
-  agentKeyOf,
   agentText,
+  approvalTitle,
   errorText,
   isExpired,
   nextId,
   reducedMotion,
+  requesterCell,
+  requesterName,
   riskBadge,
   riskOf,
+  targetLabel,
   taskLine,
 } from './common.js';
 import { decideApproval, needsHold, REACH_LABEL, takeRequestedReach } from './decisions.js';
@@ -35,16 +39,16 @@ export interface ApprovalModalOptions {
 
 // The reach words are the card's and the Allow button's (`REACH_LABEL`): one vocabulary for a grant's reach.
 const REACHES: { reach: Reach; label: string; explain: string }[] = [
-  { reach: 'once', label: 'Once', explain: 'This one call, then the agent asks again.' },
+  { reach: 'once', label: 'Once', explain: 'This one time. The agent asks again next time.' },
   {
     reach: 'run',
     label: 'For this attempt',
-    explain: 'The same call on this exact target for the rest of this attempt.',
+    explain: 'The same action on the same file or command, until this attempt of the task ends.',
   },
   {
     reach: 'task',
     label: 'For this task',
-    explain: 'The same call on this exact target for every attempt of this task.',
+    explain: 'The same action on the same file or command, until the task is done.',
   },
 ];
 
@@ -71,7 +75,11 @@ export function approvalModal(
   if (found?.status !== 'pending') {
     replace(
       el,
-      h('p', { class: 'empty' }, 'This approval is no longer pending: it was decided, revoked or has left the list.'),
+      h(
+        'p',
+        { class: 'empty' },
+        'This approval is no longer pending. It was decided, revoked, or removed from the list.',
+      ),
       h(
         'div',
         { class: 'gv-actions gv-actions-end' },
@@ -88,7 +96,6 @@ export function approvalModal(
   let plain: HTMLButtonElement | null = null;
   let disposed = false;
   const board = ctx.store.select('board');
-  const agent = agentKeyOf(board, a.requested_by_id) ?? a.requested_by_kind;
 
   const hint = h('div', { class: 'gv-arming-hint', aria: { live: 'polite' } }, ARMING_TEXT);
   const status = h('div', { class: 'gv-status', role: 'status', aria: { live: 'polite' } });
@@ -103,15 +110,20 @@ export function approvalModal(
     'header',
     { class: 'gv-card-head' },
     h('span', { class: 'gv-card-icon gv-tone-approval' }, icon('shield', 18)),
-    h('span', { class: 'gv-card-title mono' }, visible(a.capability)),
+    // Who asks and for what, as the card says it; the policy's own name for it in the tooltip.
+    h(
+      'span',
+      { class: ['gv-card-title', !knownCapability(a.capability) && 'mono'], title: visible(a.capability) },
+      approvalTitle(requesterName(board, a), a.capability),
+    ),
     h('span', { class: 'spacer' }),
     riskBadge(a),
-    h('span', { class: 'gv-expiry' }, a.expires_at ? `expires ${timeUntil(a.expires_at, ctx.now())}` : 'no expiry'),
+    h('span', { class: 'gv-expiry' }, a.expires_at ? `Expires ${timeUntil(a.expires_at, ctx.now())}` : 'No expiry'),
   );
   const meta = h(
     'dl',
     { class: 'gv-meta' },
-    h('div', { class: 'gv-meta-row' }, h('dt', null, 'Agent'), h('dd', { class: 'mono' }, visible(agent))),
+    h('div', { class: 'gv-meta-row' }, h('dt', null, 'Agent'), requesterCell(board, a)),
     h('div', { class: 'gv-meta-row' }, h('dt', null, 'Task'), h('dd', null, taskLine(board, a.task_id))),
     a.task_id && board?.runs[a.task_id]?.run_id === a.run_id
       ? h(
@@ -121,20 +133,20 @@ export function approvalModal(
           h('dd', null, String(board.runs[a.task_id]?.attempt)),
         )
       : null,
-    h('div', { class: 'gv-meta-row' }, h('dt', null, 'Asked'), h('dd', null, timeAgo(a.created_at, ctx.now()))),
+    h('div', { class: 'gv-meta-row' }, h('dt', null, 'Requested'), h('dd', null, timeAgo(a.created_at, ctx.now()))),
   );
   const bound = h(
     'p',
     { class: 'gv-policy-note' },
-    'A grant is bound to this task, this attempt and this exact target, and ends with its reach or its expiry. ' +
-      'Nothing here changes the project policy.',
+    'Allowing covers only this action, for this task. It ends with the duration you choose or when the request expires. ' +
+      'Your project’s permissions don’t change.',
   );
 
   // ---- file context
   const fileSection = h('div', { class: 'gv-file-context' });
   if (isFileTarget(a) && a.task_id) {
-    const diffBox = h('div', { class: 'gv-diff-summary' }, h('p', { class: 'muted' }, 'Reading the task’s changes…'));
-    const impactBox = h('div', { class: 'gv-impact' }, h('p', { class: 'muted' }, 'Asking the code graph…'));
+    const diffBox = h('div', { class: 'gv-diff-summary' }, h('p', { class: 'muted' }, 'Loading the task’s changes…'));
+    const impactBox = h('div', { class: 'gv-impact' }, h('p', { class: 'muted' }, 'Checking the code graph…'));
     const taskId = a.task_id;
     const target = a.target ?? '';
     append(
@@ -143,7 +155,7 @@ export function approvalModal(
       h(
         'p',
         { class: 'field-hint' },
-        'Friday does not know what the agent will write; this is the task’s current diff.',
+        'Friday doesn’t know what the agent will write. This is the task’s current diff.',
       ),
       diffBox,
       h('h4', { class: 'section-title' }, 'Impact of this file'),
@@ -154,7 +166,7 @@ export function approvalModal(
         if (!disposed) replace(diffBox, diffSummary(ctx, diff, target, taskId, a.approval_id, close));
       },
       (e: unknown) => {
-        if (!disposed) replace(diffBox, h('p', { class: 'muted' }, `The diff could not be read (${errorText(e)}).`));
+        if (!disposed) replace(diffBox, h('p', { class: 'muted' }, `Couldn’t load the diff (${errorText(e)}).`));
       },
     );
     void ctx.api.graphQuery(target).then(
@@ -168,7 +180,7 @@ export function approvalModal(
             h(
               'p',
               { class: 'muted' },
-              'The code graph has no answer for this file (it covers TypeScript and JavaScript).',
+              'The code graph has no data for this file. It covers TypeScript and JavaScript.',
             ),
           );
       },
@@ -198,25 +210,25 @@ export function approvalModal(
     rows: 3,
     // The daemon keeps a reason of at most 500 characters.
     maxLength: 500,
-    placeholder: 'e.g. “Do not hardcode secrets; read them from the environment.”',
+    placeholder: 'For example, “Don’t hardcode secrets. Read them from the environment.”',
   });
-  const reject = button('Reject with feedback', () => undefined, { class: 'btn btn-danger gv-decide' });
+  const reject = button('Deny with feedback', () => undefined, { class: 'btn btn-danger gv-decide' });
   const rejectRelease = a.task_id
-    ? button('Reject and release the task', () => undefined, { class: 'btn btn-ghost gv-decide gv-danger-text' })
+    ? button('Deny and unassign', () => undefined, { class: 'btn btn-ghost gv-decide gv-danger-text' })
     : null;
 
   append(
     el,
     head,
     meta,
-    agentText('Target', a.target, 'gv-target'),
-    agentText('Purpose', a.purpose, 'gv-purpose'),
+    agentText(targetLabel(a), a.target, 'gv-target'),
+    agentText('Reason (from the agent)', a.purpose, 'gv-purpose'),
     bound,
     fileSection,
     h(
       'div',
       { class: 'field gv-reach-field' },
-      h('span', { class: 'field-label', id: reachId }, 'Reach of the grant'),
+      h('span', { class: 'field-label', id: reachId }, 'How long to allow it'),
       reachGroup,
       reachExplain,
     ),
@@ -224,7 +236,7 @@ export function approvalModal(
     h(
       'div',
       { class: 'field gv-reject-field' },
-      h('label', { class: 'field-label', for: noteId }, 'Feedback for the agent (sent with a rejection)'),
+      h('label', { class: 'field-label', for: noteId }, 'Feedback for the agent (sent when you deny)'),
       note,
     ),
     h('div', { class: 'gv-actions' }, reject, rejectRelease),
@@ -244,7 +256,7 @@ export function approvalModal(
   const live = (): boolean => {
     if (disposed || busy || !gone.hidden) return false;
     if (isExpired(a, ctx.now())) {
-      setText(status, 'This request expired; the agent has to ask again.');
+      setText(status, 'This request expired. The agent has to ask again.');
       return false;
     }
     return arming.isArmed();
@@ -254,7 +266,7 @@ export function approvalModal(
     if (!live()) {
       // The view changed while it was held: nothing was authorized; it can be held again.
       hold?.reset();
-      setText(status, 'Not authorized: the view changed while you held. Hold again.');
+      setText(status, 'Not allowed. The view changed while you were holding. Hold again.');
       return;
     }
     busy = true;
@@ -263,7 +275,7 @@ export function approvalModal(
     busy = false;
     if (outcome === 'done' || outcome === 'already') finish();
     else {
-      setText(status, 'The approval was not decided; it is still pending.');
+      setText(status, 'The approval wasn’t decided. It’s still pending.');
       hold?.reset();
     }
   };
@@ -291,8 +303,8 @@ export function approvalModal(
           'p',
           { class: 'field-hint' },
           riskOf(a) === 'high'
-            ? 'High risk: hold the button (or hold Space on it) for 1.2 seconds.'
-            : 'A grant for the whole task: hold the button (or hold Space on it) for 1.2 seconds.',
+            ? 'High risk. Hold the button (or hold Space on it) for 1.2 seconds to allow.'
+            : 'This allows it for the whole task. Hold the button (or hold Space on it) for 1.2 seconds to allow.',
         ),
       );
     } else {
@@ -326,11 +338,11 @@ export function approvalModal(
     arming.guard(async () => {
       if (!live()) return;
       busy = true;
-      setText(status, 'Rejecting…');
+      setText(status, 'Denying…');
       const outcome = await decideApproval(ctx, a, { allow: false, note: note.value });
       busy = false;
       if (outcome === 'done' || outcome === 'already') finish();
-      else setText(status, 'The approval was not decided; it is still pending.');
+      else setText(status, 'The approval wasn’t decided. It’s still pending.');
     }),
   );
 
@@ -340,27 +352,31 @@ export function approvalModal(
       if (!live() || !a.task_id) return;
       const taskId = a.task_id;
       const ok = await ctx.confirm({
-        title: 'Reject and release the task?',
+        title: 'Deny and unassign the task?',
         body: [
-          'The request is rejected with your feedback, and the task goes back to READY.',
-          'The agent’s attempt ends; its worktree and commits are kept for the next attempt.',
+          'The request is denied with your feedback, and the task goes back to Queued.',
+          'The agent stops this attempt. Its worktree and changes are kept for the next attempt.',
         ],
-        confirmLabel: 'Reject and release',
+        confirmLabel: 'Deny and unassign',
         danger: true,
       });
       if (!ok || !live()) return;
       busy = true;
-      setText(status, 'Rejecting…');
+      setText(status, 'Denying…');
       const outcome = await decideApproval(ctx, a, { allow: false, note: note.value });
       if (outcome === 'done' || outcome === 'already') {
-        setText(status, 'Releasing the task…');
-        await ctx.act('Release the task', () => ctx.api.taskAction(taskId, 'release'), 'Task released to READY');
+        setText(status, 'Unassigning the task…');
+        await ctx.act(
+          'Couldn’t unassign the task',
+          () => ctx.api.taskAction(taskId, 'release'),
+          'Task unassigned and queued for another attempt',
+        );
         ctx.refresh();
         busy = false;
         finish();
       } else {
         busy = false;
-        setText(status, 'The approval was not decided; the task was not released.');
+        setText(status, 'The approval wasn’t decided, so the task wasn’t unassigned.');
       }
     }),
   );
@@ -402,7 +418,7 @@ function diffSummary(
 ): HTMLElement {
   const files = diff.files.slice(0, 40);
   const openDiff = button(
-    [icon('file', 14), 'Open the diff'],
+    [icon('file', 14), 'View diff'],
     () => {
       // A drawer under this dialog takes no input: close first, and let the drawer come back here.
       close();
@@ -410,7 +426,7 @@ function diffSummary(
         kind: 'diff',
         id: taskId,
         path: target,
-        back: { modal: { kind: 'approval', id: approvalId }, label: 'Back to the approval' },
+        back: { modal: { kind: 'approval', id: approvalId }, label: 'Back to approval' },
       });
     },
     { class: 'btn btn-ghost' },
@@ -422,7 +438,7 @@ function diffSummary(
       h(
         'p',
         { class: 'muted' },
-        diff.source === 'none' ? 'The task has no checkout to compare yet.' : 'No changes yet.',
+        diff.source === 'none' ? 'The task has no worktree to compare yet.' : 'No changes yet.',
       ),
     );
   }
@@ -451,9 +467,9 @@ function diffSummary(
           { class: ['gv-file', samePath(f.path, target) && 'gv-file-target'] },
           h('span', { class: 'gv-file-path mono' }, visible(f.path)),
           f.protected
-            ? h('span', { class: 'badge badge-muted' }, 'protected')
+            ? h('span', { class: 'badge badge-muted' }, 'Protected')
             : f.binary
-              ? h('span', { class: 'badge badge-muted' }, 'binary')
+              ? h('span', { class: 'badge badge-muted' }, 'Binary')
               : h(
                   'span',
                   { class: 'gv-file-stat' },
@@ -461,14 +477,14 @@ function diffSummary(
                   ' ',
                   h('span', { class: 'gv-del' }, `−${f.removed ?? 0}`),
                 ),
-          samePath(f.path, target) ? h('span', { class: 'badge badge-info' }, 'this target') : null,
+          samePath(f.path, target) ? h('span', { class: 'badge badge-info' }, 'This target') : null,
         ),
       ),
     ),
     diff.files.length > files.length
       ? h('p', { class: 'muted' }, `and ${diff.files.length - files.length} more`)
       : null,
-    diff.truncated ? h('p', { class: 'muted' }, 'The diff was cut at Friday’s limits.') : null,
+    diff.truncated ? h('p', { class: 'muted' }, 'The diff was truncated at Friday’s limits.') : null,
     openDiff,
   );
 }
@@ -487,7 +503,7 @@ function impactList(q: GraphQuery): HTMLElement {
   return h(
     'div',
     null,
-    h('p', { class: 'field-hint' }, 'From the main checkout’s code graph.'),
+    h('p', { class: 'field-hint' }, 'From the code graph of your project folder.'),
     h('div', { class: 'gv-impact-col' }, h('h5', { class: 'gv-sub' }, `Used by (${consumers.length})`)),
     list(consumers, 'No file imports it.'),
     h('div', { class: 'gv-impact-col' }, h('h5', { class: 'gv-sub' }, `Tests (${q.tests.length})`)),

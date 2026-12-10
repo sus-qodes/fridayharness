@@ -58,7 +58,7 @@ export class ControlManager {
 
   async halt(actor: Actor, reason: string | null): Promise<ControlResult> {
     const { state, logger } = this.opts;
-    const why = reason ?? 'a human halted Friday';
+    const why = reason ?? 'you stopped all agents';
     const paused = await this.pause(actor, why);
     const tasks = [...paused.tasks];
     let operationsStopped = paused.operations_stopped;

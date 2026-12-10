@@ -2,7 +2,7 @@ import type { UiSnapshot } from '@friday/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeContext, type TestContext } from '../test/context.js';
 import { makeApproval, makeSnapshot } from '../test/fixtures.js';
-import { GOAL_PLACEHOLDER, quickPrompt } from './quick-prompt.js';
+import { ASK_PLACEHOLDER, GOAL_PLACEHOLDER, type LineMode, quickPrompt } from './quick-prompt.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
@@ -10,11 +10,16 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 }
 
-function setup(snapshot?: UiSnapshot, answers: Record<string, unknown> = {}) {
+/**
+ * The line as most of these tests use it: with Plan chosen, the way it started before 2026-12-05.
+ * `mode: null` leaves it as it starts (a question).
+ */
+function setup(snapshot?: UiSnapshot, answers: Record<string, unknown> = {}, mode: LineMode | null = 'plan') {
   const ctx = makeContext({ ...(snapshot ? { snapshot } : {}), answers });
   const onDone = vi.fn();
   const c = quickPrompt(ctx, { onDone });
   document.body.appendChild(c.el);
+  if (mode) c.el.querySelector<HTMLButtonElement>(`.dk-qp-mode[data-mode="${mode}"]`)?.click();
   const input = c.el.querySelector('input') as HTMLInputElement;
   const feedback = c.el.querySelector('.dk-qp-feedback') as HTMLElement;
   async function type(text: string): Promise<void> {
@@ -84,7 +89,7 @@ describe('the goal line (review §4, owner decision 4)', () => {
     await t.enter();
     expect(posts(t.ctx, '/goals')[0]?.body).toMatchObject({ request: 'Add subscriptions', plan: false });
     expect(t.ctx.store.select('ui').modal).toEqual({ kind: 'plan-editor', id: 'goal_new', mode: 'first' });
-    expect(t.feedback.textContent).toBe('Goal created: write its plan in the editor.');
+    expect(t.feedback.textContent).toBe('Goal created. Write its plan in the editor.');
     expect(t.onDone).toHaveBeenCalledTimes(1);
   });
 
@@ -100,8 +105,8 @@ describe('the goal line (review §4, owner decision 4)', () => {
     await t.enter();
     await t.enter();
     expect(t.ctx.store.select('ui').modal).toBeNull();
-    expect(t.feedback.textContent).toBe('The goal was not created.');
-    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Create a goal' });
+    expect(t.feedback.textContent).toBe('Couldn’t create the goal.');
+    expect(t.ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t create the goal' });
     expect(t.input.value).toBe('Add subscriptions');
     expect(t.onDone).not.toHaveBeenCalled();
   });
@@ -207,5 +212,88 @@ describe('the goal line (review §4, owner decision 4)', () => {
     await t.enter();
     await t.enter();
     expect(t.ctx.transport.calls).toHaveLength(0);
+  });
+});
+
+describe('Ask, Do or Plan on the line itself (2026-11-18)', () => {
+  const press = (t: ReturnType<typeof setup>, label: string) => {
+    const b = [...t.c.el.querySelectorAll<HTMLButtonElement>('.dk-qp-mode')].find((x) => x.textContent === label);
+    if (!b) throw new Error(`no mode ${label}`);
+    b.click();
+  };
+  const pressed = (t: ReturnType<typeof setup>) =>
+    [...t.c.el.querySelectorAll('.dk-qp-mode')]
+      .filter((b) => b.getAttribute('aria-pressed') === 'true')
+      .map((b) => b.textContent);
+
+  it('asks by default, and says which way is chosen (2026-12-05: it planned by default)', async () => {
+    const t = track(setup(undefined, { 'POST /goals': { goal_id: 'goal_q' } }, null));
+    expect([...t.c.el.querySelectorAll('.dk-qp-mode')].map((b) => b.textContent)).toEqual(['Ask', 'Do', 'Plan']);
+    expect(pressed(t)).toEqual(['Ask']);
+    expect(t.input.placeholder).toBe(ASK_PLACEHOLDER);
+    expect(t.input.getAttribute('aria-label')).toBe('Ask about this project');
+    // A line typed and confirmed without choosing anything is a question: no plan, no planner.
+    await t.type('Where do the tests live?');
+    await t.enter();
+    expect(t.feedback.textContent).toBe('Ask: Where do the tests live?? Press Enter');
+    await t.enter();
+    expect(t.ctx.transport.to('POST', '/goals').map((c) => c.body)).toMatchObject([{ mode: 'ask', plan: false }]);
+    // Plan is one click on the line, and the field then says what it takes.
+    press(t, 'Plan');
+    expect(pressed(t)).toEqual(['Plan']);
+    expect(t.input.placeholder).toBe(GOAL_PLACEHOLDER);
+    expect(t.input.getAttribute('aria-label')).toBe('Describe a goal');
+  });
+
+  it('asks a question: no plan, no planner, and the answer is promised here', async () => {
+    const t = track(setup(undefined, { 'POST /goals': { goal_id: 'goal_q' } }));
+    press(t, 'Ask');
+    expect(pressed(t)).toEqual(['Ask']);
+    expect(t.input.placeholder).toBe('Ask about this project…');
+    await t.type('How do price revisions work?');
+    await t.enter();
+    expect(t.feedback.textContent).toBe('Ask: How do price revisions work?? Press Enter');
+    expect(t.ctx.transport.to('POST', '/goals')).toHaveLength(0);
+    await t.enter();
+    expect(t.ctx.transport.to('POST', '/goals').map((c) => c.body)).toEqual([
+      {
+        request: 'How do price revisions work?',
+        constraints: [],
+        outcomes: [],
+        priority: 'normal',
+        plan: false,
+        mode: 'ask',
+      },
+    ]);
+    expect(t.feedback.textContent).toBe('Asked. The answer will appear here.');
+    expect(t.ctx.toasts.at(-1)?.text).toBe('Asked. The answer appears here when it’s ready.');
+    // No plan editor opens for a question, planner or not.
+    expect(t.ctx.store.select('ui').modal).toBeFalsy();
+    expect(t.onDone).toHaveBeenCalledOnce();
+  });
+
+  it('does one task at once, with no plan to write or approve', async () => {
+    const t = track(setup(undefined, { 'POST /goals': { goal_id: 'goal_d' } }));
+    press(t, 'Do');
+    await t.type('Fix the typo in the README');
+    await t.enter();
+    expect(t.feedback.textContent).toBe('Start now with one agent: Fix the typo in the README? Press Enter');
+    await t.enter();
+    expect(t.ctx.transport.to('POST', '/goals').map((c) => c.body)).toMatchObject([{ mode: 'do', plan: false }]);
+    expect(t.feedback.textContent).toBe('Started.');
+    expect(t.ctx.store.select('ui').modal).toBeFalsy();
+  });
+
+  it('changing the way forgets what Enter had offered for the other', async () => {
+    const t = track(setup(undefined, { 'POST /goals': { goal_id: 'goal_q' } }));
+    await t.type('How do price revisions work?');
+    await t.enter();
+    expect(t.feedback.textContent).toContain('Create a goal:');
+    press(t, 'Ask');
+    expect(t.feedback.textContent).toBe('');
+    await t.enter();
+    // Offered again, as a question; nothing was created by the switch.
+    expect(t.feedback.textContent).toContain('Ask:');
+    expect(t.ctx.transport.to('POST', '/goals')).toHaveLength(0);
   });
 });

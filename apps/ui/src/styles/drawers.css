@@ -319,6 +319,10 @@
   font-size: var(--text-sm);
 }
 
+.dr-check-name {
+  font-weight: 500;
+}
+
 .dr-check-summary {
   flex-basis: 100%;
   font-size: var(--text-caption);
@@ -1151,4 +1155,69 @@
   margin-bottom: 4px;
   font-family: var(--font-sans);
   font-size: var(--text-caption);
+}
+
+/* What was allowed for a task and still holds, with "Take back" (the task inspector). */
+.dr-grant-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.dr-grant {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+
+.dr-grant-what {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.dr-grant-act {
+  font-weight: 600;
+}
+
+.dr-grant-target {
+  overflow-wrap: anywhere;
+}
+.dr-project-setup {
+  display: grid;
+  gap: 12px;
+}
+
+.dr-setup-section {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+}
+
+.dr-setup-section h3,
+.dr-setup-section h4,
+.dr-setup-section p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dr-setup-section progress {
+  width: 100%;
+  accent-color: var(--cyan);
+}
+
+.dr-setup-section > .btn {
+  justify-self: start;
+}
+
+.dr-setup-intent {
+  display: grid;
+  gap: 6px;
 }

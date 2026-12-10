@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { studioAreas } from '../areas.js';
 import { recordingContext } from '../mascot/testing.js';
 import { ApiError } from '../platform/transport.js';
+import { UNREACHABLE_MESSAGE } from '../sync/sync-engine.js';
 import { makeContext } from '../test/context.js';
 import { makeScenario, makeSnapshot, PID } from '../test/fixtures.js';
 import { h } from '../ui/dom.js';
@@ -14,6 +15,7 @@ import {
   mountShell,
   type ShellHooks,
 } from './app.js';
+import { sentence } from './connection.js';
 import type { AppContext, Toast } from './context.js';
 
 const SESSION_KEY = 'friday.ui.session';
@@ -184,7 +186,7 @@ describe('createAppContext', () => {
     await ctx.act('Approve', async () => {
       throw new ApiError(409, 'COS-2002', 'invalid_state_transition', 'already decided');
     });
-    expect(toasts).toEqual([{ kind: 'error', text: 'Approve', detail: 'COS-2002: already decided' }]);
+    expect(toasts).toEqual([{ kind: 'error', text: 'Approve', detail: 'already decided (COS-2002)' }]);
     const quiet = createAppContext({
       store: base.store,
       api: base.api,
@@ -247,7 +249,7 @@ describe('mountShell', () => {
     expect(r.overlays.querySelector('.sh-modal-host')).not.toBeNull();
     expect(r.overlays.querySelector('.sh-confirm-host')).not.toBeNull();
     expect(r.overlays.querySelector('.sh-toasts')).not.toBeNull();
-    expect(r.rail.getAttribute('aria-label')).toBe('Waiting for you');
+    expect(r.rail.getAttribute('aria-label')).toBe('Needs input');
     expect(root.querySelectorAll('.sh-app')).toHaveLength(1);
     shell.destroy();
     expect(log.slice(7)).toEqual([
@@ -276,7 +278,7 @@ describe('mountShell', () => {
     expect(log).toContain('mount:studio');
     expect(log).toContain('mount:palette');
     expect(log).toContain('start');
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'The dock could not start', detail: 'dock broke' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t start the dock.', detail: 'dock broke' });
     expect(shell.regions.overlays.querySelector('.sh-toast-error')?.textContent).toContain('dock broke');
   });
 
@@ -331,7 +333,7 @@ describe('mountShell', () => {
     try {
       const chip = shell.regions.notch.querySelector('.nt-chip') as HTMLButtonElement;
       expect(chip.hidden).toBe(false);
-      expect(chip.textContent).toBe('3 waiting');
+      expect(chip.textContent).toBe('3 need input');
       // The rail's list is in the page, so a Notch on its own would focus its first row; through
       // the shell it lands where the header's count does: on the rail itself.
       expect(shell.regions.rail.querySelector('.gv-tray button')).not.toBeNull();
@@ -437,13 +439,48 @@ describe('bootBrowser (plan §4.2, §7.1)', () => {
     expect(log).toContain('stop');
   });
 
+  it('opens the project into the Chat, or into the view it was left in on this computer (2026-12-05)', async () => {
+    const boot = async (over: Partial<BootEnv> = {}, before?: (local: Storage) => void) => {
+      const order: string[] = [];
+      const { fetchImpl } = fakeDaemon(order);
+      const { env: e, session, local } = env(order, fetchImpl as unknown as typeof fetch, over);
+      session.setItem(SESSION_KEY, JSON.stringify({ token: 't', expires_at: '2099-01-01T00:00:00Z', project_id: PID }));
+      before?.(local);
+      const root = h('div');
+      document.body.append(root);
+      const out = await bootBrowserWith(root, fakeAreas([]), e);
+      if (out.kind !== 'running') throw new Error(`not running: ${out.reason}`);
+      return { out, root, local };
+    };
+    const key = `friday.chat.${PID}`;
+
+    const first = await boot();
+    expect(first.out.ctx.store.select('ui').activeView).toBe('chat');
+    expect(first.root.querySelector('.sh-app')?.classList.contains('sh-view-chat')).toBe(true);
+    expect((first.root.querySelector('.sh-chat') as HTMLElement).hidden).toBe(false);
+    expect((first.root.querySelector('.sh-studio') as HTMLElement).hidden).toBe(true);
+    // The Chat the shell mounts itself, with its memory in the page's own storage.
+    expect(first.root.querySelector('.sh-chat .ch-composer')).not.toBeNull();
+    expect(JSON.parse(first.local.getItem(key) ?? '{}')).toMatchObject({ view: 'chat' });
+    first.out.stop();
+
+    const asked = await boot({ initialView: 'canvas' });
+    expect(asked.out.ctx.store.select('ui').activeView).toBe('canvas');
+    asked.out.stop();
+
+    const left = await boot({}, (local) => local.setItem(key, JSON.stringify({ view: 'canvas' })));
+    expect(left.out.ctx.store.select('ui').activeView).toBe('canvas');
+    expect((left.root.querySelector('.sh-studio') as HTMLElement).hidden).toBe(false);
+    left.out.stop();
+  });
+
   it('says a used or expired link cannot be used', async () => {
     const order: string[] = [];
     const { fetchImpl } = fakeDaemon(order, { exchange: 401 });
     const { env: e } = env(order, fetchImpl as unknown as typeof fetch, { hash: `#code=${CODE}` });
     const root = h('div');
     expect(await bootBrowserWith(root, fakeAreas([]), e)).toEqual({ kind: 'login', reason: 'used-link' });
-    expect(root.textContent).toContain('This link was already used or has expired; open Friday again.');
+    expect(root.textContent).toContain('This link was already used or has expired. Open Friday again.');
     expect(order).toEqual(['clear', 'exchange']);
   });
 
@@ -522,7 +559,7 @@ describe('bootBrowser (plan §4.2, §7.1)', () => {
     expect(out.kind).toBe('running');
     await vi.advanceTimersByTimeAsync(20_000);
     expect(root.querySelector('.sh-login-card')?.getAttribute('data-reason')).toBe('unreachable');
-    expect(root.textContent).toContain('Friday is not reachable here');
+    expect(root.textContent).toContain(sentence(UNREACHABLE_MESSAGE));
   });
 
   it('applies the saved motion preference to the document', async () => {

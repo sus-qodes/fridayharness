@@ -476,6 +476,83 @@ describe('SyncEngine', () => {
     engine.stop();
   });
 
+  /**
+   * The live test of 2026-11-23: a laptop slept 25 minutes between two failed reconnects, and the
+   * Studio counted the sleep as Friday not answering: "Friday has stopped", over a Friday that ran.
+   */
+  it('does not count the time the computer slept as Friday not answering', async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    t.snapshots = [snapshot(3)];
+    t.streams.push(async () => {
+      throw new OfflineError('refused');
+    });
+    t.streams.push(async () => {
+      throw new OfflineError('refused');
+    });
+    t.fallback = silent;
+    const { store, engine } = setup(t, { backoff: () => 1000 });
+    await engine.start();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.select('system').connection).toBe('reconnecting');
+    // The computer sleeps: the clock moves 25 minutes, and no timer runs meanwhile.
+    vi.setSystemTime(Date.now() + 25 * 60_000);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(store.select('system').connection).toBe('live');
+    expect(engine.running).toBe(true);
+    engine.stop();
+  });
+
+  it('keeps trying, and says so, while the app that runs Friday says it runs; stops once it says not', async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    t.snapshots = [snapshot(3)];
+    t.fallback = async () => {
+      throw new OfflineError('connection refused');
+    };
+    let runs = true;
+    const asked: number[] = [];
+    const { store, engine } = setup(t, {
+      backoff: () => 1000,
+      stillRuns: async () => {
+        asked.push(Date.now());
+        return runs;
+      },
+    });
+    await engine.start();
+    await vi.advanceTimersByTimeAsync(UNREACHABLE_MS + 3000);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(store.select('system')).toMatchObject({ connection: 'reconnecting' });
+    expect(engine.running).toBe(true);
+    const streams = t.streamPaths.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.streamPaths.length).toBeGreaterThan(streams);
+    // The app says Friday is gone: the window says so too, and stops trying.
+    runs = false;
+    await vi.advanceTimersByTimeAsync(UNREACHABLE_MS + 3000);
+    expect(store.select('system')).toMatchObject({ connection: 'stopped', lastError: UNREACHABLE_MESSAGE });
+    expect(engine.running).toBe(false);
+  });
+
+  it('says Friday stopped as before when the app cannot answer whether it runs', async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    t.snapshots = [snapshot(3)];
+    t.fallback = async () => {
+      throw new OfflineError('connection refused');
+    };
+    const { store, engine } = setup(t, {
+      backoff: () => 1000,
+      stillRuns: async () => {
+        throw new Error('the app did not answer');
+      },
+    });
+    await engine.start();
+    await vi.advanceTimersByTimeAsync(UNREACHABLE_MS + 3000);
+    expect(store.select('system')).toMatchObject({ connection: 'stopped', lastError: UNREACHABLE_MESSAGE });
+    expect(engine.running).toBe(false);
+  });
+
   it('shows "Friday is stopping" on 503 COS-9001 and stops re-reading', async () => {
     const t = new FakeTransport();
     t.snapshots = [snapshot(5)];
@@ -627,6 +704,36 @@ describe('SyncEngine', () => {
     expect(a.files[TASK]?.[0]?.path).toBe('frontend/src/a.ts');
   });
 
+  /**
+   * The live test of 2026-11-23: a command Friday allowed was cancelled by its person in Antigravity,
+   * so no "completed" came, and the card said "Running a command" after the turn and the task ended.
+   */
+  it('clears what an agent was doing once its turn ends, even when the call never completed', async () => {
+    const t = new FakeTransport();
+    t.snapshots = [snapshot(1, { agents: [makeAgent({ agent_id: 'agent_1', agent_key: 'ag-1' })] })];
+    t.streams.push(async (h) => {
+      h.onOpen?.();
+      h.onEvent(
+        event(
+          2,
+          'policy.evaluated',
+          { tool: 'Shell', kind: 'command', decision: 'allow', targets: ['npm run typecheck'], task_id: TASK },
+          AGENT,
+        ),
+      );
+      await tick(10);
+      h.onEvent(event(3, 'agent.turn_ended', { task_id: null, reason: 'USER_CANCELED' }, AGENT));
+      await tick(10);
+      return 'shutdown';
+    });
+    const { store, engine } = setup(t);
+    await engine.start();
+    await tick(60);
+    const ag = store.select('activity').agents['ag-1'];
+    expect(ag?.current).toBeNull();
+    expect(ag?.log.map((l) => l.text)).toContain('turn ended');
+  });
+
   it('counts a task’s tool calls on its card as they finish, with no read of the board (review P1a)', async () => {
     const t = new FakeTransport();
     t.snapshots = [snapshot(10, { tasks: [makeTask({ task_id: TASK, status: 'RUNNING', tool_calls: 4 })] })];
@@ -643,6 +750,37 @@ describe('SyncEngine', () => {
     await tick(60);
     expect(store.select('board')?.tasks[0]?.tool_calls).toBe(6);
     expect(t.snapshotCalls).toBe(1);
+  });
+
+  it('keeps a reported spend with the attempt it was reported for (2026-12-10)', async () => {
+    const t = new FakeTransport();
+    t.snapshots = [
+      snapshot(10, {
+        tasks: [makeTask({ task_id: TASK, status: 'RUNNING' })],
+        agents: [makeAgent({ agent_id: 'agent_1', agent_key: 'ag-1' })],
+      }),
+    ];
+    t.streams.push(async (h) => {
+      h.onOpen?.();
+      h.onEvent(
+        event(
+          11,
+          'agent.event',
+          { event_type: 'host.usage', task_id: TASK, run_id: 'run_7', data: { cost_usd: 0.07, output_tokens: 100 } },
+          AGENT,
+        ),
+      );
+      await tick(40);
+      return 'shutdown';
+    });
+    const { store, engine } = setup(t);
+    await engine.start();
+    await tick(60);
+    expect(store.select('activity').agents['ag-1']?.usage).toMatchObject({
+      cost_usd: 0.07,
+      output_tokens: 100,
+      runId: 'run_7',
+    });
   });
 
   it('forwards every applied event to its listeners, never one older than the cursor', async () => {
@@ -680,6 +818,27 @@ function boardStore(extra: Partial<UiSnapshot> = {}): FridayStore {
   });
   return store;
 }
+
+describe('SyncEngine, told that Friday stopped', () => {
+  it('says stopped at once, and starts again on retry', async () => {
+    const t = new FakeTransport();
+    t.snapshots = [snapshot(10)];
+    t.fallback = silent;
+    const { store, engine } = setup(t);
+    await engine.start();
+    await tick(10);
+    expect(store.select('system').connection).toBe('live');
+    engine.daemonGone();
+    expect(store.select('system').connection).toBe('stopped');
+    expect(store.select('system').lastError).toBe(UNREACHABLE_MESSAGE);
+    // Told twice, or while already stopped: nothing more happens.
+    engine.daemonGone();
+    await engine.retry();
+    await tick(10);
+    expect(store.select('system').connection).toBe('live');
+    engine.stop();
+  });
+});
 
 describe('Dispatcher (plan §7.2)', () => {
   it('says which events change domain state', () => {
@@ -871,6 +1030,109 @@ describe('Dispatcher (plan §7.2)', () => {
     const before = store.select('activity').reactions.length;
     expect(d.handle(event(12, 'brain.call_started', { job_id: 'j', kind: 'plan', goal_id: 'g' }))).toBe(true);
     expect(store.select('activity').reactions).toHaveLength(before);
+  });
+
+  it('says when an agent Friday started stopped on its own, and not when it was asked to (2026-11-17)', () => {
+    const store = boardStore();
+    const d = new Dispatcher(store);
+    const said: { kind: string; text: string; detail?: string; timeoutMs?: number; key?: string }[] = [];
+    d.notice = (t) => said.push(t);
+    // Asked to stop, or ended cleanly: nothing to say.
+    d.handle(event(11, 'agent.process_exited', { agent_key: 'claude-1', exit_code: 1, requested: true }));
+    d.handle(event(12, 'agent.process_exited', { agent_key: 'claude-1', exit_code: 0, requested: false }));
+    // An older Friday does not say whether it was asked: nothing is claimed.
+    d.handle(event(13, 'agent.process_exited', { agent_key: 'claude-1', exit_code: 1 }));
+    expect(said).toEqual([]);
+    d.handle(event(14, 'agent.process_exited', { agent_key: 'claude-1', exit_code: 1, requested: false }));
+    expect(said).toEqual([
+      {
+        kind: 'warn',
+        text: 'claude-1 stopped unexpectedly',
+        detail: 'It wasn’t asked to stop. Open Agents to view its output and start it again.',
+        // It stays until read: the person may not be looking.
+        timeoutMs: 0,
+        key: 'agent-exit:claude-1',
+      },
+    ]);
+    expect(store.select('activity').reactions.at(-1)).toMatchObject({ kind: 'lost' });
+    // A window that shows no notices (the Notch) handles the event all the same.
+    const quiet = new Dispatcher(boardStore());
+    expect(() =>
+      quiet.handle(event(15, 'agent.process_exited', { agent_key: 'claude-1', exit_code: 1, requested: false })),
+    ).not.toThrow();
+  });
+
+  it('sends nobody to Agents for a worker Friday starts again by itself, and says why when it gave up (2026-12-05)', () => {
+    const d = new Dispatcher(boardStore());
+    const said: { kind: string; text: string; detail?: string; timeoutMs?: number; key?: string }[] = [];
+    d.notice = (t) => said.push(t);
+    const exit = { agent_key: 'codex-1', exit_code: 1, requested: false };
+    d.handle(event(11, 'agent.process_exited', { ...exit, restarting: true, gave_up: null }));
+    // Said once, and it leaves by itself: there is nothing for the person to do.
+    expect(said).toEqual([
+      {
+        kind: 'info',
+        text: 'codex-1 stopped unexpectedly',
+        detail: 'Friday is restarting it.',
+        key: 'agent-exit:codex-1',
+      },
+    ]);
+    const why = 'codex-1 stopped 4 times in a row with this task in hand, so Friday no longer starts it again.';
+    d.handle(event(12, 'agent.process_exited', { ...exit, restarting: false, gave_up: why }));
+    expect(said[1]).toEqual({
+      kind: 'warn',
+      text: 'codex-1 stopped unexpectedly',
+      detail: why,
+      timeoutMs: 0,
+      key: 'agent-exit:codex-1',
+    });
+    expect(said.map((t) => t.detail).join(' ')).not.toMatch(/Agents/);
+    // One Friday started for a task that ended with nothing in hand: still nobody is sent to Agents.
+    d.handle(event(13, 'agent.process_exited', { ...exit, restarting: false, gave_up: null, by_friday: true }));
+    expect(said[2]).toEqual({
+      kind: 'warn',
+      text: 'codex-1 stopped unexpectedly',
+      detail: 'It wasn’t asked to stop. Friday starts an agent again automatically when a task needs one.',
+      timeoutMs: 0,
+      key: 'agent-exit:codex-1',
+    });
+    // An agent a person started in Agents is theirs to start again there.
+    d.handle(event(14, 'agent.process_exited', { ...exit, restarting: false, gave_up: null, by_friday: false }));
+    expect(said[3]?.detail).toBe('It wasn’t asked to stop. Open Agents to view its output and start it again.');
+  });
+
+  it('says when a remembered agent did not start with Friday, with why, as text', () => {
+    const d = new Dispatcher(boardStore());
+    const said: { text: string; detail?: string }[] = [];
+    d.notice = (t) => said.push(t);
+    d.handle(
+      event(11, 'agent.autostart_failed', {
+        agent_key: 'codex-1',
+        host: 'codex',
+        message: 'Codex was not found on this computer <img src=x onerror=alert(1)>',
+      }),
+    );
+    expect(said).toHaveLength(1);
+    expect(said[0]?.text).toBe('codex-1 didn’t start with Friday');
+    expect(said[0]?.detail).toBe(
+      'Codex was not found on this computer <img src=x onerror=alert(1)> Open Agents to start it.',
+    );
+    d.handle(event(12, 'agent.autostart_failed', { host: 'codex' }));
+    expect(said).toHaveLength(1);
+    // A tool turned off in this computer's setup: where to turn it on, and no way round the switch.
+    d.handle(
+      event(13, 'agent.autostart_failed', {
+        agent_key: 'codex-2',
+        host: 'codex',
+        code: 'setup_disabled',
+        message:
+          "Codex is turned off in Friday's setup on this computer. Turn it on there and it starts with Friday again.",
+      }),
+    );
+    expect(said[1]?.detail).toBe(
+      "Codex is turned off in Friday's setup on this computer. Turn it on there and it starts with Friday again.",
+    );
+    expect(said[1]?.detail).not.toMatch(/Agents/);
   });
 
   it('maps the remaining reactions', () => {

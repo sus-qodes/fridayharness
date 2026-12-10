@@ -11,9 +11,10 @@ import {
   type Registration,
   relayedMessage,
   SpawnLink,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
 import { SPAWNED_AGENT_TOOLS, spawnedAgentTools } from '@friday/mcp-server';
 import type { InboxItem, OutboundMessage, TaskStartParams } from '@friday/protocol';
 import { type DaemonClient, FRIDAY_VERSION, renderContextMarkdown } from '@friday/sdk';
@@ -122,6 +123,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   sessionId: string;
   group: ProcessGroup;
   proc: InteractiveProcess | null;
@@ -387,9 +390,12 @@ export class GeminiSpawnAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // Whatever refused the start may name the session it was asked for: the run's decline
+        // reason is shown on the board, so the handle is taken out of it and of the log line.
+        const said = withoutSession((e as Error).message, this.#attempts.get(p.run_id)?.sessionId, p.session_ref);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Gemini CLI could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Gemini CLI could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -426,6 +432,8 @@ export class GeminiSpawnAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       sessionId,
       group: this.#groups.create(),
       proc: null,
@@ -579,7 +587,7 @@ export class GeminiSpawnAdapter {
     try {
       m = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      this.#log(`gemini: ${line.slice(0, 300)}`);
+      this.#log(`gemini: ${withoutSession(line, a.sessionId).slice(0, 300)}`);
       return;
     }
     if (m.type === 'init') {
@@ -711,20 +719,20 @@ export class GeminiSpawnAdapter {
           spent,
         );
       } else {
-        // The changed paths are the worktree's, never the model's list (plan M13.4).
-        const changed = new Set<string>();
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the attempt's own changes, never pre-existing shared-checkout dirt.
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [],
+        });
         void reports.report(
           'result',
           {
             ...ids,
             status: 'completed_claim',
             summary: final.summary.slice(0, 2000) || 'done',
-            changed_paths: [...changed].slice(0, 200),
+            changed_paths: changed.slice(0, 200),
             // What the session says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },
@@ -761,7 +769,9 @@ export class GeminiSpawnAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Gemini CLI stopped: ${why}`.slice(0, 2000),
+        // The host names the session it could not reopen: the message is stored, shown beside the
+        // tool and handed to the next agent, so the handle is taken out of it first.
+        message: `Gemini CLI stopped: ${withoutSession(why, a.sessionId)}`.slice(0, 2000),
         fatal: true,
       },
       { stop: () => stopped },

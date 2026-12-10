@@ -1,7 +1,7 @@
 /**
  * Claude Code in VS Code (plan §5.10, §7.7): preview every file `harness config claude-code`
- * would write (and whether git tracks it), apply it on confirm, show the doctor's answer, then
- * the steps in VS Code: open the folder, accept the folder-trust and MCP prompts, type
+ * would write (and whether git tracks it), apply it on confirm, say whether it is connected and
+ * what needs attention (setup-checks.ts), then the steps in VS Code: open the folder, accept the folder-trust and MCP prompts, type
  * `/friday start`.
  */
 import type { ClaudeSetupChange, ClaudeSetupPlan, ClaudeSetupResult } from '@friday/protocol';
@@ -20,44 +20,47 @@ import {
   panel,
   pathText,
   plain,
+  refusalText,
   section,
   Teardown,
 } from './common.js';
+import { doctorTone, setupChecksView } from './setup-checks.js';
 import { AGENT_KEY_RE } from './start-agent.js';
+
+export { doctorTone };
 
 export const DEFAULT_SETUP_KEY = 'dev-1';
 
 /** The confirmation's lines: tracked files are named, since they change for everyone who pulls. */
-export function applyWarning(changes: readonly ClaudeSetupChange[]): string[] {
+export function applyWarning(changes: readonly ClaudeSetupChange[], host = 'Claude Code'): string[] {
   const tracked = changes.filter((c) => c.tracked);
   const lines = [
-    `Friday writes ${changes.length === 1 ? '1 file' : `${changes.length} files`} for Claude Code in this project.`,
+    `Friday writes ${changes.length === 1 ? '1 file' : `${changes.length} files`} for ${host} in this project.`,
   ];
   if (tracked.length) {
     lines.push(`Git tracks ${tracked.length === 1 ? 'this one' : 'these'}, so the change shows in your next commit:`);
     for (const c of tracked) lines.push(`  ${visible(c.path)}`);
-  } else lines.push('None of them is tracked by git.');
+  } else lines.push('None of them is tracked by Git.');
   return lines;
 }
 
-function doctorTone(status: string): 'good' | 'warn' | 'danger' | 'muted' {
-  const s = status.toLowerCase();
-  if (s === 'ok' || s === 'pass' || s === 'passed' || s === 'good') return 'good';
-  if (s === 'warn' || s === 'warning') return 'warn';
-  if (s === 'fail' || s === 'failed' || s === 'error') return 'danger';
-  return 'muted';
+/** What happens to a file ("create", "update"), as a label: its first letter raised. */
+function actionWord(action: string): string {
+  const word = plain(action, 30) || 'change';
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-function changeView(c: ClaudeSetupChange): HTMLElement {
+/** One file of a setup plan: what happens to it, whether git tracks it, and its diff. */
+export function changeView(c: ClaudeSetupChange): HTMLElement {
   return h(
     'li',
     { class: 'pn-item pn-change' },
     h(
       'div',
       { class: 'row' },
-      badge(plain(c.action, 30) || 'change', 'info'),
+      badge(actionWord(c.action), 'info'),
       pathText(c.path, 'pn-grow'),
-      c.tracked ? badge('tracked by git', 'warn') : badge('not tracked', 'muted'),
+      c.tracked ? badge('Tracked by Git', 'warn') : badge('Not tracked', 'muted'),
     ),
     c.note ? h('div', { class: 'muted' }, plain(c.note, 600)) : null,
     c.diff ? agentText(c.diff, 'pre') : null,
@@ -74,7 +77,7 @@ export function claudeSetupModal(
   let busy = false;
 
   const key = input({ class: 'input mono', value: DEFAULT_SETUP_KEY, maxLength: 64 });
-  const keyField = field('Agent key', key, { hint: 'the agent this Claude Code session works as' });
+  const keyField = field('Agent key', key, { hint: 'The agent this Claude Code session works as.' });
   const previewBtn = button([icon('eye', 14), 'Preview'], () => void preview(), { class: 'btn' });
   const applyBtn = button([icon('check', 14), 'Apply'], () => void apply(), {
     class: 'btn btn-primary',
@@ -97,7 +100,7 @@ export function claudeSetupModal(
   function update() {
     const ok = AGENT_KEY_RE.test(agentKey());
     keyField.setError(
-      ok || !agentKey() ? null : 'use lowercase letters, digits and dashes, starting with a letter or digit',
+      ok || !agentKey() ? null : 'Use lowercase letters, digits and dashes, starting with a letter or digit.',
     );
     previewBtn.disabled = busy || !ok;
     applyBtn.disabled = busy || !ok || !plan;
@@ -113,17 +116,13 @@ export function claudeSetupModal(
     replace(
       planBox,
       p.claude_code
-        ? h(
-            'div',
-            { class: 'muted' },
-            `Claude Code ${plain(p.claude_code.version, 40)} found (${plain(p.claude_code.source, 60)}; hooks ${plain(p.claude_code.hook_level, 20)}).`,
-          )
+        ? h('div', { class: 'muted' }, `Claude Code ${plain(p.claude_code.version, 40)} found.`)
         : h(
             'div',
             { class: 'hidden-warning' },
-            'Friday did not find Claude Code on this machine; install it before the VS Code steps.',
+            'Friday didn’t find Claude Code on this computer. Install it before the VS Code steps.',
           ),
-      p.applied ? note('This setup is already applied; applying again rewrites the same files.') : null,
+      p.applied ? note('This setup is already applied. Applying again rewrites the same files.') : null,
       changes.length === 0
         ? h('div', { class: 'muted' }, 'Nothing to change.')
         : h('ul', { class: 'pn-list pn-changes-files' }, changes.map(changeView)),
@@ -138,9 +137,9 @@ export function claudeSetupModal(
     const k = agentKey();
     const r = await actWithError(
       ctx,
-      'Preview the setup',
+      'Couldn’t preview the setup',
       () => ctx.api.claudeSetupPlan(k),
-      (e) => showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`),
+      (e) => showServer(refusalText(e)),
     );
     busy = false;
     if (td.done) return;
@@ -163,9 +162,9 @@ export function claudeSetupModal(
     const k = agentKey();
     const r = await actWithError(
       ctx,
-      'Apply the setup',
+      'Couldn’t apply the setup',
       () => ctx.api.claudeSetupApply(k),
-      (e) => showServer(`${e.code ? `${e.code}: ` : ''}${plain(e.message, 1000)}`),
+      (e) => showServer(refusalText(e)),
       'Claude Code is set up',
     );
     busy = false;
@@ -175,43 +174,12 @@ export function claudeSetupModal(
   }
 
   function renderResult(r: ClaudeSetupResult) {
-    const doctor = r.doctor;
-    const checks = Array.isArray(doctor?.checks) ? doctor.checks : [];
     const root = ctx.store.select('board')?.project.root ?? '';
     replace(
       resultBox,
+      section('Connection status', setupChecksView(r.doctor, 'Claude Code')),
       section(
-        'What the doctor says',
-        doctor
-          ? h(
-              'div',
-              null,
-              doctor.level
-                ? h(
-                    'div',
-                    { class: 'row' },
-                    h('span', { class: 'field-label' }, 'Level'),
-                    badge(plain(String(doctor.level), 20), 'info'),
-                  )
-                : null,
-              h(
-                'ul',
-                { class: 'pn-list' },
-                checks.map((c) =>
-                  h(
-                    'li',
-                    { class: 'pn-item' },
-                    badge(plain(c.status, 20), doctorTone(c.status)),
-                    h('span', { class: 'mono' }, plain(c.id, 120)),
-                    c.detail ? h('span', { class: 'muted pn-grow' }, plain(c.detail, 600)) : null,
-                  ),
-                ),
-              ),
-            )
-          : h('div', { class: 'muted' }, 'The doctor gave no answer.'),
-      ),
-      section(
-        'Then, in VS Code',
+        'Next, in VS Code',
         h(
           'ol',
           { class: 'pn-steps' },
@@ -227,7 +195,14 @@ export function claudeSetupModal(
           h('li', null, 'Accept the folder-trust prompt, then the prompt that asks to use the MCP server "friday".'),
           h('li', null, 'In the Claude Code panel, type:', copyLine(ctx, '/friday start', 'start command')),
         ),
-        note(`Claude Code then works as ${visible(agentKey())}; it shows under "Connected now" in the agents drawer.`),
+        note(
+          `Claude Code then works as ${visible(agentKey())}. It appears in the Agents list as “Connected from VS Code”.`,
+        ),
+        // Its own prompts stay its own (2026-11-17): a person who expected Friday's approvals alone
+        // met a second question before every edit, and nothing here had said so.
+        note(
+          'Claude Code keeps its own permission prompts. It may still ask you before an edit or a command, in its panel, until you allow that there. Friday checks its actions either way.',
+        ),
       ),
     );
     if (r.plan) renderPlan(r.plan);
@@ -236,7 +211,7 @@ export function claudeSetupModal(
   const el = panel(
     'pn-claude-setup',
     note(
-      'Friday writes Claude Code’s project settings (its MCP server and hooks) so a session in VS Code works through Friday. Preview first: nothing changes until you apply.',
+      'Friday writes Claude Code’s project settings so that a session you open in VS Code works through Friday. It takes its tasks from Friday, and Friday monitors and checks its actions. Preview first. Nothing changes until you apply.',
     ),
     keyField.el,
     h('div', { class: 'pn-actions pn-actions-start' }, previewBtn, applyBtn),

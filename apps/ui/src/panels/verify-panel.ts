@@ -5,12 +5,13 @@
  * says how to add project checks.
  */
 import type { RunView, TaskDiff, VerificationView } from '@friday/protocol';
-import { statusLook } from '../model/status.js';
+import { CHECK_WORDS, statusLook, wordsFor } from '../model/status.js';
 import type { AppContext, Component, ModalRequest } from '../shell/context.js';
 import { openDrawer } from '../shell/context.js';
 import { append, button, h, replace } from '../ui/dom.js';
-import { duration, humanize } from '../ui/format.js';
+import { duration, humanize, withCode } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
+import { checkName, checkOutput, findingsList, ranOutOfTime, summaryIsCodes } from './check-details.js';
 import {
   agentText,
   errorOf,
@@ -25,6 +26,9 @@ import {
   Teardown,
   textarea,
 } from './common.js';
+
+/** The daemon's refusal when the folder a task worked in no longer exists (apps/daemon verify.ts). */
+export const FOLDER_GONE = /worked in is gone/;
 
 export interface ClaimCheck {
   name: string;
@@ -97,17 +101,25 @@ export function checksWording(checks: readonly { name: string; required: boolean
 } {
   if (checks.length === 0) {
     return {
-      button: "Run Friday's checks",
-      detail: "No project checks are configured: Friday's scope and credential checks will run.",
+      button: 'Run checks',
+      detail:
+        'Your project has no project checks yet. Friday runs its built-in checks: the agent changed only the files it was given and added no passwords or keys.',
       configured: false,
     };
   }
   const names = checks.map((c) => (c.required ? c.name : `${c.name} (advisory)`)).join(', ');
   return {
     button: 'Run checks',
-    detail: `Runs the project's checks (${names}), then Friday's scope and credential checks.`,
+    detail: `Runs your project checks (${names}), then Friday’s built-in checks: the agent changed only the files it was given and added no passwords or keys.`,
     configured: true,
   };
+}
+
+/** What a run of the checks ended as, for its toast: "Checks passed", "Checks failed". */
+export function checksToast(status: string): string {
+  // "Error" is a check that could not run.
+  if (status === 'BLOCKED') return 'Checks couldn’t run';
+  return `Checks ${wordsFor(CHECK_WORDS, status).toLowerCase()}`;
 }
 
 export const CHECKS_EXAMPLE = [
@@ -119,7 +131,7 @@ export const CHECKS_EXAMPLE = [
   '      args: ["test"]',
 ].join('\n');
 
-function verificationView(v: VerificationView): HTMLElement {
+function verificationView(ctx: AppContext, v: VerificationView): HTMLElement {
   const look = v.status === 'PASSED' ? 'badge-good' : v.status === 'FAILED' ? 'badge-danger' : 'badge-info';
   return h(
     'div',
@@ -127,7 +139,7 @@ function verificationView(v: VerificationView): HTMLElement {
     h(
       'div',
       { class: 'row' },
-      h('span', { class: `badge ${look}` }, humanize(v.status)),
+      h('span', { class: `badge ${look}` }, wordsFor(CHECK_WORDS, v.status)),
       h('span', null, plain(v.summary, 300)),
     ),
     v.checks.length
@@ -138,17 +150,21 @@ function verificationView(v: VerificationView): HTMLElement {
             h(
               'li',
               { class: 'pn-item' },
-              h(
-                'span',
-                {
-                  class: `badge ${c.status === 'PASSED' ? 'badge-good' : c.status === 'FAILED' ? 'badge-danger' : 'badge-muted'}`,
-                },
-                humanize(c.status),
-              ),
-              h('span', { class: 'mono' }, plain(c.name, 120)),
-              c.required ? null : h('span', { class: 'muted' }, 'advisory'),
+              ranOutOfTime(c)
+                ? h('span', { class: 'badge badge-warn' }, 'Timed out')
+                : h(
+                    'span',
+                    {
+                      class: `badge ${c.status === 'PASSED' ? 'badge-good' : c.status === 'FAILED' ? 'badge-danger' : 'badge-muted'}`,
+                    },
+                    wordsFor(CHECK_WORDS, c.status),
+                  ),
+              h('span', { class: c.origin === 'friday' ? '' : 'mono', title: plain(c.name, 120) }, checkName(c.name)),
+              c.required ? null : h('span', { class: 'muted' }, 'Advisory'),
               h('span', { class: 'muted' }, duration(c.duration_ms)),
-              c.summary ? h('span', { class: 'muted pn-grow' }, plain(c.summary, 300)) : null,
+              c.summary && !summaryIsCodes(c) ? h('span', { class: 'muted pn-grow' }, plain(c.summary, 300)) : null,
+              findingsList(c),
+              checkOutput(ctx, c.artifact_ref),
             ),
           ),
         )
@@ -188,13 +204,13 @@ export function verifyModal(
   let running = false;
   let deciding = false;
 
-  const diffBox = h('div', { class: 'pn-diffstat' }, h('div', { class: 'muted' }, 'Reading what changed…'));
+  const diffBox = h('div', { class: 'pn-diffstat' }, h('div', { class: 'muted' }, 'Loading changes…'));
   const discrepancyBox = h('div', { class: 'pn-discrepancies' });
   const resultBox = h('div', { class: 'pn-result', aria: { live: 'polite' } });
 
   // ---- the claim
   const claimSection = section(
-    'What the agent claims',
+    'Agent’s report',
     claim
       ? [
           h('p', { class: 'pn-claim-summary' }, plain(claim.summary, 2000) || 'No summary.'),
@@ -202,19 +218,19 @@ export function verifyModal(
             ? h(
                 'div',
                 null,
-                h('div', { class: 'field-label' }, 'Changed paths it lists'),
+                h('div', { class: 'field-label' }, 'Files it reports as changed'),
                 h(
                   'ul',
                   { class: 'pn-list' },
                   claim.changed_paths.map((p) => h('li', null, pathText(p))),
                 ),
               )
-            : h('div', { class: 'muted' }, 'It lists no changed paths.'),
+            : h('div', { class: 'muted' }, 'It reports no changed files.'),
           claim.checks.length
             ? h(
                 'div',
                 null,
-                h('div', { class: 'field-label' }, 'Checks it says it ran'),
+                h('div', { class: 'field-label' }, 'Checks it reports running'),
                 h(
                   'ul',
                   { class: 'pn-list' },
@@ -227,7 +243,7 @@ export function verifyModal(
                         {
                           class: `badge ${c.outcome === 'passed' ? 'badge-good' : c.outcome === 'failed' ? 'badge-danger' : 'badge-muted'}`,
                         },
-                        plain(c.outcome, 20),
+                        humanize(plain(c.outcome, 20)),
                       ),
                       h('span', null, plain(c.name, 200)),
                       c.command ? agentText(c.command, 'code') : null,
@@ -235,14 +251,14 @@ export function verifyModal(
                     ),
                   ),
                 ),
-                note('These are the agent’s words; Friday’s checks are what count.'),
+                note('This is the agent’s own report. Only the checks Friday runs count.'),
               )
             : h('div', { class: 'muted' }, 'It reports no checks.'),
           claim.risks.length
             ? h(
                 'div',
                 null,
-                h('div', { class: 'field-label' }, 'Risks it names'),
+                h('div', { class: 'field-label' }, 'Risks it reports'),
                 h(
                   'ul',
                   { class: 'pn-list' },
@@ -251,20 +267,20 @@ export function verifyModal(
               )
             : null,
         ]
-      : h('div', { class: 'muted' }, 'No completion claim is recorded for this task’s current run.'),
+      : h('div', { class: 'muted' }, 'The agent hasn’t reported finishing this attempt yet.'),
   );
 
   // ---- the diff and the discrepancies
   const diffSection = section(
-    'What changed',
+    'Changes',
     diffBox,
-    linkButton('Open the diff', () => {
+    linkButton('View diff', () => {
       // A drawer under this dialog takes no input: close first, and let the drawer come back here.
       close();
       openDrawer(ctx, {
         kind: 'diff',
         id: taskId,
-        back: { modal: { kind: 'verify', id: taskId }, label: 'Back to verification' },
+        back: { modal: { kind: 'verify', id: taskId }, label: 'Back to review' },
       });
     }),
     discrepancyBox,
@@ -272,7 +288,7 @@ export function verifyModal(
 
   function renderDiff() {
     if (diffError) {
-      replace(diffBox, h('div', { class: 'field-error' }, `Could not read the diff: ${diffError}`));
+      replace(diffBox, h('div', { class: 'field-error' }, `Couldn’t load the diff. ${diffError}`));
     } else if (diff) {
       const files = diff.files;
       const added = files.reduce((n, f) => n + (f.added ?? 0), 0);
@@ -296,7 +312,7 @@ export function verifyModal(
               h(
                 'li',
                 { class: 'pn-item' },
-                h('span', { class: 'badge badge-muted' }, f.change),
+                h('span', { class: 'badge badge-muted' }, humanize(f.change)),
                 pathText(f.path),
                 f.binary ? h('span', { class: 'muted' }, 'binary') : null,
                 f.protected ? h('span', { class: 'muted' }, 'protected') : null,
@@ -324,13 +340,13 @@ export function verifyModal(
     }
     const d = discrepancies(claim.changed_paths, changed);
     if (d.claimedUnchanged.length === 0 && d.changedUnclaimed.length === 0) {
-      replace(discrepancyBox, h('div', { class: 'muted' }, 'The claim matches what changed.'));
+      replace(discrepancyBox, h('div', { class: 'muted' }, 'The agent’s report matches the changes.'));
       return;
     }
     replace(
       discrepancyBox,
-      pathList('Claimed but unchanged', d.claimedUnchanged, 'warn'),
-      pathList('Changed but not claimed', d.changedUnclaimed, 'info'),
+      pathList('Reported as changed, but not changed', d.claimedUnchanged, 'warn'),
+      pathList('Changed, but not reported', d.changedUnclaimed, 'info'),
     );
   }
 
@@ -343,12 +359,14 @@ export function verifyModal(
   const runState = h('div', { class: 'muted', aria: { live: 'polite' } });
   const latest = board?.verifications[taskId];
 
-  const noteBox = textarea({ rows: 2, maxLength: 2000, placeholder: 'Why (kept with the result)' });
-  const passBtn = button([icon('check', 14), 'Mark passed'], () => void manual('passed'), { class: 'btn' });
-  const failBtn = button([icon('cross', 14), 'Mark failed'], () => void manual('failed'), { class: 'btn btn-danger' });
+  const noteBox = textarea({ rows: 2, maxLength: 2000, placeholder: 'Reason (saved with the result)' });
+  const passBtn = button([icon('check', 14), 'Mark as passed'], () => void manual('passed'), { class: 'btn' });
+  const failBtn = button([icon('cross', 14), 'Mark as failed'], () => void manual('failed'), {
+    class: 'btn btn-danger',
+  });
 
   const decideSection = section(
-    'Verify',
+    'Checks',
     h('p', null, wording.detail),
     h('div', { class: 'pn-actions pn-actions-start' }, runBtn, doneBtn),
     runState,
@@ -356,8 +374,8 @@ export function verifyModal(
     h(
       'div',
       { class: 'pn-manual' },
-      h('div', { class: 'field-label' }, 'Or record a result yourself'),
-      note('Mark passed and Mark failed skip every check: nothing runs.'),
+      h('div', { class: 'field-label' }, 'Or set the result yourself'),
+      note('Mark as passed and Mark as failed skip every check. Nothing runs.'),
       field('Note', noteBox).el,
       h('div', { class: 'pn-actions pn-actions-start' }, passBtn, failBtn),
     ),
@@ -365,16 +383,22 @@ export function verifyModal(
 
   const root = board?.project.root ?? '';
   const howSection = section(
-    'Adding project checks',
+    'Add project checks',
     h(
       'p',
       null,
-      'Project checks are commands Friday runs in the task’s checkout, listed under verification.checks in .friday/config.yaml, for example:',
+      'Project checks are commands Friday runs in the task’s worktree. Add them in Settings > Checks, or under verification.checks in .friday/config.yaml, for example:',
     ),
     agentText(CHECKS_EXAMPLE, 'pre'),
     h(
       'div',
       { class: 'pn-actions pn-actions-start' },
+      // Where the test, lint and build scripts Friday found in package.json are added with one
+      // click (2026-12-10): this section named the page and gave no way to it.
+      button('Open Settings > Checks', () => {
+        close();
+        openDrawer(ctx, { kind: 'settings', tab: 'checks' });
+      }),
       button(
         [icon('file', 14), 'Open config.yaml in VS Code'],
         () => ctx.platform.openInEditor(projectPath(root, '.friday/config.yaml')),
@@ -384,7 +408,7 @@ export function verifyModal(
         },
       ),
     ),
-    note('Friday reads config.yaml again when it changes: new checks judge the next verification.'),
+    note('Friday reloads config.yaml when it changes. New checks apply the next time checks run.'),
   );
 
   function updateButtons() {
@@ -395,29 +419,76 @@ export function verifyModal(
     failBtn.disabled = running || deciding || decided;
     doneBtn.hidden = !decided;
     runState.textContent = running
-      ? 'Checks are running; this can take a while. You can close this window: the result shows on the board.'
+      ? 'Checks are running. This can take a while. You can close this window, and the result will show on the Canvas.'
       : verifying
-        ? 'A verification of this task is already running.'
+        ? 'Checks are already running for this task.'
         : '';
   }
 
   function showResult(v: VerificationView | undefined | null) {
-    replace(resultBox, v ? verificationView(v) : null);
+    replace(resultBox, v ? verificationView(ctx, v) : null);
+  }
+
+  /**
+   * The task's folder was deleted: there is nothing to check, and the refusal named a terminal
+   * command. The dialog says so and makes the folder again from the task's branch (2026-11-17).
+   */
+  function showFolderGone() {
+    const again = button(
+      'Recreate worktree',
+      () => {
+        again.disabled = true;
+        void ctx
+          .act(
+            'Couldn’t recreate the worktree',
+            () => ctx.api.createWorktree(taskId),
+            'Worktree recreated. Run the checks again.',
+          )
+          .then((r) => {
+            if (td.done) return;
+            again.disabled = false;
+            if (r) replace(resultBox);
+          });
+      },
+      { class: 'btn btn-primary' },
+    );
+    replace(
+      resultBox,
+      h(
+        'div',
+        { class: 'pn-folder-gone', role: 'status' },
+        note(
+          'The task’s worktree is gone, so there’s nothing to check. What the agent committed is still on the task’s branch. Uncommitted changes are lost.',
+        ),
+        h('div', { class: 'pn-actions pn-actions-start' }, again),
+      ),
+    );
   }
 
   async function runChecks() {
     if (running) return;
     running = true;
     updateButtons();
+    let gone = false;
     const r = await ctx.act(
-      'Verify the task',
-      () => ctx.api.verify(taskId),
-      (x) => `Verification ${humanize(x?.verification?.status ?? 'recorded')}`,
+      'Couldn’t run the checks',
+      async () => {
+        try {
+          return await ctx.api.verify(taskId);
+        } catch (e) {
+          // Said in the dialog, with the way out, in place of a toast that names a command.
+          if (!FOLDER_GONE.test(errorOf(e).message)) throw e;
+          gone = true;
+          return null;
+        }
+      },
+      (x) => (x ? checksToast(x.verification?.status ?? 'PASSED') : ''),
     );
     running = false;
     if (td.done) return;
     updateButtons();
-    if (r) {
+    if (gone) showFolderGone();
+    else if (r) {
       showResult(r.verification);
       ctx.refresh();
     }
@@ -427,12 +498,12 @@ export function verifyModal(
     if (deciding) return;
     if (result === 'passed') {
       const ok = await ctx.confirm({
-        title: 'Mark the task passed?',
+        title: 'Mark as passed?',
         body: [
           'This records a pass without running any check.',
-          'Friday’s scope and credential checks are skipped too.',
+          'Friday’s built-in checks (only the files it was given changed, no passwords or keys added) are skipped too.',
         ],
-        confirmLabel: 'Mark passed',
+        confirmLabel: 'Mark as passed',
       });
       if (!ok) return;
     }
@@ -440,9 +511,9 @@ export function verifyModal(
     updateButtons();
     const noteText = noteBox.value.trim();
     const r = await ctx.act(
-      result === 'passed' ? 'Mark passed' : 'Mark failed',
+      result === 'passed' ? 'Couldn’t mark the task as passed' : 'Couldn’t mark the task as failed',
       () => ctx.api.verify(taskId, { result, ...(noteText ? { note: noteText } : {}) }),
-      result === 'passed' ? 'Marked passed (no checks ran)' : 'Marked failed',
+      result === 'passed' ? 'Marked as passed (no checks ran)' : 'Marked as failed',
     );
     deciding = false;
     if (td.done) return;
@@ -478,14 +549,14 @@ export function verifyModal(
       'div',
       { class: 'pn-head-line' },
       statusPill,
-      h('span', { class: 'pn-task-summary' }, task ? plain(task.summary, 300) : 'This task is not on the board.'),
+      h('span', { class: 'pn-task-summary' }, task ? plain(task.summary, 300) : 'This task isn’t on the Canvas.'),
     ),
     claimSection,
     diffSection,
     decideSection,
     howSection,
   );
-  if (latest) append(resultBox, h('div', { class: 'field-label' }, 'Latest verification'), verificationView(latest));
+  if (latest) append(resultBox, h('div', { class: 'field-label' }, 'Latest checks'), verificationView(ctx, latest));
   updateButtons();
   renderDiscrepancies();
 
@@ -497,13 +568,13 @@ export function verifyModal(
     } catch (e) {
       if (td.done) return;
       const err = errorOf(e);
-      diffError = `${err.code ? `${err.code} ` : ''}${plain(err.message, 300)}`;
+      diffError = withCode(plain(err.message, 300), err.code);
     }
     renderDiff();
   })();
 
   return {
-    title: 'Verify the task',
+    title: 'Review changes',
     size: 'md',
     el,
     destroy() {

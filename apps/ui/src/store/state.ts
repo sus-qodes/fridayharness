@@ -3,7 +3,7 @@
  * re-read; `activity` is what the event stream shows between snapshots; `ui` and `prefs` are local.
  */
 import type { UiSnapshot } from '@friday/protocol';
-import type { DrawerRequest, ModalRequest } from '../shell/context.js';
+import type { ConversationRequest, DrawerBack, DrawerRequest, ModalRequest } from '../shell/context.js';
 import { ObservableStore } from './store.js';
 
 export type Connection = 'starting' | 'signed-out' | 'connecting' | 'live' | 'reconnecting' | 'stopped';
@@ -43,7 +43,13 @@ export interface AgentActivity {
   /** The latest tool the agent's host asked about or finished. */
   current: ToolActivity | null;
   log: LogLine[];
-  usage: { cost_usd: number | null; input_tokens: number | null; output_tokens: number | null } | null;
+  /** The last spend the agent's host reported, with the attempt it was for (`runId`; null when the event named none). */
+  usage: {
+    cost_usd: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    runId?: string | null;
+  } | null;
   model: string | null;
 }
 
@@ -66,6 +72,12 @@ export interface ActivityState {
   lastActivityAt: number;
   /** Short-lived reactions the mascot and the sounds play (consumed by their controllers). */
   reactions: Reaction[];
+  /**
+   * Goes up by one with every event a conversation is drawn from (the dispatcher's `isChatEvent`):
+   * the Chat reads its list and the open conversation again when it moves (2026-12-05).
+   * Conversations are not part of the snapshot. Absent until the first such event.
+   */
+  chatEvents?: number;
 }
 
 export type ReactionKind =
@@ -90,12 +102,35 @@ export interface Reaction {
 
 export type { DrawerBack, DrawerKind } from '../shell/context.js';
 
-export type StudioView = 'canvas' | 'settings';
+export type StudioView = 'canvas' | 'chat' | 'settings';
+
+/** The two views the work is done in; Settings is left for one of them. */
+export type WorkView = Exclude<StudioView, 'settings'>;
 
 export interface UiState {
   activeView: StudioView;
+  /**
+   * The work view used last (2026-12-05): where leaving Settings returns to, and what a drawer
+   * opened from Settings is shown over. Absent until one was shown, which reads as the canvas.
+   */
+  workView?: WorkView;
+  /**
+   * A conversation the Chat is asked to open (`openConversation`): a link on a goal, a row of
+   * "Waiting for you". The Chat takes it and clears it.
+   */
+  conversation?: ConversationRequest | null;
   settingsTab?: string;
+  /**
+   * The dialog Settings was opened from (2026-11-18): the page offers a way back to it, as a
+   * drawer's Back button does. Cleared when Settings is left.
+   */
+  settingsBack?: DrawerBack | null;
   selectedTaskId: string | null;
+  /**
+   * A card the canvas moves to once it is on the board (2026-11-23): a goal just created. Its card
+   * could be off-screen, and for the 10 to 30 seconds of planning nothing seemed to happen.
+   */
+  revealId?: string | null;
   drawer: DrawerRequest | null;
   modal: ModalRequest | null;
   paletteOpen: boolean;

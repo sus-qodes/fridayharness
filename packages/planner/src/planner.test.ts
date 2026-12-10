@@ -3,15 +3,16 @@ import { type DelegationCandidate, delegate, scoreCandidate } from './delegate.j
 import { diffPlanVersions, type PlanVersionTask } from './diff.js';
 import { buildEscalation } from './escalate.js';
 import { budgetedCost, type PlannerCall, runPlanner } from './model.js';
+import { canRunSideBySide, sharedWith } from './parallel.js';
 import { parsePlanDraft, parseReplanDraft } from './parse.js';
 import { costOf, worstCaseCost } from './pricing.js';
-import { PROMPT_VERSIONS } from './prompts.js';
+import { agentsLine, notesBlock, PLANNER_SYSTEM, PROMPT_VERSIONS, planPrompt, replanPrompt } from './prompts.js';
 import { AnthropicPlannerModel, structuredOutputSchema, wrapProjectContext } from './providers/anthropic.js';
 import { FakePlannerModel } from './providers/fake.js';
 import { ModelError, type ModelRequest, type ModelResponse } from './providers/types.js';
-import { draftJsonSchema, type PlanDraftInput, type ReplanDraftInput } from './schemas.js';
-import { type TriggerEvent, type TriggerFacts, triggersFor } from './triggers.js';
-import type { ExistingTask } from './validate.js';
+import { draftJsonSchema, PlanDraft, type PlanDraftInput, type ReplanDraftInput } from './schemas.js';
+import { failureAction, type TriggerEvent, type TriggerFacts, triggersFor } from './triggers.js';
+import { type ExistingTask, validatePlanDraft } from './validate.js';
 
 const task = (key: string, write: string[], depends_on: string[] = [], extra: Record<string, unknown> = {}) => ({
   key,
@@ -347,6 +348,115 @@ describe('delegation', () => {
     expect(delegate({ ...backendTask, write: [] }, [agent('dev-1')], [['backend/**']]).agent_key).toBe('dev-1');
     expect(delegate(backendTask, [], []).reason).toMatch(/stays claimable/);
   });
+
+  // Agents Friday starts each work in a folder of their own, and their work is merged (2026-11-18).
+  // In the trial of that week every plan listed the project's changelog, so each task waited for
+  // every other: seven goals, and never two agents at work.
+  it('starts a task beside one that changes the same files when both have a folder of their own', () => {
+    const own = (key: string, over: Partial<DelegationCandidate> = {}) => agent(key, { own_folder: true, ...over });
+    const inOwn = { write: ['backend/**'], own_folder: true, task_id: 'task_run', agent_key: 'be-1' };
+    expect(delegate(backendTask, [own('dev-1')], [inOwn])).toMatchObject({ agent_key: 'dev-1' });
+    // An agent that works in the project folder would not have the other's changes: it is passed
+    // over, also with the higher score, and the task goes to one with a folder of its own.
+    const folder = agent('ag-1', { role: 'backend', waits_for_person: true });
+    const two = delegate(backendTask, [folder, own('dev-1')], [inOwn]);
+    expect(two.agent_key).toBe('dev-1');
+    expect(two.scores.find((x) => x.agent_key === 'ag-1')).toMatchObject({
+      eligible: false,
+      reason: expect.stringContaining('works in the project folder'),
+    });
+    // Only that agent is free: the task waits for one with a folder of its own, and says so.
+    expect(delegate(backendTask, [folder], [inOwn])).toMatchObject({
+      agent_key: null,
+      reason: expect.stringMatching(/^waits: it shares files with a task that is running/),
+    });
+    // The running task works in the project folder: nothing starts on its files, whoever is free.
+    const inFolder = { write: ['backend/**'], own_folder: false, task_id: 'task_ag', agent_key: 'ag-1' };
+    expect(delegate(backendTask, [own('dev-1')], [inFolder])).toMatchObject({
+      agent_key: null,
+      reason:
+        'waits: its write scope overlaps a task that is running in the project folder (ag-1 is changing the same files for task_ag)',
+    });
+    // Other files: nothing to wait for, wherever anybody works.
+    expect(delegate(backendTask, [folder], [{ ...inFolder, write: ['frontend/**'] }]).agent_key).toBe('ag-1');
+  });
+
+  it('gives two ready tasks to two free agents', () => {
+    // What `#delegate` does: one task after another, the agent just chosen no longer free.
+    const free = [agent('claude-1', { own_folder: true }), agent('codex-1', { own_folder: true })];
+    const first = delegate({ ...backendTask, task_id: 'task_a', write: ['a/**', 'docs/CHANGELOG.md'] }, free, []);
+    expect(first.agent_key).toBe('claude-1');
+    const second = delegate(
+      { ...backendTask, task_id: 'task_b', write: ['b/**', 'docs/CHANGELOG.md'] },
+      free.map((c) => (c.agent_key === first.agent_key ? { ...c, current_task_id: 'task_a' } : c)),
+      [{ write: ['a/**', 'docs/CHANGELOG.md'], own_folder: true, task_id: 'task_a', agent_key: 'claude-1' }],
+    );
+    expect(second.agent_key).toBe('codex-1');
+  });
+});
+
+describe('tasks that may run side by side (2026-11-18)', () => {
+  it('lets two tasks share files when each has files of its own', () => {
+    const wizard = ['web/src/features/wizard/**', 'web/src/routes/index.tsx', 'docs/CHANGELOG.md'];
+    const settings = ['web/src/features/settings/**', 'web/src/routes/index.tsx', 'docs/CHANGELOG.md'];
+    expect(canRunSideBySide(wizard, settings)).toBe(true);
+    expect(sharedWith(wizard, settings)).toEqual(['web/src/routes/index.tsx', 'docs/CHANGELOG.md']);
+    expect(canRunSideBySide(['a/**'], ['b/**'])).toBe(true);
+    // The same files, one wholly inside the other, or no scope at all: one piece of work.
+    expect(canRunSideBySide(['web/**'], ['web/**'])).toBe(false);
+    expect(canRunSideBySide(['web/**'], ['web/src/features/settings/**', 'web/src/routes/index.tsx'])).toBe(false);
+    expect(canRunSideBySide(['docs/CHANGELOG.md'], ['src/**', 'docs/CHANGELOG.md'])).toBe(false);
+    expect(canRunSideBySide(['**'], ['src/**', 'docs/**'])).toBe(false);
+    expect(canRunSideBySide([], ['src/**'])).toBe(false);
+  });
+
+  it('accepts such a plan, and still orders tasks whose work is in the same files', () => {
+    const draft = (b: string[]) =>
+      PlanDraft.parse({
+        objective: 'two screens',
+        summary: 'two screens',
+        tasks: [
+          {
+            key: 'wizard',
+            summary: 'the wizard',
+            acceptance_criteria: ['it works'],
+            scope: { write: ['web/wizard/**', 'web/routes.tsx'] },
+          },
+          { key: 'settings', summary: 'the settings', acceptance_criteria: ['it works'], scope: { write: b } },
+        ],
+      });
+    expect(validatePlanDraft(draft(['web/settings/**', 'web/routes.tsx']))).toEqual({ ok: true, errors: [] });
+    const same = validatePlanDraft(draft(['web/routes.tsx']));
+    expect(same.ok).toBe(false);
+    expect(same.errors[0]).toMatch(/can run at the same time but would change the same files/);
+    expect(same.errors[0]).toMatch(/may share a few files/);
+  });
+
+  it('tells the planner how many agents can work at once, and nothing when none is connected', () => {
+    expect(agentsLine(3)).toContain('Agents that can work at the same time now: 3');
+    expect(agentsLine(1)).toContain('One agent can work at a time now');
+    expect(agentsLine(0)).toBe('');
+    const goal = { goal_id: 'goal_1', request: 'build it', constraints: [], outcomes: [], priority: 'normal' };
+    expect(planPrompt(goal, { sideBySide: 2 })).toContain('Agents that can work at the same time now: 2');
+    expect(planPrompt(goal)).not.toContain('agent');
+    // The record of the conversation a goal came from follows the goal, as background (2026-12-05).
+    const noted = planPrompt(goal, { notes: '> How do a and b add up?', feedback: 'smaller steps' });
+    expect(noted).toContain('Goal goal_1 (priority normal):\nbuild it\n\nWhat was said before this goal');
+    expect(noted).toContain('It is background: it adds no requirement');
+    expect(noted.indexOf('> How do a and b add up?')).toBeLessThan(noted.indexOf('Feedback on earlier proposals'));
+    expect(notesBlock('  ')).toBe('');
+    expect(notesBlock(null)).toBe('');
+    expect(planPrompt(goal, { notes: null })).toBe(planPrompt(goal));
+    const revised = replanPrompt({ goal, planText: 'v1', trigger: 'a check failed', evidence: [], notes: '> earlier' });
+    expect(revised).toContain('What was said before this goal');
+    expect(revised.indexOf('> earlier')).toBeLessThan(revised.indexOf('Active plan and the state of each task'));
+    expect(replanPrompt({ goal, planText: 'v1', trigger: 'a check failed', evidence: [] })).not.toContain(
+      'What was said before this goal',
+    );
+    // The rules every planning call gets say that a shared file is no reason to chain.
+    expect(PLANNER_SYSTEM).toContain('never chain tasks only because of such files');
+    expect(PLANNER_SYSTEM).toContain('Split such a goal without being asked');
+  });
 });
 
 describe('Master Brain trigger table', () => {
@@ -373,6 +483,8 @@ describe('Master Brain trigger table', () => {
     payload: Record<string, unknown>,
     actor = { kind: 'human', id: 'local-operator' },
   ): TriggerEvent => ({ type, actor, payload });
+  /** Why a failed task of a direct request goes back to its agent (the `rework` action's reason). */
+  const DIRECT_REWORK = 'this request was started directly, so there is no plan to revise';
 
   it.each([
     [
@@ -399,6 +511,12 @@ describe('Master Brain trigger table', () => {
       ev('plan.proposed', { plan: { plan_id: 'plan_1', version: 1 } }),
       facts({ limits: { escalateAfterFailures: 2, maxReplans: 3, autoApprove: true } }),
       [{ kind: 'auto_approve', plan_id: 'plan_1', version: 1 }],
+    ],
+    [
+      'a revision waits for approval even when auto-approve is enabled',
+      ev('plan.proposed', { plan: { plan_id: 'plan_1', version: 2 } }),
+      facts({ limits: { escalateAfterFailures: 2, maxReplans: 3, autoApprove: true } }),
+      [],
     ],
     [
       'a blocked task role asks the classifier',
@@ -552,6 +670,73 @@ describe('Master Brain trigger table', () => {
       [{ kind: 'after_rejection', goal_id: 'goal_1', plan_id: 'plan_1', version: 2, note: 'too broad' }],
     ],
     ['a reservation ends', ev('task.reservation_released', { task_id: 'task_g1' }), facts(), [{ kind: 'delegate' }]],
+    [
+      'what kept a host out is lifted (a person said they signed in again)',
+      ev('readiness.invalidated', { evidence_ids: ['rdy_1'], host: 'claude-code', model: null }),
+      facts(),
+      [{ kind: 'delegate' }],
+    ],
+    [
+      // 2026-11-17: the folder's dependencies were never installed, so a failing check of the project
+      // is not the work's: a person is asked at the first failure, with the reason.
+      'plan task failed where its install failed',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ setupTrouble: (id) => (id === 'task_g1' ? 'npm exited with 1' : null) }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'setup_failed',
+          detail: 'npm exited with 1',
+        },
+      ],
+    ],
+    [
+      'the failed install comes before the failure count, the revision limit and a missing planner',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({
+        setupTrouble: () => 'the install is not trusted on this machine',
+        failuresOf: () => 9,
+        replansOf: () => 9,
+        planner: { available: false, reason: 'no key is stored' },
+      }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'setup_failed',
+          detail: 'the install is not trusted on this machine',
+        },
+      ],
+    ],
+    [
+      // The project's checks could not start on this computer: nothing was judged, so no agent is
+      // sent back and no plan revised; a person is asked at once.
+      'plan task failed where its checks could not be started',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({
+        checkTrouble: (id) => (id === 'task_g1' ? 'the check "tests" could not start: spawn pnpm ENOENT' : null),
+        failuresOf: () => 9,
+        planner: { available: false, reason: 'no key is stored' },
+      }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'check_not_run',
+          detail: 'the check "tests" could not start: spawn pnpm ENOENT',
+        },
+      ],
+    ],
+    [
+      'a failure with the install in order takes the usual course',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ setupTrouble: () => null }),
+      [{ kind: 'replan', goal_id: 'goal_1', task_id: 'task_g1', reason: 'verification failed' }],
+    ],
     ['human answers an agent', ev('escalation.answered', { escalation_id: 'esc_agent' }), facts(), []],
     [
       'Friday closes a question its task made moot',
@@ -565,9 +750,142 @@ describe('Master Brain trigger table', () => {
       facts(),
       [],
     ],
+    // A request started directly (Ask, Do) has no plan of the planner's: nothing below reaches the
+    // model, with a planner ready (the default of `facts`) as without one.
+    [
+      'a failed task of a direct request goes back to its agent, never to the planner',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: (id) => id === 'goal_1' }),
+      [{ kind: 'rework', goal_id: 'goal_1', task_id: 'task_g1', reason: DIRECT_REWORK }],
+    ],
+    [
+      'a direct request has no revisions to count: the revision limit does not stop its rework',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, replansOf: () => 9 }),
+      [{ kind: 'rework', goal_id: 'goal_1', task_id: 'task_g1', reason: DIRECT_REWORK }],
+    ],
+    [
+      'a failed task of a direct request goes back to its agent without a planner too',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, planner: { available: false, reason: 'no key' } }),
+      [{ kind: 'rework', goal_id: 'goal_1', task_id: 'task_g1', reason: DIRECT_REWORK }],
+    ],
+    [
+      'a direct task that failed again is for a person to decide, as any task',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, failuresOf: () => 2 }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'repeated_verification_failures',
+          detail: 'task_g1 failed verification 2 times',
+        },
+      ],
+    ],
+    [
+      'a direct task whose install failed asks a person, as any task',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: () => true, setupTrouble: () => 'npm exited with 1' }),
+      [
+        {
+          kind: 'escalate',
+          goal_id: 'goal_1',
+          task_id: 'task_g1',
+          reason: 'setup_failed',
+          detail: 'npm exited with 1',
+        },
+      ],
+    ],
+    [
+      'a failed task of a planned goal beside a direct one is still revised',
+      ev('task.failed', { task_id: 'task_g1' }),
+      facts({ direct: (id) => id === 'goal_other' }),
+      [{ kind: 'replan', goal_id: 'goal_1', task_id: 'task_g1', reason: 'verification failed' }],
+    ],
+    [
+      'human cancels the task of a direct request: the goal is looked at, nothing is planned',
+      ev('task.cancelled', { task_id: 'task_g2' }),
+      facts({ direct: () => true }),
+      [{ kind: 'check_goal', goal_id: 'goal_1' }],
+    ],
+    [
+      'human answers the brain about a direct request: the answer is on record, nothing is planned',
+      ev('escalation.answered', { escalation_id: 'esc_brain' }),
+      facts({ direct: () => true }),
+      [],
+    ],
+    [
+      'human answers a forced question about a direct request: nothing is planned either',
+      ev('escalation.answered', { escalation_id: 'esc_question' }),
+      facts({ direct: () => true }),
+      [],
+    ],
+    [
+      'a blocked role of a direct task waits for a person: no classifier call',
+      ev('task.role_resolved', { task_id: 'task_g1', decision: { status: 'blocked', decision_id: 'rdec_1' } }),
+      facts({ direct: () => true }),
+      [],
+    ],
+    [
+      'a direct task completed',
+      ev('task.completed', { task_id: 'task_g1' }),
+      facts({ direct: () => true }),
+      [
+        { kind: 'ready_dependents', task_id: 'task_g1' },
+        { kind: 'check_goal', goal_id: 'goal_1' },
+        { kind: 'delegate' },
+      ],
+    ],
     ['unrelated event', ev('policy.evaluated', {}), facts(), []],
   ])('%s', (_name, event, f, expected) => {
     expect(triggersFor(event, f)).toEqual(expected);
+  });
+
+  it('never answers a direct request with an action that calls the model, whatever the event', () => {
+    // The whole table, for a goal started directly with a planner ready: no plan, no revision, no
+    // role classification (the three actions that become model jobs).
+    const direct = facts({ direct: () => true });
+    const events = [
+      ev('goal.created', { goal: { goal_id: 'goal_1' }, plan_requested: false }),
+      ev('task.role_resolved', { task_id: 'task_g1', decision: { status: 'blocked', decision_id: 'rdec_1' } }),
+      ev('task.role_resolved', {
+        task_id: 'task_g1',
+        decision: { status: 'blocked', decision_id: 'rdec_1' },
+        reclassify: true,
+      }),
+      ev('plan.proposed', { plan: { plan_id: 'plan_1', version: 1 } }),
+      ev('plan.approved', {}),
+      ev('plan.rejected', { plan_id: 'plan_1', version: 2, note: 'no' }),
+      ev('task.completed', { task_id: 'task_g1' }),
+      ev('task.failed', { task_id: 'task_g1' }),
+      ev('task.cancelled', { task_id: 'task_g1' }),
+      ev('escalation.answered', { escalation_id: 'esc_brain' }),
+      ev('escalation.answered', { escalation_id: 'esc_question' }),
+      ev('integration.completed', { integration: { task_id: 'task_g1', goal_id: 'goal_1' } }),
+    ];
+    const kinds = events.flatMap((e) => triggersFor(e, direct)).map((a) => a.kind);
+    expect(kinds).not.toContain('plan');
+    expect(kinds).not.toContain('replan');
+    expect(kinds).not.toContain('classify_role');
+    // And the same events of a planned goal do reach the planner: the rule is the goal's, not the table's.
+    const planned = events.flatMap((e) => triggersFor(e, facts())).map((a) => a.kind);
+    expect(planned).toEqual(expect.arrayContaining(['replan', 'classify_role']));
+  });
+
+  it('decides a direct failure the same way when the job runs as when the event arrived', () => {
+    const direct = facts({ direct: () => true });
+    expect(failureAction('task_g1', 'goal_1', direct)).toEqual({
+      kind: 'rework',
+      goal_id: 'goal_1',
+      task_id: 'task_g1',
+      reason: DIRECT_REWORK,
+    });
+    expect(failureAction('task_g1', 'goal_1', { ...direct, failuresOf: () => 2 }).kind).toBe('escalate');
+    // A goal the fact does not know (an older caller without it) is a planned one.
+    const { direct: _unset, ...without } = direct;
+    expect(failureAction('task_g1', 'goal_1', without).kind).toBe('replan');
   });
 });
 
@@ -752,6 +1070,66 @@ describe('runPlanner', () => {
     expect(unpriced).toMatchObject({ ok: false, reason: 'budget' });
     if (!unpriced.ok) expect(unpriced.message).toMatch(/no price is known for model claude-future-9/);
     expect(called).toBe(0);
+  });
+
+  /**
+   * A planner whose price Friday does not know (2026-11-23: Codex, a service reached with the
+   * person's own key) is held to requests a day. Its cost is recorded as not known, never as 0.
+   */
+  it('holds a planner without a known price to a number of requests a day, and never calls its cost 0', async () => {
+    const answers: unknown[] = [];
+    const codex = {
+      provider: 'codex',
+      remote: true,
+      unpriced: true,
+      complete: async (r: ModelRequest): Promise<ModelResponse> => {
+        const output = answers.shift() ?? STRIPE_PLAN;
+        return {
+          output,
+          model: r.model,
+          usage: { input_tokens: 4000, output_tokens: 600, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          stop_reason: 'stop',
+          request_id: null,
+        };
+      },
+    };
+    const allowed = { ...policy, allowRemote: true };
+    const go = (p: typeof allowed & { dailyCalls?: number; callsToday?: number }) =>
+      runPlanner(codex, request({ model: 'auto' }), parsePlanDraft, p, { promptVersion: 'plan-1' });
+
+    // Consent is asked as of every remote planner.
+    expect(await go({ ...policy, allowRemote: false })).toMatchObject({ ok: false, reason: 'refused' });
+    // Within the day's requests: planned, the tokens recorded, the cost not known.
+    const ok = await go({ ...allowed, dailyCalls: 3, callsToday: 2 });
+    expect(ok.ok).toBe(true);
+    expect(ok.calls[0]).toMatchObject({ status: 'ok', cost_usd: null, cost_estimate_usd: null });
+    expect(ok.calls[0]?.usage.input_tokens).toBe(4000);
+    // The day's requests are used up: refused before anything is sent.
+    const full = await go({ ...allowed, dailyCalls: 3, callsToday: 3 });
+    expect(full).toMatchObject({ ok: false, reason: 'budget' });
+    if (!full.ok)
+      expect(full.message).toBe(
+        "today's limit of 3 requests to the planner is reached (3 made); it starts again tomorrow",
+      );
+    expect(full.calls).toMatchObject([{ status: 'refused', error_code: 'budget' }]);
+    // A repair attempt is a request too: the last one of the day is not followed by another.
+    answers.push({ ...STRIPE_PLAN, tasks: [task('a', ['x/**'], ['missing'])] });
+    const noRepair = await go({ ...allowed, dailyCalls: 3, callsToday: 2 });
+    expect(noRepair).toMatchObject({ ok: false, reason: 'budget' });
+    expect(noRepair.calls.map((c) => c.status)).toEqual(['invalid', 'refused']);
+    // Nobody set a number: 50 a day.
+    expect((await go({ ...allowed, callsToday: 49 })).ok).toBe(true);
+    expect(await go({ ...allowed, callsToday: 50 })).toMatchObject({ ok: false, reason: 'budget' });
+    // A model Friday does know the price of is held to dollars, whoever serves it.
+    const priced = await runPlanner(
+      codex,
+      request({ model: 'claude-opus-5-5' }),
+      parsePlanDraft,
+      { ...allowed, spentTodayUsd: 5, callsToday: 0, dailyCalls: 3 },
+      { promptVersion: 'plan-1' },
+    );
+    expect(priced).toMatchObject({ ok: false, reason: 'budget' });
+    if (!priced.ok) expect(priced.message).toContain("today's model budget of $5.00");
   });
 
   /** A remote stand-in model whose answers the test scripts. */

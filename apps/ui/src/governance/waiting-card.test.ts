@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeApproval, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeApproval, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { ATTACHED_HINT, waitingCard } from './waiting-card.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -69,11 +69,27 @@ describe('waiting card (plan §7.5, FD-22)', () => {
     expect(note).toContain('⟨U+200B⟩');
     expect(note).toContain('n'.repeat(5000));
     expect(card.el.querySelector('.gv-waiting-note .hidden-warning')).not.toBeNull();
-    expect(card.el.textContent).toContain('codex-1');
-    expect(card.el.textContent).toContain('An agent waits for you');
+    expect(card.el.textContent).toContain('Codex');
+    expect(card.el.textContent).toContain('An agent needs your input');
     // Every box an answer is typed into says who reads it (review §4).
     const box = card.el.querySelector('textarea') as HTMLTextAreaElement;
-    expect(card.el.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Reply to codex-1');
+    expect(card.el.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Reply to Codex');
+    card.destroy();
+  });
+
+  it('names the agent by its product when the board knows its session', () => {
+    const task = waiting({ agent_key: 'claude-1' });
+    ctx = makeContext({
+      snapshot: makeSnapshot({ tasks: [task], agents: [makeAgent()], harnesses: [makeHarness()] }),
+    });
+    const card = waitingCard(ctx, task);
+    document.body.appendChild(card.el);
+    vi.advanceTimersByTime(0);
+    const who = card.el.querySelector('.gv-from strong') as HTMLElement;
+    expect(who.textContent).toBe('Claude Code');
+    expect(who.classList.contains('mono')).toBe(false);
+    const box = card.el.querySelector('textarea') as HTMLTextAreaElement;
+    expect(card.el.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Reply to Claude Code');
     card.destroy();
   });
 
@@ -83,7 +99,7 @@ describe('waiting card (plan §7.5, FD-22)', () => {
     buttonNamed(card.el, 'Answer and continue').click();
     await flush();
     expect(ctx.transport.calls).toHaveLength(0);
-    expect(card.el.textContent).toContain('Write the answer first.');
+    expect(card.el.textContent).toContain('Write an answer first.');
     (card.el.querySelector('textarea') as HTMLTextAreaElement).value = 'Basic and Pro';
     buttonNamed(card.el, 'Answer and continue').click();
     await flush();
@@ -110,7 +126,7 @@ describe('waiting card (plan §7.5, FD-22)', () => {
     await flush();
     const box = card.el.querySelector('.gv-continue-reason') as HTMLElement;
     expect(box.hidden).toBe(false);
-    expect(box.textContent).toContain('its session runs in an editor');
+    expect(box.textContent).toContain('Friday couldn’t continue the agent (its session runs in an editor');
     expect(box.textContent).toContain(ATTACHED_HINT);
     expect(box.querySelector('img')).toBeNull();
     card.destroy();
@@ -128,14 +144,14 @@ describe('waiting card (plan §7.5, FD-22)', () => {
     const card = mount();
     arm(card.el);
     ctx.confirmAnswer = false;
-    buttonNamed(card.el, 'Release').click();
+    buttonNamed(card.el, 'Unassign').click();
     await flush();
     buttonNamed(card.el, 'Cancel task').click();
     await flush();
     expect(ctx.confirms).toHaveLength(2);
     expect(ctx.transport.calls).toHaveLength(0);
     ctx.confirmAnswer = true;
-    buttonNamed(card.el, 'Release').click();
+    buttonNamed(card.el, 'Unassign').click();
     await flush();
     buttonNamed(card.el, 'Cancel task').click();
     await flush();
@@ -145,8 +161,8 @@ describe('waiting card (plan §7.5, FD-22)', () => {
 
   it('a task waiting for an approval points to the approval', () => {
     const card = mount(waiting({ waiting_reason: 'human_approval' }), {}, [makeApproval({ task_id: TASK })]);
-    expect(card.el.textContent).toContain('An agent waits for an approval');
-    expect(card.el.textContent).toContain('Its approval request waits in the list');
+    expect(card.el.textContent).toContain('An agent is waiting for an approval');
+    expect(card.el.textContent).toContain('Its approval request is in the Needs input list.');
     card.destroy();
   });
 });

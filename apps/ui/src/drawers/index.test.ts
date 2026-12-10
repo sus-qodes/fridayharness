@@ -10,12 +10,19 @@ import { registerDrawers } from './index.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 describe('registerDrawers', () => {
-  it('registers the five drawers, each returning content, a title and destroy', () => {
+  it('registers the drawers, each returning content, a title and destroy', () => {
     vi.useFakeTimers();
     try {
       const ctx = makeContext({ snapshot: makeScenario() });
       registerDrawers(ctx);
-      const kinds = ['inspector', 'diff', 'graph', 'memory', 'terminal'] as const satisfies readonly DrawerKind[];
+      const kinds = [
+        'inspector',
+        'diff',
+        'graph',
+        'memory',
+        'terminal',
+        'project-setup',
+      ] as const satisfies readonly DrawerKind[];
       expect([...ctx.registry.drawers.keys()].sort()).toEqual([...kinds].sort());
       const requests = {
         inspector: { kind: 'inspector', id: 'task_00000000000000000000api001' },
@@ -23,6 +30,7 @@ describe('registerDrawers', () => {
         graph: { kind: 'graph', path: 'backend/src/a.ts' },
         memory: { kind: 'memory' },
         terminal: { kind: 'terminal', id: 'claude-1' },
+        'project-setup': { kind: 'project-setup' },
       } as const;
       for (const kind of kinds) {
         const factory = ctx.registry.drawers.get(kind);
@@ -80,7 +88,7 @@ describe('the drawer sources', () => {
     const css = readFileSync(path.join(HERE, '..', 'styles', 'drawers.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const classes = [...css.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1] as string);
     // Shared classes appear only as descendants of a drawer's own class (`.dr-scope .pill`).
-    const shared = new Set(['input', 'select', 'pill', 'section-title']);
+    const shared = new Set(['btn', 'input', 'select', 'pill', 'section-title']);
     expect(classes.filter((c) => !c.startsWith('dr-') && !shared.has(c))).toEqual([]);
     expect(css).not.toMatch(/!important/);
   });

@@ -2,8 +2,11 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AttemptStops,
+  answerOf,
   classifyHostFailure,
+  continuesAsFollowUp,
   FINAL_SCHEMA,
+  followUpMessage,
   type GenericHarnessClient,
   type HarnessDescriptor,
   type KeptEvent,
@@ -12,9 +15,10 @@ import {
   relayedMessage,
   SpawnLink,
   STRICT_FINAL_SCHEMA,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline, GitRoot } from '@friday/git';
 import {
   callTool,
   type FridayTool,
@@ -40,6 +44,9 @@ export const routedModelName = (reported: string, routed: string | null | undefi
 /** The sandbox Codex applies to the commands it runs (`thread/start`'s `sandbox`). */
 export type CodexSandbox = 'read-only' | 'workspace-write' | 'danger-full-access';
 
+/** The time limit of one attempt by default: 45 minutes of work (2026-12-03, as for Antigravity). */
+export const DEFAULT_TIME_LIMIT_MIN = 45;
+
 export interface CodexAdapterOptions {
   /** The project's daemon, with the bootstrap token (as Friday's MCP server attaches). */
   bootstrap: DaemonClient;
@@ -54,6 +61,13 @@ export interface CodexAdapterOptions {
   sandbox: CodexSandbox;
   /** Reasoning effort for turns; the host's default otherwise. */
   effort?: string;
+  /**
+   * Minutes of work one attempt may take, counted while the computer is awake (2026-12-03; 45 by
+   * default, as for Antigravity): a try that hangs no longer runs until someone stops it.
+   */
+  timeLimitMinutes?: number;
+  /** How often the time limit is looked at (tests). */
+  tickMs?: number;
   /** The service tier of its threads (`default` is standard speed); the user's own setting otherwise. */
   serviceTier?: string;
   /**
@@ -111,10 +125,18 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   group: ProcessGroup;
   proc: InteractiveProcess;
   rpc: JsonRpcLines;
   threadId: string | null;
+  /**
+   * Every thread id the attempt has had: the one it was asked to reopen and the one it runs in.
+   * Each reopens an agent's whole conversation, so each is taken out of the host's words before
+   * they leave here.
+   */
+  handles: Set<string>;
   turnId: string | null;
   /** fileChange items announced so far: their paths, as Friday judges them. */
   fileItems: Map<string, string[]>;
@@ -137,6 +159,9 @@ interface Attempt {
   tools: FridayTool[];
   stopping: boolean;
   done: boolean;
+  /** Work time so far, counted while the computer is awake, and its clock. */
+  awakeMs: number;
+  timer: NodeJS.Timeout | null;
 }
 
 /** What `thread/start` and `thread/resume` answer (0.162.1). */
@@ -178,6 +203,8 @@ export function codexHostUsage(
     output_tokens: num(t.outputTokens),
     cache_read_input_tokens: num(t.cachedInputTokens),
     cache_creation_input_tokens: num(t.cacheWriteInputTokens),
+    // `inputTokens` is the whole prompt: `allTokens` must not add the cache to it again.
+    input_includes_cache: true,
     turns,
     model,
   };
@@ -262,6 +289,7 @@ export class CodexAdapter {
         context_request: true,
         reconnect: true,
         model_control: 'set',
+        effort_control: 'task',
         approval_policy: 'untrusted',
         approvals_reviewer: 'user',
         sandbox: o.sandbox,
@@ -284,6 +312,14 @@ export class CodexAdapter {
 
   #log(msg: string): void {
     this.opts.log?.(msg);
+  }
+
+  /**
+   * The host's own words, fit to leave this adapter (a log line, a report Friday stores): the ids
+   * of the attempt's thread are taken out, with any other handle the words could name.
+   */
+  #said(a: Attempt | undefined, text: string, ...handles: (string | null | undefined)[]): string {
+    return withoutSession(text, ...(a?.handles ?? []), ...handles);
   }
 
   /** Registers, keeps the lease, and serves Friday's instructions until stopped. */
@@ -337,9 +373,13 @@ export class CodexAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // The host names the thread it could not reopen (`thread/resume` of a run that goes on
+        // after a restart): the run's decline reason is shown on the board, so the handle is taken
+        // out of it and of the log line.
+        const said = this.#said(this.#attempts.get(p.run_id), (e as Error).message, p.session_ref, p.continue_session);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Codex could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Codex could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -358,9 +398,12 @@ export class CodexAdapter {
   ): Promise<{ threadId: string; go: () => void }> {
     await this.#end(p.run_id);
     // `resume`: the same run after a restart or a human's decision; `continue`: a rework in the
-    // thread of the attempt that failed (plan M13.2); `start`: a new thread.
+    // thread of the attempt that failed (plan M13.2), or a follow-up in the thread that answered
+    // the conversation before (2026-12-05); `start`: a new thread.
     const ref = how === 'resume' ? p.session_ref : how === 'continue' ? p.continue_session : null;
     let mode: 'start' | 'resume' | 'continue' = ref ? how : 'start';
+    // A follow-up is another task than the one the thread worked on.
+    const followUp = mode === 'continue' && continuesAsFollowUp(p);
     // Friday's tools for this attempt, which this adapter runs for the thread (plan M13.5).
     const tools = await spawnedAgentToolsFor({
       client: () => this.client,
@@ -386,6 +429,8 @@ export class CodexAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       group,
       proc,
       rpc: new JsonRpcLines(
@@ -396,10 +441,11 @@ export class CodexAdapter {
         {
           onNotification: (method, params) => this.#notified(a, method, params),
           onRequest: (method, params) => this.#asked(a, method, params),
-          onUnparsable: (line) => this.#log(`codex: ${line.slice(0, 300)}`),
+          onUnparsable: (line) => this.#log(`codex: ${this.#said(a, line).slice(0, 300)}`),
         },
       ),
       threadId: null,
+      handles: new Set(ref ? [ref] : []),
       turnId: null,
       fileItems: new Map(),
       asked: new Set(),
@@ -412,9 +458,12 @@ export class CodexAdapter {
       tools,
       stopping: false,
       done: false,
+      awakeMs: 0,
+      timer: null,
     };
     rpc = a.rpc;
     this.#attempts.set(p.run_id, a);
+    this.#tick(a);
     void proc.exited.then((o) => {
       a.rpc.close(`it exited (${o.exit_code ?? o.signal ?? o.spawn_error ?? 'unknown'})`);
       if (!a.done && !a.stopping) void this.#lost(a, o.stderr || o.spawn_error || 'the host exited');
@@ -426,9 +475,12 @@ export class CodexAdapter {
       capabilities: { experimentalApi: true },
     });
     a.rpc.notify('initialized');
-    // A continued thread keeps the instructions it started with, unchanged, so the host's prompt
-    // cache still holds its conversation (plan M13.2); a new one gets the attempt's packet.
-    let instructions = (mode === 'continue' && ref && this.#kept.get(ref)) || (await this.#instructions(p, tools));
+    // A thread continued for a rework keeps the instructions it started with, unchanged, so the
+    // host's prompt cache still holds its conversation (plan M13.2); a new one gets the attempt's
+    // packet, and so does one continued for a follow-up: what it kept is the contract, the scope
+    // and the task id of the task before.
+    let instructions =
+      (mode === 'continue' && !followUp && ref && this.#kept.get(ref)) || (await this.#instructions(p, tools));
     const host = await this.#hostConfig(a);
     const settings = () => ({
       cwd: p.working_directory,
@@ -467,7 +519,9 @@ export class CodexAdapter {
         if (mode !== 'continue') throw e;
         // The host could not resume the thread: the rework starts in a new one with its packet and
         // the handoff summary, as any other rework starts (plan M13.2).
-        this.#log(`${a.taskId}: the thread could not be continued (${(e as Error).message}); starting a new one`);
+        // The host names the thread it refuses: its handle stays out of the log.
+        const said = this.#said(a, (e as Error).message);
+        this.#log(`${a.taskId}: the thread could not be continued (${said}); starting a new one`);
         mode = 'start';
         instructions = await this.#instructions(p, tools);
         opened = await startThread();
@@ -477,6 +531,7 @@ export class CodexAdapter {
     const threadId = str(opened.thread?.id);
     if (!threadId) throw new Error('the host returned no thread');
     a.threadId = threadId;
+    a.handles.add(threadId);
     this.#keep(threadId, instructions);
     const reported = str(opened.model);
     a.model = reported ? routedModelName(reported, p.model) : null;
@@ -485,12 +540,12 @@ export class CodexAdapter {
     if (opened.multiAgentMode !== undefined && opened.multiAgentMode !== 'explicitRequestOnly') {
       await this.#event(a, 'host.multi_agent', { mode: opened.multiAgentMode });
     }
-    const why = mode;
+    const why = mode === 'continue' && followUp ? 'follow-up' : mode;
     const go = () => {
       if (a.done || a.stopping) return;
       // The turn runs on; its end is the run's result.
       void this.#turn(a, p, why).catch((e: Error) => {
-        this.#log(`the turn of ${a.taskId} could not start: ${e.message}`);
+        this.#log(`the turn of ${a.taskId} could not start: ${this.#said(a, e.message)}`);
         if (!a.stopping) void this.#lost(a, e.message);
       });
       void this.#relay(a);
@@ -569,7 +624,7 @@ export class CodexAdapter {
       approval_policy: opened.approvalPolicy ?? null,
       approvals_reviewer: opened.approvalsReviewer ?? null,
       service_tier: opened.serviceTier ?? null,
-      reasoning_effort: this.opts.effort ?? opened.reasoningEffort ?? null,
+      reasoning_effort: opened.reasoningEffort ?? null,
       instruction_sources: Array.isArray(opened.instructionSources) ? opened.instructionSources.length : null,
       mcp_servers_disabled: disabled,
       repository_config: 'untrusted',
@@ -589,26 +644,30 @@ export class CodexAdapter {
     return { text: `${codexRules(tools)}\n\n${packet}`, contract: holdsContract(packet) };
   }
 
-  async #turn(a: Attempt, p: TaskStartParams, why: 'start' | 'resume' | 'continue'): Promise<void> {
+  async #turn(a: Attempt, p: TaskStartParams, why: 'start' | 'resume' | 'continue' | 'follow-up'): Promise<void> {
     const text =
-      why === 'continue'
-        ? // A rework continues the thread that did the work: why its claim was refused (plan M13.2).
-          (p.note ??
-          "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
-        : why === 'resume'
-          ? // A human's decision says why the run continues (plan M9 §5.6); otherwise it restarted.
-            (p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.')
-          : // The thread's instructions carry the contract: the message does not repeat it (plan M10b.2).
-            firstTaskMessage(p, a.contractInInstructions);
+      why === 'follow-up'
+        ? // A follow-up continues the thread that answered before: the new task's own instruction.
+          followUpMessage(p)
+        : why === 'continue'
+          ? // A rework continues the thread that did the work: why its claim was refused (plan M13.2).
+            (p.note ??
+            "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
+          : why === 'resume'
+            ? // A human's decision says why the run continues (plan M9 §5.6); otherwise it restarted.
+              (p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.')
+            : // The thread's instructions carry the contract: the message does not repeat it (plan M10b.2).
+              firstTaskMessage(p, a.contractInInstructions);
     // The turn counts from the moment the host is asked for it: a turn that ends at once (a failed
     // one) is heard before the answer to this request is handled, and its usage record counts it.
     a.turns += 1;
+    const effort = p.effort ?? this.opts.effort;
     const started = await a.rpc
       .request<{ turn?: { id?: string } }>('turn/start', {
         threadId: a.threadId,
         input: [{ type: 'text', text, text_elements: [] }],
         ...(p.model ? { model: codexModelName(p.model) } : {}),
-        ...(this.opts.effort ? { effort: this.opts.effort } : {}),
+        ...(effort ? { effort } : {}),
         // Codex's structured output is strict: every field required (plan M13.4).
         outputSchema: STRICT_FINAL_SCHEMA,
       })
@@ -618,6 +677,7 @@ export class CodexAdapter {
         throw e;
       });
     a.turnId = str(started.turn?.id) ?? null;
+    if (effort) void this.#event(a, 'host.effort', { requested: effort, accepted: true });
   }
 
   /** Messages for this agent reach the running turn as peer input (ADR-0032 §8). */
@@ -772,7 +832,20 @@ export class CodexAdapter {
     const spent = { ...this.#spent(a), stop: () => stopped };
     if (turn.status === 'completed') {
       const final = parseFinal(a.lastMessage);
-      if (final.status === 'blocked') {
+      // A turn that answered nothing claims nothing: it is said to a person, never taken as "done".
+      if (!String(a.lastMessage ?? '').trim()) {
+        void reports.report(
+          'result',
+          {
+            ...ids,
+            status: 'blocked',
+            summary: 'ended without an answer',
+            blocked_reason:
+              'It ended its turn without doing or saying anything, so nothing is claimed as done. Continue it, or give the task to another agent.',
+          },
+          spent,
+        );
+      } else if (final.status === 'blocked') {
         void reports.report(
           'result',
           {
@@ -784,20 +857,22 @@ export class CodexAdapter {
           spent,
         );
       } else {
-        // The changed paths are the thread's file changes and the worktree's, never the model's list (plan M13.4).
-        const changed = new Set(a.changed);
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the thread's file changes plus attempt-local checkout changes (never pre-existing dirt).
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [...a.changed],
+        });
         void reports.report(
           'result',
           {
             ...ids,
             status: 'completed_claim',
             summary: final.summary.slice(0, 2000) || 'done',
-            changed_paths: [...changed].slice(0, 200),
+            // A question's answer, when the thread gave one (Friday keeps it only for a question).
+            ...answerOf(final, ''),
+            changed_paths: changed.slice(0, 200),
             // What the thread says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },
@@ -813,7 +888,7 @@ export class CodexAdapter {
         'error',
         {
           ...ids,
-          message: message.slice(0, 2000),
+          message: this.#said(a, message).slice(0, 2000),
           // The attempt is over (its host ends below): Friday's recovery decides what follows.
           fatal: true,
           ...(failure ? { failure } : {}),
@@ -844,11 +919,49 @@ export class CodexAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Codex stopped: ${why}`.slice(0, 2000),
+        // The host names the thread it lost: the message is stored, shown beside the tool and
+        // handed to the next agent, so the handle is taken out of it first.
+        message: `Codex stopped: ${this.#said(a, why)}`.slice(0, 2000),
         fatal: true,
         ...(failure ? { failure } : {}),
       },
       // Once a turn ran, what the host had counted by the time it stopped was spent all the same.
+      { ...(a.turns > 0 ? this.#spent(a) : {}), stop: () => stopped },
+    );
+    await stopped.catch((e: Error) => this.#log(`worker cleanup failed: ${e.message}`));
+  }
+
+  /**
+   * The attempt's time limit, counted while the computer is awake: each look adds the time since the
+   * last one, but never more than two looks' worth, so a night asleep is not hours of work.
+   */
+  #tick(a: Attempt): void {
+    const every = this.opts.tickMs ?? 5000;
+    const limit = (this.opts.timeLimitMinutes ?? DEFAULT_TIME_LIMIT_MIN) * 60_000;
+    let last = Date.now();
+    a.timer = setInterval(() => {
+      const now = Date.now();
+      a.awakeMs += Math.min(Math.max(0, now - last), every * 2);
+      last = now;
+      if (a.awakeMs >= limit && !a.done && !a.stopping) void this.#outOfTime(a, limit);
+    }, every);
+    a.timer.unref?.();
+  }
+
+  /** The try ran out of time: the work's own trouble, never Codex's, so Codex is not benched for it. */
+  async #outOfTime(a: Attempt, limitMs: number): Promise<void> {
+    if (a.done || a.stopping) return;
+    a.done = true;
+    const minutes = Math.round(limitMs / 60_000);
+    const stopped = this.#end(a.runId, true);
+    void this.#link.reports.report(
+      'error',
+      {
+        task_id: a.taskId,
+        run_id: a.runId,
+        message: `Codex stopped: it ran out of time: ${minutes} minute${minutes === 1 ? '' : 's'} of work without finishing (the agent’s time limit per attempt)`,
+        fatal: true,
+      },
       { ...(a.turns > 0 ? this.#spent(a) : {}), stop: () => stopped },
     );
     await stopped.catch((e: Error) => this.#log(`worker cleanup failed: ${e.message}`));
@@ -867,6 +980,7 @@ export class CodexAdapter {
       const a = this.#attempts.get(runId);
       if (!a) return;
       a.stopping = true;
+      if (a.timer) clearInterval(a.timer);
       if (cancelled && a.threadId && a.turnId) {
         // A courtesy only: the group ends the work whatever the host does with it (M3.5).
         await a.rpc.request('turn/interrupt', { threadId: a.threadId, turnId: a.turnId }, 1000).catch(() => undefined);

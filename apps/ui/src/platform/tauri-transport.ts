@@ -38,8 +38,9 @@ export function isTauri(): boolean {
 
 /**
  * The routes the shell sends only through `confirm_and_send` (mirror of `Owner::Confirm` in
- * routes.rs): approving, trusting policy, halting, cancelling a task or a goal, stopping Friday,
- * starting an agent.
+ * routes.rs): approving, trusting policy, halting, cancelling a task or a goal, stopping a turn of
+ * a conversation (which cancels its task), merging a goal, pushing the folder's branch, stopping
+ * Friday, starting an agent or changing one.
  */
 export const DESKTOP_CONFIRMED: readonly { method: 'POST'; path: RegExp }[] = [
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/approvals\/[^/?]+\/approve$/ },
@@ -47,9 +48,17 @@ export const DESKTOP_CONFIRMED: readonly { method: 'POST'; path: RegExp }[] = [
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/control\/halt$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/tasks\/[^/?]+\/cancel$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/goals\/[^/?]+\/cancel$/ },
+  // Stopping a turn cancels its task: the shell reads the turn and asks, unless it only waits in line.
+  { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/conversations\/[^/?]+\/turns\/[^/?]+\/cancel$/ },
+  { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/goals\/[^/?]+\/land$/ },
+  // The same merge, after the uncommitted files in its way were kept and taken out of it.
+  { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/goals\/[^/?]+\/land\/set-aside$/ },
+  // Pushing the folder's branch: always asked, and the shell sends the commit its dialog showed.
+  { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/folder\/push$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/daemon\/stop$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/agent-processes$/ },
   { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/agent-processes\/[^/?]+\/start$/ },
+  { method: 'POST', path: /^\/api\/v1\/projects\/[^/?]+\/agent-processes\/[^/?]+\/update$/ },
 ];
 
 const DANGER = 'danger-full-access';
@@ -94,7 +103,7 @@ export function errorOf(e: unknown): ApiError | OfflineError {
   if (isCommandError(e)) {
     if (e.status === 0) {
       const message = (e.body as { error?: { message?: unknown } } | null)?.error?.message;
-      return new OfflineError(typeof message === 'string' ? message : 'Friday is not reachable');
+      return new OfflineError(typeof message === 'string' ? message : 'Friday isn’t running');
     }
     return errorFrom(e.status, e.body);
   }
@@ -113,7 +122,7 @@ const STREAM_PATH = /^\/api\/v1\/projects\/[^/?]+\/events\/stream\?since=(\d+)$/
 function withSignal<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return call;
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new OfflineError('the request was cancelled'));
+    const onAbort = () => reject(new OfflineError('the request was canceled'));
     if (signal.aborted) {
       onAbort();
       return;
@@ -144,7 +153,7 @@ export class TauriTransport implements Transport {
   }
 
   async request<T>(method: 'GET' | 'POST', path: string, body?: unknown, opts: RequestOptions = {}): Promise<T> {
-    if (opts.signal?.aborted) throw new OfflineError('the request was cancelled');
+    if (opts.signal?.aborted) throw new OfflineError('the request was canceled');
     const core = await this.#core();
     const call = needsConfirmation(method, path, body)
       ? core.invoke<T>('confirm_and_send', { method, path, body: body ?? null })

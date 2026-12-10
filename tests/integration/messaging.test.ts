@@ -27,8 +27,9 @@ describe('messaging from the CLI', () => {
     const dir = ws().projectDir;
     const fe = await FakeHarness.connect(td, { agentKey: 'fe-1', role: 'frontend' });
     const task = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
-      summary: 'Show prices',
-      scope: { write: ['frontend/**'], read: [] },
+      summary: 'Investigate how we show prices',
+      kind: 'research',
+      scope: { write: [], read: ['frontend/**'] },
       ready: true,
     });
     await td.operator.post(td.operator.projectPath(`/tasks/${task.task_id}/assign`), { agent_key: 'fe-1' });

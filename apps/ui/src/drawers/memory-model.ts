@@ -34,7 +34,7 @@ export const MEMORY_SCOPES = ['project', 'team', 'agent', 'task', 'session'] as 
 export type Tone = 'good' | 'info' | 'warn' | 'danger' | 'muted' | 'strong';
 
 export const AUTHORITY_LOOK: Record<string, { label: string; tone: Tone }> = {
-  'human-approved': { label: 'Human-approved', tone: 'strong' },
+  'human-approved': { label: 'Approved by you', tone: 'strong' },
   verified: { label: 'Verified', tone: 'good' },
   system: { label: 'System', tone: 'info' },
   agent: { label: 'Agent', tone: 'muted' },

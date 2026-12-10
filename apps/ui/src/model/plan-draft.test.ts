@@ -148,7 +148,7 @@ describe('validateFirstPlan', () => {
     const issues = validateFirstPlan(plan([task('a', { depends_on: ['a', 'ghost', 'ghost'] })]));
     const m = messages(issues);
     expect(m).toMatch(/depends on itself/);
-    expect(m).toMatch(/"ghost", which is not a task key/);
+    expect(m).toMatch(/"ghost", which isn’t a task key/);
     expect(m).toMatch(/lists a dependency twice/);
   });
 
@@ -312,8 +312,10 @@ describe('revisions', () => {
         existing,
       ),
     );
-    expect(m).toMatch(/task_b is READY; only FAILED tasks can be reworked/);
-    expect(m).toMatch(/nope is not a task of this plan/);
+    // A task of the plan is named by its plan key, never by its id; an id the plan does not hold is all there is.
+    expect(m).toMatch(/task "ui" is queued, and changes can be requested only for a task whose checks failed/);
+    expect(m).not.toMatch(/task_b/);
+    expect(m).toMatch(/nope isn’t a task of this plan/);
     expect(m).toMatch(/at least 3 characters/);
     expect(canRework({ status: 'FAILED' })).toBe(true);
     expect(canRework({ status: 'REWORK' })).toBe(false);
@@ -321,7 +323,12 @@ describe('revisions', () => {
 
   it('drops only tasks that have not started', () => {
     const m = messages(validateRevision(rev({ drop: [{ task_id: 'task_c', reason: 'not needed' }] }), existing));
-    expect(m).toMatch(/task_c is RUNNING; only tasks that have not started can be dropped/);
+    expect(m).toMatch(/task "docs" is running, and only tasks that haven’t started can be dropped/);
+    // Without a plan key, by its summary.
+    const keyless = existing.map((t) => (t.task_id === 'task_c' ? { ...t, key: null } : t));
+    expect(messages(validateRevision(rev({ drop: [{ task_id: 'task_c', reason: 'not needed' }] }), keyless))).toMatch(
+      /task “Docs” is running, and only tasks that haven’t started can be dropped/,
+    );
     expect(canDrop({ status: 'PROPOSED' })).toBe(true);
     expect(canDrop({ status: 'READY' })).toBe(true);
     expect(canDrop({ status: 'ASSIGNED' })).toBe(false);
@@ -332,8 +339,8 @@ describe('revisions', () => {
     const m = messages(
       validateRevision(rev({ rework: [fail, fail], drop: [{ task_id: 'task_a', reason: 'gone now' }] }), existing),
     );
-    expect(m).toMatch(/both reworked and dropped/);
-    expect(m).toMatch(/rework lists a task twice/);
+    expect(m).toMatch(/task "api" can’t be dropped in the revision that requests changes to it/);
+    expect(m).toMatch(/changes are requested twice for the same task/);
   });
 
   it('refuses dropping a task another remaining task needs', () => {
@@ -351,7 +358,7 @@ describe('revisions', () => {
         },
       ]),
     );
-    expect(m).toMatch(/task_b is still needed by task_f/);
+    expect(m).toMatch(/task "ui" can’t be dropped while task "more" depends on it/);
   });
 
   it('keeps new keys unused and dependencies known', () => {
@@ -367,8 +374,8 @@ describe('revisions', () => {
     );
     const m = messages(issues);
     expect(m).toMatch(/task key "api" is already used/);
-    expect(m).toMatch(/depends on task_b, which is being dropped/);
-    expect(m).toMatch(/depends on task_e, which is CANCELLED/);
+    expect(m).toMatch(/depends on task "ui", which is being dropped/);
+    expect(m).toMatch(/depends on task "gone", which is canceled/);
     expect(m).toMatch(/"ghost", which is neither/);
     expect(m).toMatch(/depends on itself/);
     expect(paths(issues)).toContain('new_tasks.1.depends_on');
@@ -407,7 +414,7 @@ describe('revisions', () => {
     expect(c.keeps).toBe(3);
     expect(changeLines(c)).toEqual([
       'Add "tests": Do the tests work',
-      'Rework "api" API: use the client',
+      'Request changes to "api" API: use the client',
       'Drop "ui" UI: merged',
       'Keep 3 tasks as they are',
     ]);
@@ -457,12 +464,12 @@ describe('JSON import and export', () => {
       scope: { write: ['a/**', '7'], read: [] },
     });
     expect(r.draft.tasks[1]?.key).toBe('task-2');
-    expect(r.warnings.join(' ')).toMatch(/kind "weird" is not known/);
+    expect(r.warnings.join(' ')).toMatch(/task "a" has an unknown kind "weird"/);
   });
 
   it('refuses what is not a plan', () => {
     expect(importFirstPlan('{not json').ok).toBe(false);
-    expect(importFirstPlan('[1,2]')).toEqual({ ok: false, error: 'the JSON is not an object' });
+    expect(importFirstPlan('[1,2]')).toEqual({ ok: false, error: 'the JSON isn’t an object' });
     expect(importFirstPlan('{"new_tasks": []}')).toMatchObject({ ok: false, error: expect.stringMatching(/revision/) });
     expect(importRevision('{"tasks": []}')).toMatchObject({ ok: false, error: expect.stringMatching(/first plan/) });
     expect(importFirstPlan(' '.repeat(MAX_IMPORT_BYTES + 1))).toMatchObject({

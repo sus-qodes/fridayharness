@@ -161,7 +161,7 @@ describe.skipIf(!E2E)('the Studio with work on it', () => {
       await page.keyboard.press('Escape');
 
       // The high-risk approval: its full view, then a held press allows it once.
-      await rail.getByRole('button', { name: 'Open the full view of this approval' }).click();
+      await rail.getByRole('button', { name: 'Open full view of this approval' }).click();
       const hold = page.getByRole('button', { name: /Hold to allow/ });
       await hold.waitFor({ timeout: 5000 });
       await page.waitForTimeout(900);
@@ -246,7 +246,7 @@ describe.skipIf(!E2E)('the Studio with work on it', () => {
       await card.getByRole('button', { name: 'Inspect' }).click();
       const drawer = page.locator('.sh-drawer').first();
       await drawer.getByRole('tab', { name: 'Changes' }).click();
-      await drawer.getByRole('button', { name: 'Open the diff' }).click();
+      await drawer.getByRole('button', { name: 'View diff' }).click();
       await page.getByText('discount codes', { exact: false }).first().waitFor({ timeout: 10_000 });
       await page.waitForTimeout(400);
       await rig.shot('studio-diff');
@@ -267,9 +267,9 @@ describe.skipIf(!E2E)('the Studio with work on it', () => {
       await dock.getByRole('button', { name: 'Resume' }).click();
       await expect.poll(paused).toBe(false);
 
-      // Halt: a dialog that says what stops, ready after its countdown.
-      await dock.getByRole('button', { name: 'Halt' }).click();
-      const now = page.getByRole('button', { name: /Halt now/ });
+      // Stop all agents: a dialog that says what stops, ready after its countdown.
+      await dock.getByRole('button', { name: 'Stop all agents' }).click();
+      const now = page.getByRole('button', { name: /Stop now/ });
       await now.waitFor({ timeout: 6000 });
       await rig.shot('studio-halt');
       await now.click();

@@ -13,10 +13,10 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { evaluateSensitive } from '@friday/policy';
+import { canonicalize, evaluateSensitive } from '@friday/policy';
 import { actionFromTool, stripHookPayload } from './actions.js';
 import { claudeHookOutput } from './hosts/claude-code.js';
 import { failureJudgment, wireHook, wireHost } from './hosts/common.js';
@@ -24,7 +24,13 @@ import { cursorRunsFriday, importedCursorCall } from './hosts/cursor.js';
 import { hostModule, importedByCursor, launcherArgs } from './hosts/index.js';
 import { type HookJudgment, type HostReply, isFridayTool } from './types.js';
 
-export const LAUNCHER_VERSION = '0.2.0';
+/**
+ * 0.3.0 (2026-12-02): a session Friday's spawn adapter started names its run (`spawn_run`), so its
+ * hooks reach that run's harness and never register an attached one; Antigravity's replies there are
+ * `auto_approve` or `deny`, the only answers a session without a person carries out as given.
+ * 0.3.1 (2026-12-03): Codex's hooks (`codex <event>`), for a Codex its person opens.
+ */
+export const LAUNCHER_VERSION = '0.3.1';
 
 type Out = Record<string, unknown> | string | null;
 
@@ -92,10 +98,11 @@ export function checkoutOf(start: string): string | undefined {
 }
 
 export function stateDirFromEnv(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.FRIDAY_STATE_DIR) return path.resolve(env.FRIDAY_STATE_DIR);
+  const custom = env.FRIDAY_STATE_DIR?.trim();
+  if (custom) return path.resolve(custom);
   if (process.platform === 'win32')
-    return path.join(env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Friday');
-  return path.join(env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'friday');
+    return path.join(env.LOCALAPPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Local'), 'Friday');
+  return path.join(env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), '.local', 'state'), 'friday');
 }
 
 export function projectIdOf(root: string): string | undefined {
@@ -130,7 +137,13 @@ export function failureOutput(event: string, toolName: string | undefined, why: 
  * every host's hook configuration (Claude Code: PreToolUse 5 s, SessionStart 15 s, SessionEnd 3 s),
  * so the launcher's own answer arrives before the host gives up on it.
  */
-export const LAUNCHER_BUDGET_MS: Record<string, number> = { PreToolUse: 4000, SessionStart: 12_000, SessionEnd: 2000 };
+export const LAUNCHER_BUDGET_MS: Record<string, number> = {
+  PreToolUse: 4000,
+  SessionStart: 12_000,
+  SessionEnd: 2000,
+  // Before a model call: the person waits for it (2026-11-19).
+  UserPromptSubmit: 3000,
+};
 export const LAUNCHER_DEFAULT_BUDGET_MS = 8000;
 
 function print(out: Out | undefined): void {
@@ -168,6 +181,34 @@ function importedFromCursor(raw: Record<string, unknown>, env: NodeJS.ProcessEnv
   return 0;
 }
 
+/**
+ * The judgment for a session that may only read its own folder (`FRIDAY_READ_ONLY_SESSION`): a read,
+ * a search or a listing inside it passes unless the path is a sensitive one (secrets, Friday's own
+ * state); every other call is refused, Friday's own tools included, since such a session has none.
+ * Events other than a tool call get nothing.
+ */
+export function readOnlyJudgment(
+  input: ReturnType<ReturnType<typeof hostModule>['normalize']>,
+  env: NodeJS.ProcessEnv,
+): HookJudgment {
+  if (input.host_event !== 'PreToolUse') return { decision: 'none' };
+  const refuse = (why: string): HookJudgment => ({
+    decision: 'deny',
+    reason: `${why} This session only reads the project to plan: change nothing, run nothing, and answer with what you found.`,
+  });
+  const toolName = input.tool_name;
+  if (!toolName) return { decision: 'none' };
+  const action = actionFromTool(toolName, input.tool_input ?? {});
+  if (!action || (action.kind !== 'read' && action.kind !== 'search')) return refuse(`${toolName} is not reading.`);
+  const root = input.project_dir || input.cwd || process.cwd();
+  for (const p of action.paths ?? []) {
+    if (!canonicalize(p, { projectRoot: root }).relative) return refuse(`${p} is outside the project.`);
+  }
+  const local = evaluateSensitive(action, { projectRoot: root, mainRoot: root, stateDir: stateDirFromEnv(env) });
+  if (local) return { decision: 'deny', reason: local.reason };
+  return { decision: 'allow', reason: 'reading the project to plan' };
+}
+
 export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   // Windows looks for a program started by its bare name (git) in the current folder before PATH;
   // a hook runs in the repository, whose content it does not trust (LESSONS D-52).
@@ -180,27 +221,48 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
   const input = host.normalize(raw, hostEvent, env);
   const event = input.event;
   const toolName = input.tool_name;
+  // A spawn adapter that cannot see its session's hooks from the host's output (Antigravity) names a
+  // file: each call judged here leaves a mark in it, before anything can go wrong, so a session whose
+  // hooks never ran is stopped at its first tool call.
+  if (env.FRIDAY_SPAWN_HOOK_MARK && input.host_event === 'PreToolUse') {
+    try {
+      appendFileSync(env.FRIDAY_SPAWN_HOOK_MARK, '.');
+    } catch {
+      // the adapter then stops the session, which is the safe side
+    }
+  }
   // Claude Code's replies are printed as the daemon gives them, so a launcher of any version works
   // with a daemon of any version; every other host's reply is built here from Friday's judgment.
   const answer = (j: HookJudgment): number => write(host.render(j, input));
   const none = (): number => (claude ? 0 : answer({ decision: 'none' }));
+  // A session that may only read (Antigravity planning a goal, 2026-12-03): decided here, without
+  // the daemon, so the guard holds whatever happens to Friday meanwhile.
+  if (env.FRIDAY_READ_ONLY_SESSION) return answer(readOnlyJudgment(input, env));
   // A host event Friday does nothing with, or a call another of the host's hooks carries in full.
   if (!event || input.judging === 'defer') return none();
   // Friday's own MCP tools are judged by the protocol behind them (ADR-0030 §1): nothing to add.
-  if (toolName && isFridayTool(toolName)) return none();
-  const start = input.project_dir || input.cwd || process.cwd();
-  const root = findRoot(start);
+  // A host that needs a decision for every call (Antigravity) is told they pass; the others read
+  // that as no decision.
+  if (toolName && isFridayTool(toolName)) {
+    return claude
+      ? 0
+      : answer({ decision: 'allow', reason: 'one of Friday’s own tools, which Friday’s protocol judges' });
+  }
+  const start = input.project_dir || input.cwd || env.FRIDAY_PROJECT_DIR?.trim() || process.cwd();
+  const scriptDir =
+    argv[1] && /[\\/]\.friday[\\/]harness[\\/]/.test(argv[1]) ? path.dirname(path.resolve(argv[1])) : '';
+  const root = findRoot(start) ?? (scriptDir ? findRoot(scriptDir) : undefined);
   if (!root) return none(); // not a Friday project: stay out of the way
   const projectId = projectIdOf(root);
   if (!projectId) return none();
   const stateDir = stateDirFromEnv(env);
 
   // 1. Sensitive paths are decided locally, for every host: no daemon needed, so this cannot fail open.
+  // Also resolve checkout root (`mainRoot` vs a linked task worktree) for session correlation.
+  const checkout = checkoutOf(start) ?? root;
   let localDeny: HookJudgment | null = null;
   if (event === 'PreToolUse' && toolName) {
     const action = actionFromTool(toolName, input.tool_input ?? {});
-    // A session in a task worktree judges paths in its checkout; the main checkout stays protected (ADR-0023 §6).
-    const checkout = checkoutOf(start) ?? root;
     const local = action ? evaluateSensitive(action, { projectRoot: checkout, mainRoot: root, stateDir }) : null;
     if (local) localDeny = { decision: 'deny', reason: local.reason };
     else if (input.shape_error) localDeny = { decision: 'deny', reason: input.shape_error };
@@ -227,7 +289,12 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
     token = '';
   }
   if (!discovery?.url || !token) return ownAnswer('the daemon is not running');
-  const agent = readJson<{ agent_key?: string }>(path.join(priv, 'agent.json'));
+  // A host with a name of its own on this machine (`hosts.<vendor>`, 2026-11-17: Antigravity)
+  // works under it; the others share `agent_key`, as every host did before.
+  const agent = readJson<{ agent_key?: unknown; hosts?: unknown }>(path.join(priv, 'agent.json'));
+  const hosts = agent?.hosts && typeof agent.hosts === 'object' ? (agent.hosts as Record<string, unknown>) : {};
+  const ownKey = typeof hosts[vendor] === 'string' && hosts[vendor] ? (hosts[vendor] as string) : null;
+  const sharedKey = typeof agent?.agent_key === 'string' && agent.agent_key ? agent.agent_key : null;
   const body = {
     schema_version: 1,
     launcher_version: LAUNCHER_VERSION,
@@ -236,11 +303,13 @@ export async function main(argv: string[] = process.argv, env: NodeJS.ProcessEnv
     // reports that shell.
     ...(claude ? { claude_pid: process.ppid } : {}),
     host_pid: process.ppid,
-    agent_key: env.FRIDAY_AGENT || agent?.agent_key || null,
+    agent_key: env.FRIDAY_AGENT || ownKey || sharedKey || null,
+    // The run a spawn adapter started this session for: its hooks belong to that run's harness.
+    ...(env.FRIDAY_SPAWN_RUN ? { spawn_run: env.FRIDAY_SPAWN_RUN.slice(0, 200) } : {}),
     local_decision: localDeny ? 'deny' : null,
     // Claude Code's own input goes as it always has; another host's goes in Friday's vocabulary.
     hook: stripHookPayload(claude ? raw : wireHook(input)),
-    ...(claude ? {} : { host: wireHost(input) }),
+    ...(claude ? {} : { host: { ...wireHost(input), cwd: checkout } }),
   };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), LAUNCHER_BUDGET_MS[event] ?? LAUNCHER_DEFAULT_BUDGET_MS);

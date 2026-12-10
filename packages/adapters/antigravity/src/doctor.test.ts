@@ -1,7 +1,8 @@
 /**
  * `friday harness doctor antigravity` (plan M8b.3): each check and the level it concludes. The
- * level is `unverified` until a run records what a crashed or timed-out hook does to the call,
- * and there is no spawn mode. Antigravity is never started: detection is injected, or answered by
+ * level is `unverified` until a run records what a crashed or timed-out hook does to the call;
+ * spawn mode is offered from CLI 1.5.15, and the doctor also points to the separate ACP pilot.
+ * Antigravity is never started: detection is injected, or answered by
  * the scripted stand-in tests/fixtures/antigravity/fake-agy.mjs.
  */
 import { execFileSync } from 'node:child_process';
@@ -15,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { applyAntigravityPlan, planAntigravity } from './config.js';
 import { type AntigravityFound, findAntigravity, parseVersion } from './detect.js';
 import { type AntigravityDoctorReport, antigravityDoctor } from './doctor.js';
-import { FAILURE_EVIDENCE, type FailureEvidence, levelFromEvidence } from './evidence.js';
+import { CLI_FAILURE_EVIDENCE, FAILURE_EVIDENCE, type FailureEvidence, levelFromEvidence } from './evidence.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const ENTRY = path.join(REPO, 'packages', 'mcp-server', 'bin', 'friday-mcp.mjs');
@@ -73,10 +74,12 @@ describe('friday harness doctor antigravity', () => {
       'ag.binary': 'ok',
       'ag.spawn': 'info',
       'ag.hook': 'ok',
+      'ag.hook-shim': 'ok',
       'ag.launcher': 'ok',
       'ag.hooks': 'ok',
       'ag.mcp-json': 'ok',
       'ag.agents-md': 'ok',
+      'ag.skill': 'ok',
       'ag.install': 'ok',
       'ag.secrets': 'ok',
       'ag.daemon': 'warn',
@@ -87,17 +90,37 @@ describe('friday harness doctor antigravity', () => {
     });
   });
 
-  it('says why the level is unverified, and that there is no spawn mode', async () => {
+  it('offers spawn mode for the CLI Friday was measured on, and says so for no CLI at all', async () => {
+    initProject();
+    attach();
+    expect(check(await doctor(cli('1.5.15')), 'ag.spawn')).toMatchObject({
+      status: 'ok',
+      message: expect.stringMatching(
+        /^spawn mode available: friday harness run antigravity .* starts Antigravity CLI 1\.5\.15 headless/,
+      ),
+    });
+    expect(check(await doctor({ cli: null, app: null, checked: [], shim: null }), 'ag.spawn')).toMatchObject({
+      status: 'info',
+      message: expect.stringMatching(
+        /^Friday cannot start Antigravity itself: the Antigravity CLI \(agy\) was not found/,
+      ),
+    });
+  });
+
+  it('says why the level is unverified, and that this CLI is too old for Friday to start', async () => {
     initProject();
     attach();
     const r = await doctor();
     expect(check(r, 'ag.level')?.message).toBe(
-      "L1 unverified once Friday's hooks reach the daemon: what Antigravity does with a call when its hook crashes or times out is not documented, and no run has recorded it yet",
+      "L1 unverified once Friday's hooks reach the daemon: the Antigravity CLI you open refused a call whose hook crashed or timed out (1.5.23, 2026-12-03), but the Antigravity App was not checked, and Friday cannot yet tell which of the two a session is",
     );
-    expect(check(r, 'ag.level')?.fix).toContain('docs/integration/antigravity.md');
-    expect(check(r, 'ag.spawn')?.message).toMatch(
-      /^no spawn mode: .*terms do not support running "agy -p" inside third-party software under consumer plans/,
-    );
+    expect(check(r, 'ag.level')?.fix).toContain('the Antigravity App is still to be checked');
+    expect(check(r, 'ag.spawn')).toMatchObject({
+      status: 'info',
+      message: expect.stringMatching(/^Friday starts Antigravity CLI 1.5.15 or newer itself; this is 1.4.2./),
+      fix: 'update it with "agy update"',
+    });
+    expect(check(r, 'ag.spawn')?.message).toContain('friday harness antigravity-acp --task <id>');
     expect(check(r, 'ag.failsafe')?.message).toContain('force_ask');
     expect(check(r, 'ag.binary')?.message).toBe('Antigravity CLI 1.4.2 at agy (PATH)');
   });
@@ -117,6 +140,10 @@ describe('friday harness doctor antigravity', () => {
     expect(levelFromEvidence({ ...recorded('blocks', 'blocks'), timeout: null })).toBe('unverified');
     expect(levelFromEvidence(recorded('runs', 'blocks'), null)).toBe('degraded');
     expect(levelFromEvidence(recorded('blocks', 'blocks'), '1.4.9')).toBe('enforcing');
+    // The CLI its person opens refused both (2026-12-03); the App was not checked, so every
+    // Antigravity session its person opens stays unverified until it is.
+    expect(levelFromEvidence(CLI_FAILURE_EVIDENCE, '1.5.23')).toBe('enforcing');
+    expect(levelFromEvidence(FAILURE_EVIDENCE, '1.5.23')).toBe('unverified');
   });
 
   it('finds hooks that no longer match every tool, time out too soon, or are switched off', async () => {
@@ -197,6 +224,54 @@ describe('friday harness doctor antigravity', () => {
     expect(r.achieved).toBe('L0 observed');
   });
 
+  it('warns when the Antigravity you open yourself would start another copy of Friday', async () => {
+    initProject();
+    attach();
+    // install.json as another copy's "friday setup" left it; nothing names an entry by hand.
+    const old = path.join(ws().root, 'old-friday');
+    const oldEntry = path.join(old, 'packages', 'mcp-server', 'bin', 'friday-mcp.mjs');
+    mkdirSync(path.dirname(oldEntry), { recursive: true });
+    writeFileSync(oldEntry, '');
+    const record = (entry: string) =>
+      writeFileSync(
+        path.join(ws().stateDir, 'install.json'),
+        JSON.stringify({ mcp_server_entry: entry, written_at: '2026-10-31T12:00:00.000Z' }),
+      );
+    const recorded = (extra: { ownMcpEntry?: string } = {}) =>
+      antigravityDoctor(loadProject(ws().projectDir), {
+        found: cli('1.4.2'),
+        env: { FRIDAY_STATE_DIR: ws().stateDir, PATH: '' },
+        skipMcp: true,
+        ...extra,
+      });
+
+    record(oldEntry);
+    const other = await recorded();
+    expect(check(other, 'ag.install')).toEqual({
+      id: 'ag.install',
+      status: 'warn',
+      message: `Apps you open yourself start another copy of Friday (${old}, set up on 31 October 2026), not this one. Open the Friday desktop app once, or run friday setup, to switch them to this copy.`,
+    });
+    // Only that check differs: every other one, and the level, are as with this copy's entry.
+    const { 'ag.install': _other, ...rest } = statuses(other);
+    const { 'ag.install': _same, ...usual } = statuses(await doctor());
+    expect(rest).toEqual(usual);
+    expect(other.achieved).toBe('L1 unverified');
+
+    // Read by the copy the file names, the check says what it always said.
+    expect(check(await recorded({ ownMcpEntry: oldEntry }), 'ag.install')).toEqual({
+      id: 'ag.install',
+      status: 'ok',
+      message: `MCP server entry: ${oldEntry}`,
+    });
+    record(ENTRY);
+    expect(check(await recorded(), 'ag.install')).toEqual({
+      id: 'ag.install',
+      status: 'ok',
+      message: `MCP server entry: ${ENTRY}`,
+    });
+  });
+
   it('starts the friday MCP server through the committed launcher', async () => {
     initProject();
     attach();
@@ -246,6 +321,17 @@ describe('finding Antigravity', () => {
       const found = findAntigravity({ PATH: '', LOCALAPPDATA: local }, fakeAgy('1.4.2'));
       expect(found.cli).toEqual({ kind: 'cli', binary: exe, version: '1.4.2', source: 'per-user' });
       expect(found.app).toEqual({ kind: 'app', binary: app, version: '2.24.0', source: 'per-user' });
+
+      // Standalone Windows installer also installs agy.exe under %USERPROFILE%\.gemini\bin\agy.exe.
+      const home = path.join(ws().root, 'home');
+      const gemExe = path.join(home, '.gemini', 'bin', 'agy.exe');
+      mkdirSync(path.dirname(gemExe), { recursive: true });
+      writeFileSync(gemExe, '');
+      const gemFound = findAntigravity(
+        { PATH: '', LOCALAPPDATA: path.join(ws().root, 'empty'), USERPROFILE: home },
+        fakeAgy('1.5.24'),
+      );
+      expect(gemFound.cli).toEqual({ kind: 'cli', binary: gemExe, version: '1.5.24', source: 'per-user' });
     },
   );
 

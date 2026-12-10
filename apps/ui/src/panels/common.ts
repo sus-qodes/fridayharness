@@ -5,11 +5,13 @@
  * on goes through `visible()` (plan §6.2).
  */
 import type { BrainStatusView } from '@friday/protocol';
+import { plannerWords } from '../model/planner-words.js';
 import { hasHidden, visible } from '../model/text.js';
 import { ApiError } from '../platform/transport.js';
+import { isCancelled } from '../shell/act.js';
 import type { AppContext } from '../shell/context.js';
 import { button, type Child, h, type Props } from '../ui/dom.js';
-import { cleanText, truncate } from '../ui/format.js';
+import { cleanText, truncate, withCode } from '../ui/format.js';
 import { s } from '../ui/svg.js';
 
 let counter = 0;
@@ -182,7 +184,7 @@ export function agentText(text: string, tag: 'div' | 'pre' | 'code' = 'div'): HT
     'div',
     { class: 'pn-agent' },
     box,
-    h('div', { class: 'hidden-warning' }, 'This text holds hidden characters, shown as ⟨U+…⟩ marks.'),
+    h('div', { class: 'hidden-warning' }, 'This text contains hidden characters, shown as ⟨U+…⟩ marks.'),
   );
 }
 
@@ -217,6 +219,36 @@ export function plain(text: string | null | undefined, max = 400): string {
   return truncate(cleanText(text ?? ''), max);
 }
 
+/** Text as a sentence of its own: first letter raised, one full stop (none after "…", "!" or "?"). */
+export function sentence(text: string): string {
+  const said = text.trim();
+  if (!said) return '';
+  const first = said.charAt(0).toUpperCase() + said.slice(1);
+  return /[.!?…]$/.test(first) ? first : `${first}.`;
+}
+
+/**
+ * Why a call failed, as a sentence that follows "Couldn’t …": the message, then Friday's code for
+ * it in brackets, last, as the error toasts write it.
+ */
+export function failureText(e: { code?: string | null; message: string }, max = 300): string {
+  return sentence(withCode(plain(e.message, max), e.code));
+}
+
+/** What a refused call said, beside its form: the message as written, then Friday's code in brackets. */
+export function refusalText(e: { code?: string | null; message: string }, max = 1000): string {
+  return withCode(plain(e.message, max), e.code);
+}
+
+/** "a", "a and b", "a, b and c". */
+export function wordList(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+// An agent by its product name ("Claude Code"): the lookup is shared, in `model/agent-names.ts`.
+export { agentLabel, agentName } from '../model/agent-names.js';
+
 /**
  * A command a human copies into a terminal, with a copy button. A command with hidden characters
  * is shown with its marks and cannot be copied.
@@ -231,19 +263,19 @@ export function copyLine(ctx: AppContext, command: string, what = 'command'): HT
         .then((ok) =>
           ctx.toast(
             ok
-              ? { kind: 'success', text: `Copied the ${what}` }
-              : { kind: 'warn', text: 'This page may not copy; select the text and copy it' },
+              ? { kind: 'success', text: `Copied ${what}` }
+              : { kind: 'warn', text: 'This page may not copy. Select the text and copy it.' },
           ),
         );
     },
-    { class: 'btn btn-icon pn-copy', ariaLabel: `Copy the ${what}`, title: `Copy the ${what}`, disabled: hidden },
+    { class: 'btn btn-icon pn-copy', ariaLabel: `Copy ${what}`, title: `Copy ${what}`, disabled: hidden },
   );
   return h(
     'div',
     { class: 'pn-cmd' },
     h('code', { class: 'agent-text pn-cmd-text' }, visible(command)),
     copy,
-    hidden ? h('div', { class: 'hidden-warning' }, 'Hidden characters: not copied.') : null,
+    hidden ? h('div', { class: 'hidden-warning' }, 'Contains hidden characters, so it can’t be copied.') : null,
   );
 }
 
@@ -294,12 +326,29 @@ export async function actWithError<T>(
       try {
         return await call();
       } catch (e) {
-        onError(errorOf(e));
+        // A cancelled native confirmation is not a failure: nothing to show beside the form.
+        if (!isCancelled(e)) onError(errorOf(e));
         throw e;
       }
     },
     success,
   );
+}
+
+/**
+ * True, with a toast that says why, when a restart would not come back: config.yaml as it stands
+ * cannot be read (`config.changes.error`), so the Friday that runs keeps its settings, and one
+ * started again would stop at once. Every "Restart Friday" asks this first.
+ */
+export function restartBlocked(ctx: Pick<AppContext, 'store' | 'toast'>): boolean {
+  const error = ctx.store.select('board')?.config.changes?.error ?? null;
+  if (!error) return false;
+  ctx.toast({
+    kind: 'warn',
+    text: 'Friday wasn’t restarted. There’s an error in config.yaml, and Friday wouldn’t start again.',
+    detail: truncate(cleanText(error), 300),
+  });
+  return true;
 }
 
 /** The project's root joined with a relative path, with forward slashes. */
@@ -316,29 +365,39 @@ export interface PlannerState {
 }
 
 /**
- * The Master Brain's state in interface words (plan §7.1, §7.7): the daemon's reason is a CLI hint,
- * so the structured fields decide the words, and the reason is kept only when nothing else says why.
+ * The planner's state in interface words (plan §7.1, §7.7): the daemon's reason is a CLI hint, so
+ * the structured fields decide the words, and the reason is kept only when nothing else says why.
+ * It is "Friday" that plans (2026-11-17): the part that does it was named as the code names it
+ * ("the Master Brain"), which a person had no way to know.
  */
 export function plannerState(brain: BrainStatusView | null | undefined): PlannerState {
   if (!brain) {
-    return { ready: false, text: 'The Master Brain is not running in this Friday.', fixes: [] };
+    return { ready: false, text: 'Planning isn’t running in this Friday.', fixes: [] };
   }
   if (brain.planner_available) {
-    return {
-      ready: true,
-      text: `The Master Brain can plan (${plain(brain.provider, 40)} · ${plain(brain.model, 80)}).`,
-      fixes: [],
-    };
+    return { ready: true, text: `Planning is on, using ${plannerWords(brain)}.`, fixes: [] };
+  }
+  // No planner is chosen: nothing is broken, the person writes the plans.
+  if (brain.provider === 'none') {
+    return { ready: false, text: 'No planning provider is selected, so you write the plans yourself.', fixes: [] };
+  }
+  // Nobody chose a planner on this computer, and the project's own is not ready (2026-11-23): the
+  // steps of that one (an Anthropic key) were named to people who have Codex, another key, or
+  // nothing yet. What they do first is choose.
+  if (brain.planners && !brain.choice?.here) {
+    const choose =
+      'choose a planning provider (Claude Code, Codex, Antigravity, your own API key, or a model on this computer)';
+    return { ready: false, text: `Planning is off. To turn it on, ${choose}.`, fixes: [choose] };
   }
   const fixes: string[] = [];
-  if (brain.remote && brain.key === 'missing') fixes.push('store a provider key');
-  if (brain.remote && !brain.approved_here) fixes.push('allow this clone to spend');
-  if (brain.remote && !brain.allow_remote) fixes.push("the project's config does not allow remote planning");
+  if (brain.remote && brain.key === 'missing') fixes.push('store your API key');
+  if (brain.remote && !brain.approved_here) fixes.push('allow planning to spend on this computer');
+  if (brain.remote && !brain.allow_remote) fixes.push('allow planning for this project');
   if (fixes.length === 0) {
-    const why = brain.reason ? plain(brain.reason, 300) : 'it is not available';
-    return { ready: false, text: `The Master Brain cannot plan: ${why}.`, fixes: [] };
+    const why = brain.reason ? ` ${sentence(plain(brain.reason, 300))}` : '';
+    return { ready: false, text: `Planning isn’t available.${why}`, fixes: [] };
   }
-  return { ready: false, text: `The Master Brain cannot plan yet: ${fixes.join('; ')}.`, fixes };
+  return { ready: false, text: `Planning is off. To turn it on, ${wordList(fixes)}.`, fixes };
 }
 
 /** The panel body's frame: a scrolling column. */

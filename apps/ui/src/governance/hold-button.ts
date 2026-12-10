@@ -75,7 +75,7 @@ export function holdButton(opts: HoldButtonOptions): HoldButton {
     {
       type: 'button',
       class: ['btn', 'gv-hold', opts.className],
-      title: 'Hold to authorize (or hold Space)',
+      title: 'Hold to allow (or hold Space)',
     },
     ring,
     text,
@@ -130,7 +130,7 @@ export function holdButton(opts: HoldButtonOptions): HoldButton {
     el.classList.remove('gv-holding');
     el.classList.add('gv-held');
     draw(1);
-    status.textContent = 'Authorized';
+    status.textContent = 'Allowed';
     opts.onComplete();
   };
 
@@ -157,7 +157,7 @@ export function holdButton(opts: HoldButtonOptions): HoldButton {
 
   const release = (how: 'pointer' | 'key'): void => {
     if (startedAt === null || done || via !== how) return;
-    status.textContent = 'Released before it was authorized';
+    status.textContent = 'Released too early. Nothing was allowed.';
     reset();
   };
 

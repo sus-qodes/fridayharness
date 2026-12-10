@@ -9,7 +9,9 @@
 //! the open project's.
 //!
 //! Some routes are owned by `confirm_and_send` (approving, trusting policy, halting, cancelling,
-//! stopping Friday, starting an agent) and so is any body asking for `danger-full-access`:
+//! stopping a turn of a conversation, merging a goal, pushing the folder's branch, stopping Friday,
+//! starting an agent) and so is any body asking
+//! for `danger-full-access`:
 //! `friday_request` refuses them, so Rust always sees the item and the body before they are sent
 //! and decides whether a native dialog is needed (FD-15, FD-28).
 
@@ -49,9 +51,22 @@ pub enum Confirm {
     /// `tasks/{tid}/recover` with `action: cancel`: the cancel dialog, the recovery body.
     RecoverCancel,
     CancelGoal,
+    /// `conversations/{cid}/turns/{tid}/cancel`: a queued message leaves its line unasked; a turn
+    /// that runs has its work cancelled, which is asked about like any cancelled task.
+    CancelTurn,
+    /// `goals/{gid}/land`: merges the goal's branch into the person's own branch.
+    LandGoal,
+    /// `goals/{gid}/land/set-aside`: the same, after files in the way were set aside.
+    LandGoalAside,
+    /// `folder/push`: pushes the folder's branch to its remote (2026-12-10). Always asked, with
+    /// the branch, the remote and the commits; what is sent names the commit that was shown.
+    PushFolder,
     StopDaemon,
     LaunchAgent,
     StartAgent,
+    /// `agent-processes/{key}/update`: a remembered agent's role, options and autostart. Its
+    /// spending limit is among them and applies from its next attempt, so the person sees it.
+    UpdateAgent,
 }
 
 /// Which command may send a route.
@@ -106,6 +121,14 @@ pub static ROUTES: &[Route] = &[
     get("tasks/{tid}/events", &["order", "limit", "before"]),
     get("tasks/{tid}/diff", &["stat"]),
     get("tasks/{tid}/recovery", &[]),
+    // What was allowed for this task and still holds, for the inspector's "Take back". The whole
+    // list of approvals is never forwarded.
+    get("tasks/{tid}/approvals", &[]),
+    // A file the person and the goal both changed in the project folder: both versions, the
+    // person's choice for one file, and their own version put back.
+    get("tasks/{tid}/folder-conflict", &[]),
+    post("tasks/{tid}/folder-conflict"),
+    post("tasks/{tid}/folder-conflict/undo"),
     get("tasks/{tid}/delivered-context", &[]),
     post("tasks"),
     post("tasks/{tid}/continue"),
@@ -115,8 +138,12 @@ pub static ROUTES: &[Route] = &[
     post("tasks/{tid}/unreserve"),
     confirm("tasks/{tid}/cancel", Confirm::CancelTask),
     post("tasks/{tid}/assign"),
+    // The install of a task's folder, run again; and what a check printed.
+    post("tasks/{tid}/setup"),
+    get("artifacts/{id}", &[]),
     post("tasks/{tid}/verify"),
     post("tasks/{tid}/integrate"),
+    post("tasks/{tid}/integrate/back"),
     post("tasks/{tid}/recover"),
     post("tasks/{tid}/worktree"),
     post("context/compile"),
@@ -125,14 +152,42 @@ pub static ROUTES: &[Route] = &[
     get("goals", &[]),
     get("goals/{gid}", &[]),
     get("goals/{gid}/diff", &["stat"]),
+    // What landing would do, read before the dialog (the POST of the same path is confirmed below).
+    get("goals/{gid}/land", &[]),
     post("goals"),
+    // A question's answer in full, and that its person opened it.
+    get("goals/{gid}/answer", &[]),
+    post("goals/{gid}/answer/read"),
     confirm("goals/{gid}/cancel", Confirm::CancelGoal),
+    confirm("goals/{gid}/land", Confirm::LandGoal),
+    // Uncommitted files in the way are kept and taken out of the way first, then it lands.
+    confirm("goals/{gid}/land/set-aside", Confirm::LandGoalAside),
+    // The files set aside at a landing, written back into the folder (never over a changed file).
+    post("goals/{gid}/set-aside/restore"),
+    // What a push of the folder's branch would do, read before the dialog; the push itself is
+    // only ever sent after it.
+    get("folder/push", &[]),
+    confirm("folder/push", Confirm::PushFolder),
     post("goals/{gid}/replan"),
+    // When this goal's finished work is put into the project: the tick on the plan's Approve.
+    post("goals/{gid}/landing"),
     post("goals/{gid}/plans"),
     post("plans/{plan}/versions/{v}/approve"),
     post("plans/{plan}/versions/{v}/reject"),
     get("plans/{plan}/diff", &["from", "to"]),
     post("brain/run-once"),
+    // ---- conversations (the chat): the list, one with its turns, a message sent, a queued or
+    // running turn stopped, how far the person has read; and a goal's own conversation, made on
+    // first use. Never part of the snapshot: the chat reads them here. Stopping a turn that runs
+    // cancels its task, so the shell reads the turn first, as it does for every cancelled task: no
+    // side door past `tasks/{tid}/cancel`.
+    get("conversations", &[]),
+    post("conversations"),
+    get("conversations/{cid}", &[]),
+    post("conversations/{cid}/turns"),
+    confirm("conversations/{cid}/turns/{tid}/cancel", Confirm::CancelTurn),
+    post("conversations/{cid}/read"),
+    post("goals/{gid}/conversation"),
     // ---- approvals and questions
     confirm("approvals/{aid}/approve", Confirm::Approve),
     post("approvals/{aid}/reject"),
@@ -146,6 +201,13 @@ pub static ROUTES: &[Route] = &[
     post("inbox/human/ack"),
     // ---- graph, memory, routing
     get("graph", &[]),
+    get("setup", &["details"]),
+    post("setup/index"),
+    get("intent", &[]),
+    post("intent"),
+    post("intent/draft"),
+    post("intent/versions/{v}/approve"),
+    post("intent/versions/{v}/reject"),
     get("graph/query", &["path", "depth"]),
     post("graph/reindex"),
     get("memory", &["query", "kind", "all", "limit"]),
@@ -154,6 +216,8 @@ pub static ROUTES: &[Route] = &[
     post("memory/{mid}/retract"),
     get("models", &[]),
     get("routing/pins", &["all"]),
+    get("routing/preferences", &[]),
+    post("routing/preferences"),
     post("routing/pins"),
     post("routing/pins/{pin}/revoke"),
     get("routing/explain/{tid}", &[]),
@@ -162,6 +226,31 @@ pub static ROUTES: &[Route] = &[
     post("worktrees/prune"),
     get("policy", &[]),
     confirm("policy/trust", Confirm::Trust),
+    // The few config.yaml settings the interface changes: none applies on its own say (trust,
+    // this machine's approval or a restart still decides), so no dialog of the shell's.
+    post("config/settings"),
+    // The project's checks: read with what its package.json suggests, and changed by name only
+    // (the daemon builds the command from that list; the page sends none).
+    get("config/checks", &[]),
+    // The project's checks tried on the untouched project: started, then read while it runs.
+    get("config/checks/trial", &[]),
+    post("config/checks/trial"),
+    // The settings files a copy of the project may be given (names only); set through config/settings.
+    get("config/copy-files", &[]),
+    post("config/checks"),
+    // How this person plans on this machine (kept outside config.yaml); the spending approval and
+    // the restart it needs stay the shell's own dialogs.
+    post("brain/planner-choice"),
+    get("brain/catalog", &[]),
+    post("brain/choice"),
+    // The models a key service or the model server on this machine offers, for a person to pick
+    // from; and where that server listens, which takes only an address of this machine.
+    get("brain/models", &["provider"]),
+    post("brain/local-endpoint"),
+    // Takes this machine's spending approval back: it only tightens. Giving it is `allow_spending`.
+    post("brain/deny-remote"),
+    // Lifts what keeps a host out of work (a failed sign-in, a bench): "I signed in: try again".
+    post("readiness/clear"),
     post("control/pause"),
     post("control/resume"),
     confirm("control/halt", Confirm::Halt),
@@ -177,9 +266,15 @@ pub static ROUTES: &[Route] = &[
     confirm("agent-processes", Confirm::LaunchAgent),
     post("agent-processes/{key}/stop"),
     confirm("agent-processes/{key}/start", Confirm::StartAgent),
+    // A remembered agent changed in place: what it will run with, its spending limit included, is
+    // shown before it is saved, as it was when the agent was first started.
+    confirm("agent-processes/{key}/update", Confirm::UpdateAgent),
     post("agent-processes/{key}/forget"),
     get("agent-setup/claude-code", &["agent"]),
     post("agent-setup/claude-code"),
+    // Antigravity only attaches: these write the project's files, nothing starts it.
+    get("agent-setup/antigravity", &["agent"]),
+    post("agent-setup/antigravity"),
 ];
 
 /// Why a request was not forwarded. `code` is the shell's own error code (`DESKTOP-xxxx`).
@@ -535,6 +630,65 @@ mod tests {
     }
 
     #[test]
+    fn what_a_check_printed_is_read_and_an_install_is_run_again() {
+        // What a check printed, by the id alone, as the page asks for it.
+        let c = req("GET", &p("artifacts/A1b2_c3-d4")).unwrap();
+        assert_eq!(c.route.template, "artifacts/{id}");
+        assert_eq!(c.param("id"), Some("A1b2_c3-d4"));
+        assert!(req("POST", &p("tasks/task_1/setup")).is_ok());
+        // The whole reference (`artifact:<id>`) would need an encoded ':', which no path may hold.
+        assert!(refused("GET", &p("artifacts/artifact%3AA1b2_c3-d4")));
+        assert!(refused("GET", &p("artifacts/artifact:A1b2_c3-d4")));
+        // One file by its id: no folders, no query, no writing.
+        assert!(refused("GET", &p("artifacts")));
+        assert!(refused("GET", &p("artifacts/a/b")));
+        assert!(refused("GET", &p("artifacts/a?path=x")));
+        assert!(refused("GET", &p("artifacts/..%2Fconfig.yaml")));
+        assert!(refused("POST", &p("artifacts/a")));
+        assert!(refused("GET", &p("tasks/task_1/setup")));
+    }
+
+    #[test]
+    fn connecting_antigravity_is_a_preview_and_an_apply_and_nothing_else() {
+        let c = req("GET", &p("agent-setup/antigravity?agent=dev-1")).unwrap();
+        assert_eq!(c.route.owner, Owner::Request);
+        let body = json!({"agent_key": "dev-1"});
+        assert!(for_request("POST", &p("agent-setup/antigravity"), Some(&body), PID, PORT).is_ok());
+        // The preview takes the agent key only, and no route under it starts or stops anything.
+        assert!(refused("GET", &p("agent-setup/antigravity?agent=dev-1&run=1")));
+        assert!(refused("POST", &p("agent-setup/antigravity/start")));
+        assert!(refused("POST", &p("agent-setup/gemini")));
+    }
+
+    #[test]
+    fn the_allowances_of_a_task_are_listed_and_taken_back() {
+        let c = req("GET", &p("tasks/task_ABC123/approvals")).unwrap();
+        assert_eq!(c.param("tid"), Some("task_ABC123"));
+        assert!(req("POST", &p("approvals/appr_1/revoke")).is_ok());
+        // One task's, with no filter to widen it; the whole list stays out of the page's reach.
+        assert!(refused("GET", &p("tasks/task_ABC123/approvals?status=pending")));
+        assert!(refused("POST", &p("tasks/task_ABC123/approvals")));
+        assert!(refused("GET", &p("approvals")));
+        assert!(refused("GET", &p("approvals?status=granted")));
+    }
+
+    #[test]
+    fn the_checks_are_read_and_changed_and_spending_is_only_ever_taken_back() {
+        assert!(req("GET", &p("config/checks")).is_ok());
+        assert!(req("GET", &p("config/copy-files")).is_ok());
+        assert!(refused("POST", &p("config/copy-files")));
+        assert!(req("POST", &p("config/checks")).is_ok());
+        assert!(refused("GET", &p("config/checks?root=x")));
+        assert!(refused("GET", &p("config/checks/tests")));
+        assert!(req("GET", &p("config/checks/trial")).is_ok());
+        assert!(req("POST", &p("config/checks/trial")).is_ok());
+        assert!(req("POST", &p("brain/deny-remote")).is_ok());
+        // No route gives the approval: that is the shell's own command, behind its own dialog.
+        assert!(refused("POST", &p("brain/allow-remote")));
+        assert!(refused("GET", &p("brain/deny-remote")));
+    }
+
+    #[test]
     fn the_project_preferences_are_read_and_saved() {
         let c = req("GET", &p("ui/prefs")).unwrap();
         assert_eq!(c.route.owner, Owner::Request);
@@ -681,9 +835,14 @@ mod tests {
             p("control/halt"),
             p("tasks/task_1/cancel"),
             p("goals/goal_1/cancel"),
+            p("conversations/conv_1/turns/turn_9/cancel"),
+            p("goals/goal_1/land"),
+            p("goals/goal_1/land/set-aside"),
+            p("folder/push"),
             p("daemon/stop"),
             p("agent-processes"),
             p("agent-processes/claude-1/start"),
+            p("agent-processes/claude-1/update"),
         ] {
             let e = req("POST", &raw).unwrap_err();
             assert_eq!(e.code, CONFIRMATION_REQUIRED, "{raw}");
@@ -724,10 +883,95 @@ mod tests {
     #[test]
     fn route_parameters_are_validated() {
         assert!(refused("POST", &p("plans/plan_1/versions/x/approve")));
+        assert!(refused("POST", &p("intent/versions/x/approve")));
         assert!(refused("POST", &p("agent-processes/Claude_1/stop")));
         assert!(refused("POST", &p("agent-processes/-x/stop")));
         assert!(refused("GET", &p(&format!("tasks/{}", "a".repeat(129)))));
         assert!(req("GET", &p(&format!("tasks/{}", "a".repeat(128)))).is_ok());
+    }
+
+    #[test]
+    fn studio_project_setup_reads_progress_and_sends_explicit_intent_actions() {
+        assert!(req("GET", &p("setup?details=true")).is_ok());
+        assert!(req("POST", &p("setup/index")).is_ok());
+        assert!(req("GET", &p("intent")).is_ok());
+        assert!(req("POST", &p("intent/draft")).is_ok());
+        assert!(req("POST", &p("intent/versions/1/approve")).is_ok());
+        assert!(refused("GET", &p("intent/draft")));
+    }
+
+    #[test]
+    fn the_chat_reads_and_writes_conversations_and_nothing_wider() {
+        // The list, and a conversation started with its first message.
+        let c = req("GET", &p("conversations")).unwrap();
+        assert_eq!(c.route.owner, Owner::Request);
+        let first = json!({"text": "ok", "mode": "ask"});
+        assert!(for_request("POST", &p("conversations"), Some(&first), PID, PORT).is_ok());
+        // One conversation with its turns, by its id.
+        let c = req("GET", &p("conversations/conv_01ABC-x")).unwrap();
+        assert_eq!(c.route.template, "conversations/{cid}");
+        assert_eq!(c.param("cid"), Some("conv_01ABC-x"));
+        // A message sent to it; how far the person has read.
+        let c = req("POST", &p("conversations/conv_1/turns")).unwrap();
+        assert_eq!(c.param("cid"), Some("conv_1"));
+        // A queued or running turn stopped: stopping one that runs cancels its task, so the page
+        // cannot send it by itself. The shell reads the turn and asks where a task is cancelled.
+        let cancel = p("conversations/conv_1/turns/turn_9/cancel");
+        assert_eq!(req("POST", &cancel).unwrap_err().code, CONFIRMATION_REQUIRED);
+        let (c, what) = for_confirm("POST", &cancel, None, PID, PORT).unwrap();
+        assert_eq!(what, Some(Confirm::CancelTurn));
+        assert_eq!((c.param("cid"), c.param("tid")), (Some("conv_1"), Some("turn_9")));
+        let read = json!({"position": 12});
+        assert!(for_request("POST", &p("conversations/conv_1/read"), Some(&read), PID, PORT).is_ok());
+        // A goal made on the canvas or the command line gets its conversation on first use.
+        let c = req("POST", &p("goals/goal_1/conversation")).unwrap();
+        assert_eq!(c.param("gid"), Some("goal_1"));
+
+        // No query widens a read, and a read sends no body.
+        assert!(refused("GET", &p("conversations?all=1")));
+        assert!(refused("GET", &p("conversations?project=other")));
+        assert!(refused("GET", &p("conversations/conv_1?turns=all")));
+        assert!(for_request("GET", &p("conversations"), Some(&first), PID, PORT).is_err());
+        // Each path with its one method.
+        assert!(refused("POST", &p("conversations/conv_1")));
+        assert!(refused("GET", &p("conversations/conv_1/turns")));
+        assert!(refused("GET", &p("conversations/conv_1/turns/turn_9")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn_9")));
+        assert!(refused("GET", &p("conversations/conv_1/turns/turn_9/cancel")));
+        assert!(refused("GET", &p("conversations/conv_1/read")));
+        assert!(refused("GET", &p("goals/goal_1/conversation")));
+        assert!(refused("PUT", &p("conversations/conv_1")));
+        assert!(refused("DELETE", &p("conversations/conv_1")));
+        // Nothing beside or below them.
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn_9/retry")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn_9/cancel/now")));
+        assert!(refused("POST", &p("conversations/conv_1/delete")));
+        assert!(refused("POST", &p("conversations/conv_1/goals")));
+        assert!(refused("POST", &p("goals/goal_1/conversation/turns")));
+        assert!(refused("POST", &p("goals/conversation")));
+        assert!(refused("GET", &p("conversation")));
+        // Ids by the rule every id follows: letters, digits, _ and -, at most 128 of them.
+        assert!(req("GET", &p(&format!("conversations/{}", "c".repeat(128)))).is_ok());
+        assert!(refused("GET", &p(&format!("conversations/{}", "c".repeat(129)))));
+        assert!(refused("GET", &p("conversations/conv.1")));
+        assert!(refused("GET", &p("conversations/conv%2F1")));
+        assert!(refused("GET", &p("conversations/..")));
+        assert!(refused("POST", &p("conversations/conv 1/turns")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/turn:9/cancel")));
+        assert!(refused("POST", &p("conversations/conv_1/turns/../cancel")));
+        assert!(refused("POST", &p("conversations//turns")));
+        assert!(refused("POST", &p("goals/goal%201/conversation")));
+        // Another project's conversations are not this page's.
+        assert!(refused("GET", "/api/v1/projects/proj_zzzzzzzzzzzzzzzzzzzzzzzzzz/conversations"));
+        // The others are not the shell's to confirm: the page sends them itself. A body that
+        // asks for danger-full-access still goes through the shell, as on every route.
+        for raw in [p("conversations"), p("conversations/conv_1/turns"), p("conversations/conv_1/read")] {
+            let e = for_confirm("POST", &raw, None, PID, PORT).unwrap_err();
+            assert_eq!(e.code, NOT_CONFIRMABLE, "{raw}");
+        }
+        let danger = json!({"text": "x", "mode": "do", "pick": {"agent": "danger-full-access"}});
+        let e = for_request("POST", &p("conversations"), Some(&danger), PID, PORT).unwrap_err();
+        assert_eq!(e.code, CONFIRMATION_REQUIRED);
     }
 
     #[test]

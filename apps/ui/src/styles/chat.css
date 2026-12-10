@@ -1,0 +1,1203 @@
+/*
+ * The Chat view (2026-12-05): the project's conversations, the open one as a timeline, one reply
+ * box. Every class starts with `ch-`; colours, type and radii are the dark theme's tokens. The
+ * primary button is the app's own white `.btn-primary` (Send); nothing here restyles it.
+ */
+
+/* ---- The region in the shell's stage: it fills it, like Settings does */
+
+.ch-region:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.ch-region[hidden] {
+  display: none;
+}
+
+/* The board's own parts leave with the board. Drawers stay: they open over a conversation too.
+   "Waiting for you" stands beside the conversation once it is asked for (`.sh-waiting-open`). */
+.sh-view-chat:not(.sh-waiting-open) .sh-rail,
+.sh-view-chat .sh-dock-layer,
+.sh-view-chat .sh-notch-layer,
+.sh-view-chat .sh-studio {
+  display: none;
+}
+
+.sh-view-chat .sh-stage {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.ch {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+}
+
+/* ---- The conversation list */
+
+.ch-side {
+  display: flex;
+  flex: 0 0 280px;
+  flex-direction: column;
+  gap: 8px;
+  width: 280px;
+  padding: 14px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border-medium);
+  background: var(--bg-obsidian);
+}
+
+.ch-new {
+  justify-content: center;
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.ch-new[aria-current="true"] {
+  border-color: var(--border-strong);
+}
+
+.ch-side-title {
+  margin: 8px 8px 2px;
+  color: var(--dim);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.ch-side-note {
+  margin: 4px 8px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ch-side-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 4px;
+  padding: 8px 10px;
+  border: 1px solid rgba(244, 80, 94, 0.3);
+  border-radius: var(--radius-sm);
+  background: rgba(244, 80, 94, 0.08);
+  color: var(--red-text);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+/* Each sets its own display (the retry button through .btn), which would win over the attribute. */
+.ch-side-error[hidden],
+.ch-list[hidden],
+.ch-retry[hidden] {
+  display: none;
+}
+
+.ch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.ch-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ch-item-open .ch-row {
+  border-color: var(--border-medium);
+  background: var(--bg-surface-elevated);
+}
+
+.ch-row-top,
+.ch-row-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ch-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-row-time {
+  flex: none;
+  font-size: var(--text-caption);
+}
+
+.ch-row-line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-unread {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+}
+
+.ch-row-state {
+  flex: none;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.ch-row-state[data-tone="working"] {
+  color: var(--status-running);
+}
+
+.ch-row-state[data-tone="waiting"],
+.ch-row-state[data-tone="blocked"] {
+  color: var(--amber);
+}
+
+.ch-row-state[data-tone="queued"] {
+  color: var(--dim);
+}
+
+.ch-row-state[data-tone="failed"] {
+  color: var(--red-text);
+}
+
+/* ---- The open conversation */
+
+.ch-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ch-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ch-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ch-title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-title-md);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-head-sub {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+}
+
+/* Where each tool stands, in words: "Claude: ready", "Codex: back at 3:00 pm" */
+.ch-head-status {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-head-status[hidden] {
+  display: none;
+}
+
+.ch-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.ch-host-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dim-3);
+}
+
+.ch-host[data-tone="ready"] .ch-host-dot {
+  background: var(--green-2);
+}
+
+.ch-host[data-tone="working"] .ch-host-dot,
+.ch-host[data-tone="starting"] .ch-host-dot {
+  background: var(--status-running);
+}
+
+.ch-host[data-tone="resting"] .ch-host-dot {
+  background: var(--amber);
+}
+
+.ch-host[data-tone="blocked"] .ch-host-dot {
+  background: var(--red-text);
+}
+
+.ch-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ch-timeline {
+  flex: 1;
+  min-height: 0;
+  padding: 22px 24px;
+  overflow-y: auto;
+}
+
+.ch-timeline[hidden],
+.ch-empty[hidden],
+.ch-foot[hidden],
+.ch-head[hidden] {
+  display: none;
+}
+
+.ch-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 820px;
+  margin: 0 auto 16px;
+  color: var(--dim);
+  font-size: var(--text-sm);
+}
+
+.ch-note[hidden] {
+  display: none;
+}
+
+.ch-note[data-kind="error"] {
+  padding: 8px 12px;
+  border: 1px solid rgba(244, 80, 94, 0.3);
+  border-radius: var(--radius-sm);
+  background: rgba(244, 80, 94, 0.08);
+  color: var(--red-text);
+}
+
+.ch-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-turn,
+.ch-turn-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ch-turn:focus-visible {
+  border-radius: var(--radius-sm);
+}
+
+.ch-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+
+.ch-who {
+  font-weight: var(--weight-semibold);
+}
+
+/* A link in a line of words: "Show on canvas" on a message, "Open conversation" under a row of
+   "Waiting for you" (the rail's rows are the board's; the link is the Chat's). */
+.ch-link,
+.ch-open-link {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--cyan);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-decoration-color: rgba(34, 211, 238, 0.4);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ch-link:hover,
+.ch-open-link:hover {
+  text-decoration-color: var(--cyan);
+}
+
+.ch-open-link:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.ch-open-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 3px 4px 0;
+}
+
+/* The person's own message: to the right, in a bubble. */
+.ch-msg {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  align-self: flex-end;
+  max-width: 82%;
+}
+
+.ch-msg-text {
+  padding: 9px 13px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-elevated);
+  font-size: var(--text-title-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ch-mode-tag {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--dim);
+  font-size: var(--text-caption);
+}
+
+.ch-mode-tag[data-mode="do"] {
+  background: rgba(34, 211, 238, 0.12);
+  color: var(--cyan);
+}
+
+.ch-mode-tag[data-mode="plan"] {
+  background: rgba(99, 102, 241, 0.16);
+  color: #a5a8ff;
+}
+
+/* An agent's reply: to the left, with who wrote it. */
+.ch-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-running);
+}
+
+.ch-reply[data-author="system"] .ch-dot {
+  background: var(--dim-3);
+}
+
+.ch-reply-text {
+  font-size: var(--text-title-sm);
+}
+
+.ch-reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ch-file {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--cyan);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: rgba(34, 211, 238, 0.4);
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ch-file:hover {
+  text-decoration-color: var(--cyan);
+}
+
+.ch-file .pr-code {
+  color: inherit;
+}
+
+.ch-files .ch-file {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+/* A queued message, and one that ended without an answer */
+.ch-queued,
+.ch-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 7px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--dim);
+  font-size: var(--text-sm);
+}
+
+.ch-ended {
+  align-self: stretch;
+  max-width: none;
+  border-style: solid;
+  border-color: var(--border-medium);
+  color: var(--ink-2);
+}
+
+.ch-ended[data-status="failed"] {
+  border-color: rgba(244, 80, 94, 0.3);
+  background: rgba(244, 80, 94, 0.07);
+}
+
+.ch-ended-text,
+.ch-queued-text {
+  flex: 1;
+  min-width: 180px;
+}
+
+/* The work on a message */
+.ch-work {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
+}
+
+.ch-work-running {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.ch-work-running[data-tone="waiting"] {
+  border-color: rgba(245, 165, 36, 0.4);
+}
+
+.ch-work-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ch-work-state {
+  font-size: var(--text-title-sm);
+}
+
+.ch-pulse {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--status-running);
+  animation: ch-pulse 1.6s ease-in-out infinite;
+}
+
+.ch-work-running[data-tone="waiting"] .ch-pulse {
+  background: var(--amber);
+  animation: none;
+}
+
+@keyframes ch-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.ch-work-detail,
+.ch-step,
+.ch-touched,
+.ch-quota,
+.ch-verification {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.ch-quota {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 165, 36, 0.1);
+  color: var(--amber);
+}
+
+.ch-quota svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ch-live {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ch-live[hidden] {
+  display: none;
+}
+
+.ch-step {
+  color: var(--ink-2);
+}
+
+.ch-space {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-space li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.ch-attempts,
+.ch-checks,
+.ch-files {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-attempts {
+  color: var(--dim);
+}
+
+.ch-checks li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ch-check-outcome {
+  color: var(--dim);
+}
+
+.ch-checks li[data-outcome="passed"] .ch-check-outcome,
+.ch-verification[data-tone="good"] {
+  color: var(--green-2);
+}
+
+.ch-checks li[data-outcome="failed"] .ch-check-outcome,
+.ch-verification[data-tone="bad"] {
+  color: var(--red-text);
+}
+
+.ch-verification[data-tone="warn"] {
+  color: var(--amber);
+}
+
+.ch-fold-summary {
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.ch-fold[open] > .ch-fold-summary {
+  margin-bottom: 6px;
+}
+
+.ch-raw-lines {
+  max-height: 220px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+.ch-raw-line {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ch-raw-error {
+  color: var(--red-text);
+}
+
+/* The decisions of a turn: the existing cards, and the entries that open a dialog */
+.ch-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ch-decisions[hidden] {
+  display: none;
+}
+
+.ch-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid rgba(245, 165, 36, 0.4);
+  border-radius: var(--radius-md);
+  background: rgba(245, 165, 36, 0.07);
+}
+
+.ch-entry-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ch-entry-title {
+  font-size: var(--text-title-sm);
+}
+
+/* The steps of finished work, on the entry itself: the main one first, the dialog last. */
+.ch-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A button laid out by `.btn` stays on screen when hidden: said here, for "Details…" beside "Merge…". */
+.ch-entry-actions > [hidden],
+.ch-setup > [hidden] {
+  display: none;
+}
+
+/* Where merged work went, once its entry is gone. */
+.ch-merged {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--green-2);
+  font-size: var(--text-sm);
+}
+
+.ch-merged[hidden] {
+  display: none;
+}
+
+/* Whether the merged branch is pushed, with Push when it is not: in the Chat and in the Merge dialog. */
+.push-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-sm);
+}
+
+.push-line[hidden] {
+  display: none;
+}
+
+.push-text {
+  overflow-wrap: anywhere;
+}
+
+/* What the project can set up once, under the last finished work that waits. */
+.ch-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px dashed var(--border-medium);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.ch-setup[hidden] {
+  display: none;
+}
+
+.ch-setup-title {
+  color: var(--dim);
+  font-size: var(--text-caption);
+}
+
+.ch-setup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.ch-setup-text {
+  flex: 1;
+  min-width: 200px;
+  line-height: 1.45;
+}
+
+.ch-setup-dismiss {
+  align-self: flex-start;
+  color: var(--dim);
+}
+
+/* ---- The empty conversation: a picture, a greeting, and the reply box under them */
+
+.ch-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 0;
+  padding: 48px 24px;
+  overflow-y: auto;
+  text-align: center;
+}
+
+.ch-art {
+  flex: none;
+  margin-bottom: 10px;
+}
+
+.ch-px-k {
+  fill: #2b2e36;
+}
+
+.ch-px-b {
+  fill: #c9c3b6;
+}
+
+.ch-px-s {
+  fill: #1c1840;
+}
+
+.ch-px-g {
+  fill: var(--cyan);
+}
+
+.ch-px-a {
+  fill: var(--amber);
+}
+
+.ch-greeting {
+  margin: 0;
+  font-size: var(--text-display);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.ch-greeting-sub {
+  max-width: 560px;
+  margin: 0;
+  font-size: var(--text-title-sm);
+  line-height: 1.5;
+}
+
+.ch-empty-box {
+  width: min(720px, 100%);
+  margin-top: 14px;
+  text-align: left;
+}
+
+/* One example of each mode, under the reply box of a project's first chat */
+
+.ch-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(720px, 100%);
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.ch-examples[hidden] {
+  display: none;
+}
+
+.ch-example {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--dim);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: default;
+}
+
+.ch-example:hover,
+.ch-example:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-elevated);
+  color: var(--text);
+}
+
+.ch-example-mode {
+  flex: none;
+  min-width: 34px;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.ch-example-text {
+  overflow-wrap: anywhere;
+}
+
+.ch-foot {
+  flex: none;
+  padding: 0 24px 16px;
+}
+
+/* ---- The reply box */
+
+.ch-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ch-foot .ch-composer {
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.ch-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 10px 14px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.ch-box:focus-within {
+  border-color: var(--border-strong);
+}
+
+.ch-input {
+  width: 100%;
+  min-height: 44px;
+  max-height: 240px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-title-sm);
+  line-height: 1.5;
+  resize: none;
+}
+
+/* The box shows the focus for its field: the ring would be cut by the box's own edge. */
+.ch-input:focus-visible {
+  box-shadow: none;
+}
+
+.ch-input::placeholder {
+  color: var(--dim-3);
+}
+
+.ch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ch-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ch-mode,
+.ch-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: default;
+}
+
+.ch-mode:hover,
+.ch-pick:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.ch-mode[aria-pressed="true"] {
+  background: var(--bg-surface-active);
+  color: var(--ink);
+}
+
+.ch-pick {
+  max-width: 100%;
+  min-height: 28px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+}
+
+.ch-pick-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-pick-set {
+  border-color: var(--border-accent-glow);
+  color: var(--ink);
+}
+
+.ch-count {
+  font-size: var(--text-caption);
+}
+
+.ch-send {
+  min-width: 68px;
+}
+
+.ch-pick-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 2px 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ch-pick-panel[hidden] {
+  display: none;
+}
+
+.ch-pick-title {
+  font-weight: var(--weight-semibold);
+}
+
+.ch-pick-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ch-pick-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.ch-pick-reset {
+  align-self: flex-start;
+}
+
+.ch-plan-note,
+.ch-git-note,
+.ch-composer-error {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ch-plan-note,
+.ch-git-note {
+  border: 1px solid rgba(245, 165, 36, 0.35);
+  background: rgba(245, 165, 36, 0.07);
+}
+
+.ch-plan-note[hidden],
+.ch-git-note[hidden],
+.ch-composer-error[hidden] {
+  display: none;
+}
+
+.ch-plan-note p,
+.ch-git-note p {
+  margin: 0 0 6px;
+}
+
+.ch-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ch-composer-error {
+  border: 1px solid rgba(244, 80, 94, 0.3);
+  background: rgba(244, 80, 94, 0.08);
+  color: var(--red-text);
+}
+
+.ch-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ch-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.ch-context-chip[hidden] {
+  display: none;
+}
+
+.ch-context-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- A narrow window: the list gives way to the conversation */
+
+@media (max-width: 860px) {
+  .ch-side {
+    flex-basis: 200px;
+    width: 200px;
+  }
+
+  .ch-head,
+  .ch-timeline {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .ch-foot {
+    padding: 0 14px 12px;
+  }
+
+  .ch-greeting {
+    font-size: var(--text-title-lg);
+  }
+}
+
+@media (max-width: 620px) {
+  .ch {
+    flex-direction: column;
+  }
+
+  .ch-side {
+    flex: none;
+    width: 100%;
+    max-height: 34%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-medium);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ch-pulse {
+    animation: none;
+  }
+}

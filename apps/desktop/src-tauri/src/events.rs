@@ -196,10 +196,10 @@ pub fn open(
                         discovery = d;
                         continue;
                     }
-                    _ => return Err(CmdError::offline("Friday is not answering")),
+                    _ => return Err(CmdError::offline("Friday isn’t responding.")),
                 }
             }
-            Err(_) => return Err(CmdError::offline("Friday is not answering")),
+            Err(_) => return Err(CmdError::offline("Friday isn’t responding.")),
         };
         let mut bytes = head.into_bytes();
         let written = stream.write_all(&bytes).and_then(|_| stream.flush());
@@ -207,10 +207,10 @@ pub fn open(
             // SAFETY: `b` is a valid, aligned, exclusive reference into `bytes`.
             unsafe { std::ptr::write_volatile(b, 0) };
         }
-        written.map_err(|e| CmdError::offline(format!("the stream request failed ({e})")))?;
+        written.map_err(|e| CmdError::offline(format!("Couldn’t send the event stream request. {e}")))?;
         let socket = stream.try_clone().map_err(|e| CmdError::offline(e.to_string()))?;
         let mut reader = BufReader::new(stream);
-        let head = proxy::read_head(&mut reader).map_err(|_| CmdError::offline("the stream's answer could not be read"))?;
+        let head = proxy::read_head(&mut reader).map_err(|_| CmdError::offline("Couldn’t read Friday’s response to the event stream request."))?;
         if head.status == 401 && !tried_token {
             tried_token = true;
             continue;
@@ -222,7 +222,7 @@ pub fn open(
             }
             return Err(CmdError { status: head.status, body: proxy::json_of(&body) });
         }
-        let body = proxy::Body::new(&head, reader).map_err(|_| CmdError::offline("the stream's answer is broken"))?;
+        let body = proxy::Body::new(&head, reader).map_err(|_| CmdError::offline("Friday’s event stream response is malformed."))?;
         break (body, socket);
     };
 
@@ -255,7 +255,7 @@ fn pump<R: Read>(mut body: R, open: &Open, send: &dyn Fn(StreamMessage) -> bool)
                 if open.closed.load(Ordering::SeqCst) {
                     return StreamMessage::End { reason: "closed" };
                 }
-                return StreamMessage::Error { message: format!("the event stream failed ({e})") };
+                return StreamMessage::Error { message: format!("The event stream failed. {e}") };
             }
         };
         if open.closed.load(Ordering::SeqCst) {

@@ -94,27 +94,32 @@ describe('the first screen', () => {
       'shop',
       'Connected',
       'Running',
-      'Waiting for you',
+      'Needs input',
       'Search',
       'Messages',
       'More',
       'Settings',
     ]);
     const dock = [...root.querySelectorAll('.dk-dock button')].filter(visible);
-    expect(dock.map((b) => text(b.querySelector('.dk-label')))).toEqual(['New goal', 'Agents', 'Pause', 'Halt']);
+    expect(dock.map((b) => text(b.querySelector('.dk-label')))).toEqual([
+      'New goal',
+      'Agents',
+      'Pause',
+      'Stop all agents',
+    ]);
     const toolbar = [...root.querySelectorAll('.cv-toolbar button')].filter(visible);
     expect(toolbar.map(text)).toEqual([
-      'Fit everything (F)',
+      'Zoom to fit (F)',
       'Zoom out (−)',
-      'Zoom level; press to reset to 100 percent',
+      'Zoom level. Select to reset to 100 percent.',
       'Zoom in (+)',
       'Finished goals',
     ]);
     // The minimap is there for a board that outgrows the window, not for this one.
     expect((root.querySelector('.cv-minimap') as HTMLElement | null)?.hidden ?? true).toBe(true);
     const railHeadings = [...root.querySelectorAll('.sh-rail h2')].filter(visible);
-    expect(railHeadings.map(text)).toEqual(['Waiting for you', 'Getting started']);
-    // 8 (header: project, state dot, Running, Waiting for you, Search, Messages, More, gear)
+    expect(railHeadings.map(text)).toEqual(['Needs input', 'Getting started']);
+    // 8 (header: project, state dot, Running, Needs input, Search, Messages, More, gear)
     // + 4 (dock) + 5 (toolbar: Fit, −, 100 %, +, Finished goals) + 2 (rail headings) = 19. Not
     // counted: the browser's Notch pill (one more, not mounted here), Tidy (only after a drag) and
     // the minimap (only while a card lies outside the view). The review counted 27 before M9k.
@@ -142,8 +147,10 @@ describe('every door that left the first screen still opens (review §6)', () =>
   it('the dock’s gear: the header’s gear, and the palette’s Settings', () => {
     const { ctx, root } = mount();
     (root.querySelector('.sh-settings') as HTMLButtonElement).click();
-    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'settings' });
-    expect(root.querySelector('.sh-drawer[data-kind="settings"]')).not.toBeNull();
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', drawer: null });
+    // The Settings view itself, and no drawer built behind it (2026-11-17).
+    expect((root.querySelector('.sh-settings-hub') as HTMLElement).hidden).toBe(false);
+    expect(root.querySelector('.sh-drawer')).toBeNull();
   });
 
   it('the dock’s Mute: the palette’s Mute sounds and Unmute sounds, typed', async () => {
@@ -171,13 +178,13 @@ describe('every door that left the first screen still opens (review §6)', () =>
     more.click();
     item('memory').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'memory' });
-    expect(root.querySelector('.sh-drawer[data-kind="memory"] .sh-drawer-title')?.textContent).toBe('Project memory');
+    expect(root.querySelector('.sh-drawer[data-kind="memory"] .sh-drawer-title')?.textContent).toBe('Memory');
     more.click();
     item('graph').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'graph' });
     more.click();
     item('about').click();
-    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'settings', tab: 'about' });
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'about', drawer: null });
     expect(ctx.store.select('ui').activeView).toBe('settings');
     expect(root.querySelector('.sh-settings-hub')).not.toBeNull();
   });
@@ -209,7 +216,7 @@ describe('every door that left the first screen still opens (review §6)', () =>
     expect(listed()).toContain('cmd:reindex-graph');
     type('stop friday');
     expect(listed()).toContain('cmd:stop-friday');
-    type('reset moved');
+    type('reset layout');
     expect(listed()).toContain('cmd:reset-layout');
     // Zoom in and Zoom out left the palette for good: the toolbar, the wheel and the keys zoom.
     type('zoom');
@@ -217,14 +224,40 @@ describe('every door that left the first screen still opens (review §6)', () =>
     expect(listed()).not.toContain('cmd:zoom-out');
   });
 
-  it('closes the Settings drawer with the Settings view, so leaving by a key leaves nothing over the canvas', () => {
+  it('shows the board again for anything opened from Settings that belongs to it (2026-11-17)', () => {
+    const { ctx, root } = mount();
+    const settings = () => ctx.store.select('ui').activeView === 'settings';
+    // A drawer: the header's Messages, a search result.
+    openDrawer(ctx, { kind: 'settings' });
+    expect(settings()).toBe(true);
+    openDrawer(ctx, { kind: 'inbox' });
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'canvas', drawer: { kind: 'inbox' } });
+    expect(root.querySelector('.sh-drawer')).not.toBeNull();
+    // A task or a goal picked from the palette.
+    openDrawer(ctx, { kind: 'settings' });
+    ctx.store.patch('ui', { selectedTaskId: 'task_0000000000000000000000aa01' });
+    expect(settings()).toBe(false);
+    // Settings opened with something selected stays open: only a new pick counts.
+    openDrawer(ctx, { kind: 'settings', tab: 'planner' });
+    expect(settings()).toBe(true);
+    ctx.store.patch('ui', { settingsTab: 'sound' });
+    expect(settings()).toBe(true);
+    // "Needs input" in the header: the list is beside the board.
+    const waiting = [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Needs input'),
+    );
+    waiting?.click();
+    expect(settings()).toBe(false);
+  });
+
+  it('opens Settings as a view with no drawer behind it, and a key leaves it for the canvas', () => {
     const { ctx } = mount();
     for (const leave of [
       () => ctx.keys.handle(keyEvent('Escape')),
       () => ctx.keys.handle(keyEvent(',', { ctrlKey: true })),
     ]) {
       openDrawer(ctx, { kind: 'settings' });
-      expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', drawer: { kind: 'settings' } });
+      expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', drawer: null });
       leave();
       expect(ctx.store.select('ui')).toMatchObject({ activeView: 'canvas', drawer: null });
     }

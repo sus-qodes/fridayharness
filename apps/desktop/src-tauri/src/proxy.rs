@@ -120,7 +120,7 @@ impl CmdError {
         CmdError {
             status: 0,
             body: json!({"error": {"code": NO_PROJECT, "name": "no_project",
-                "message": "the desktop app has not opened a project yet", "retryable": true}}),
+                "message": "No project is open yet.", "retryable": true}}),
         }
     }
 
@@ -129,7 +129,7 @@ impl CmdError {
             .pointer("/error/message")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .unwrap_or_else(|| format!("the daemon answered {}", self.status))
+            .unwrap_or_else(|| format!("Friday responded with status {}.", self.status))
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -159,13 +159,13 @@ pub enum Fail {
 impl Fail {
     fn into_cmd(self) -> CmdError {
         match self {
-            Fail::Connect(m) => CmdError::offline(format!("Friday is not answering ({m})")),
+            Fail::Connect(m) => CmdError::offline(format!("Friday isn’t responding. {m}")),
             Fail::NotTheDaemon(m) => CmdError {
                 status: 0,
                 body: json!({"error": {"code": NOT_THE_DAEMON, "name": "not_the_daemon", "message": m, "retryable": true}}),
             },
-            Fail::Io(m) => CmdError::offline(format!("the connection to Friday failed ({m})")),
-            Fail::Protocol(m) => CmdError::offline(format!("Friday's answer could not be read ({m})")),
+            Fail::Io(m) => CmdError::offline(format!("The connection to Friday failed. {m}")),
+            Fail::Protocol(m) => CmdError::offline(format!("Couldn’t read Friday’s response ({m}).")),
         }
     }
 }
@@ -223,16 +223,16 @@ pub fn connect(port: u16, daemon_pid: u32, timeout: Duration) -> Result<TcpStrea
     stream.set_write_timeout(Some(timeout)).map_err(|e| Fail::Io(e.to_string()))?;
     let local = match stream.local_addr() {
         Ok(SocketAddr::V4(a)) => a,
-        _ => return Err(Fail::NotTheDaemon("the connection is not IPv4".into())),
+        _ => return Err(Fail::NotTheDaemon("The connection isn’t IPv4.".into())),
     };
     let remote = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     match crate::platform_windows::tcp_peer_pid(local, remote) {
         Some(pid) if pid == daemon_pid => Ok(stream),
         Some(_) => Err(Fail::NotTheDaemon(format!(
-            "port {port} is held by another program than Friday's daemon (pid {daemon_pid}); the token was not sent"
+            "Port {port} is in use by a program other than Friday’s own process (pid {daemon_pid}). The token wasn’t sent."
         ))),
         None => Err(Fail::NotTheDaemon(format!(
-            "could not check which program holds port {port}; the token was not sent"
+            "Couldn’t check which program is using port {port}. The token wasn’t sent."
         ))),
     }
 }

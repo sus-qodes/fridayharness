@@ -43,6 +43,7 @@ function decisionLines(
       d.role_decision_id ? `, decision ${d.role_decision_id}` : ''
     }`,
     ...(d.role_intent_version ? [`  role intent: ${d.role_intent_version}`] : []),
+    ...(d.effort_reason ? [`  effort: ${d.effort ?? 'host default'}${d.effort ? ` (${d.effort_reason})` : ''}`] : []),
     `  ${d.reason}`,
   ];
   if (d.constraints.length) lines.push(`  constraints: ${d.constraints.join(', ')}`);
@@ -98,7 +99,7 @@ export function registerRoutingCommands(program: Command, g: () => GlobalOptions
               m.source,
             ]),
           ),
-          'Dispatch order is the static role registry; measured outcomes are reported, not scored.',
+          'Dispatch uses the role registry and applicable public benchmark results. See `friday routing benchmarks`.',
         ];
         if (r.evidence.length) {
           lines.push(
@@ -123,6 +124,63 @@ export function registerRoutingCommands(program: Command, g: () => GlobalOptions
     });
 
   const routing = program.command('routing').description('model routing: decisions, explanations and pins');
+
+  routing
+    .command('benchmarks')
+    .description('show cached benchmark feeds, last successful refreshes, and rank changes')
+    .action(async () => {
+      const { client } = operator(g());
+      const report = await client.get<{
+        registry_version: string;
+        sources: {
+          id: string;
+          refreshed_at: string | null;
+          measured_at: string | null;
+          rows: number;
+          error: string | null;
+        }[];
+        roles: {
+          role: string;
+          matches: { model: string }[];
+          rank_changes: {
+            model: string;
+            harness: string;
+            effort: string;
+            from: number;
+            to: number;
+            source: string | null;
+          }[];
+        }[];
+      }>(client.projectPath('/routing/benchmarks'));
+      out(g(), report, () =>
+        [
+          `Routing registry ${report.registry_version}`,
+          table(
+            ['FEED', 'REFRESHED', 'RESULT DATE', 'ROWS', 'ERROR'],
+            report.sources.map((feed) => [
+              feed.id,
+              feed.refreshed_at ?? '-',
+              feed.measured_at ?? '-',
+              String(feed.rows),
+              feed.error ?? '-',
+            ]),
+          ),
+          table(
+            ['ROLE', 'MATCHED CANDIDATES', 'RANK CHANGES'],
+            report.roles.map((role) => [
+              role.role,
+              String(role.matches.length),
+              role.rank_changes
+                .map(
+                  (change) =>
+                    `${change.model} on ${change.harness} at ${change.effort}: ${change.from} → ${change.to} (${change.source})`,
+                )
+                .join(', ') || '-',
+            ]),
+          ),
+        ].join('\n'),
+      );
+    });
 
   routing
     .command('explain <task>')

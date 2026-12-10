@@ -300,7 +300,7 @@ export const STATE_LOOK: Readonly<Record<MascotState, StateLook>> = Object.freez
     badge: 'dots',
     blinks: true,
     motion: motion({ gaze: 'up-right', tiltHz: 0.5, tiltAmp: 0.08, pulseHz: 1, ambientS: 30 }),
-    description: 'The Master Brain is planning',
+    description: 'Friday is planning',
   },
   searching: {
     eyes: 'pill',
@@ -316,7 +316,7 @@ export const STATE_LOOK: Readonly<Record<MascotState, StateLook>> = Object.freez
     badge: 'bang',
     blinks: true,
     motion: motion({ gaze: 'down', bobHz: 1.6, bobAmp: 2.2, bobShape: 'bounce', pulseHz: 1.6, ambientS: 30 }),
-    description: 'An approval waits for you',
+    description: 'An approval needs your input',
   },
   question: {
     eyes: 'pill',
@@ -324,7 +324,7 @@ export const STATE_LOOK: Readonly<Record<MascotState, StateLook>> = Object.freez
     badge: 'question',
     blinks: true,
     motion: motion({ tilt: 0.17, tiltHz: 0.6, tiltAmp: 0.03, pulseHz: 0.8, ambientS: 30 }),
-    description: 'A question waits for you',
+    description: 'A question needs your input',
   },
   error: {
     eyes: 'tired',
@@ -371,7 +371,7 @@ export const STATE_LOOK: Readonly<Record<MascotState, StateLook>> = Object.freez
     badge: null,
     blinks: false,
     motion: motion({ breathAmp: 0, gaze: 'centre', scaleY: 0.72, scaleX: 1.14, drop: 7, led: 0.7, ambientS: 0 }),
-    description: 'Friday is halted',
+    description: 'All agents are stopped',
   },
 });
 

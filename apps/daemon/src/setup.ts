@@ -2,45 +2,24 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import type { BuildProgress } from '@friday/code-graph';
 import { GitRoot } from '@friday/git';
-import type { Actor } from '@friday/protocol';
+import type { Actor, ProjectIndexStep, ProjectSetupState } from '@friday/protocol';
 import { FRIDAY_DIR, type ProjectRef } from '@friday/sdk';
 import type { FridayState } from '@friday/state';
 import { GraphService } from './graph-service.js';
 import type { Logger } from './log.js';
 
 /**
- * A project's one-time setup: the code graph is built when the project is initialized, so the
- * Studio and the first agent start from a ready graph instead of waiting for it; from then on
- * the graph follows the checkout (the Merkle tree and the facts cache, ADR-0037 §2). `friday init`
- * runs the build in the terminal and writes the record; a daemon that finds no record (a project
- * initialized without one, or with `setup.graph: false` and then turned on) runs it once at start
- * and records the same lines as observations, so a setup screen shows them as they happen.
+ * `friday init` can build the code graph in the terminal. Studio and `friday start` defer that
+ * work to the daemon so the project can open immediately. On reopen the daemon checks the saved
+ * graph against the checkout and reports any indexing progress as observations.
  */
 
 export const SETUP_FILE = 'setup.json';
 export const SETUP_ACTOR: Actor = { kind: 'system', id: 'setup' };
 
-export type SetupStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
-
-export interface GraphSetupStats {
-  files: number;
-  edges: number;
-  symbols: number;
-  skipped: number;
-  ms: number;
-}
-
-export interface GraphSetupStep {
-  status: SetupStatus;
-  /** The progress lines, in order, as a setup screen shows them. */
-  lines: string[];
-  started_at: string | null;
-  finished_at: string | null;
-  stats: GraphSetupStats | null;
-  tree_hash: string | null;
-  /** Why it failed or was skipped. */
-  reason: string | null;
-}
+export type SetupStatus = ProjectSetupState;
+export type GraphSetupStep = ProjectIndexStep;
+export type GraphSetupStats = NonNullable<GraphSetupStep['stats']>;
 
 export interface SetupRecord {
   schema_version: 1;
@@ -127,6 +106,7 @@ export interface BuildProjectGraphOptions {
   projectRoot: string;
   /** Each progress line as it happens. */
   onLine?: (line: string) => void;
+  onProgress?: (progress: BuildProgress) => void;
   /** A graph service to build with (the daemon's own); else one is opened on `.friday/graph` and closed after. */
   graph?: GraphService;
   now?: () => Date;
@@ -158,7 +138,7 @@ export async function buildProjectGraph(opts: BuildProjectGraphOptions): Promise
   try {
     root = await GitRoot.open(opts.projectRoot);
   } catch {
-    say('No git repository here yet: the code graph is built once the repository has git');
+    say('This folder isn’t a Git repository yet. The code graph is built once it is.');
     return finish('skipped', 'not a git repository');
   }
   const service =
@@ -167,6 +147,8 @@ export async function buildProjectGraph(opts: BuildProjectGraphOptions): Promise
   try {
     const graph = await service.graph(root.root, undefined, {
       onProgress: (p) => {
+        step.progress = p;
+        opts.onProgress?.(p);
         const line = lines.line(p);
         if (line) say(line);
         if (p.phase === 'done') {
@@ -174,11 +156,19 @@ export async function buildProjectGraph(opts: BuildProjectGraphOptions): Promise
         }
       },
     });
+    step.stats ??= {
+      files: graph.stats.files,
+      edges: Object.values(graph.stats.edges).reduce((total, n) => total + n, 0),
+      symbols: graph.stats.symbols,
+      skipped: graph.skipped.length,
+      ms: graph.stats.ms,
+    };
     step.tree_hash = graph.treeHash;
+    step.source_version = graph.version;
     return finish('done', null);
   } catch (e) {
     const message = (e as Error).message ?? String(e);
-    say(`The code graph could not be built: ${message}`);
+    say(`Couldn’t build the code graph (${message}).`);
     return finish('failed', message);
   } finally {
     if (!opts.graph) service.close();
@@ -189,16 +179,18 @@ export interface SetupStatusView {
   /** `done` once every step that applies has finished. */
   state: SetupStatus;
   graph: GraphSetupStep;
+  enabled: boolean;
 }
 
 /**
- * The daemon's side: serves the setup status and runs the graph build once when the project has
- * no record yet and `setup.graph` is on, recording every line as an observation.
+ * Serves setup status and builds or refreshes the graph in the background when indexing is enabled.
  */
 export class SetupManager {
   #graph: GraphSetupStep;
   #running: Promise<void> | null = null;
   #stopped = false;
+  #checkedGitEntry = false;
+  #checkingIndex = false;
 
   constructor(
     private readonly opts: {
@@ -214,21 +206,65 @@ export class SetupManager {
 
   status(): SetupStatusView {
     const g = this.#graph;
-    return { state: g.status === 'pending' ? (this.opts.enabled() ? 'pending' : 'skipped') : g.status, graph: g };
+    const enabled = this.opts.enabled();
+    const state = this.#checkingIndex ? 'pending' : g.status;
+    return { state: !enabled && state === 'pending' ? 'skipped' : state, graph: g, enabled };
   }
 
   /** Whether a build must run now: no finished record and the setting is on. */
-  needed(): boolean {
-    return this.opts.enabled() && (this.#graph.status === 'pending' || this.#graph.status === 'failed');
+  needed(retry = false): boolean {
+    const status = this.#graph.status;
+    return (
+      this.opts.enabled() &&
+      (status === 'pending' ||
+        status === 'failed' ||
+        status === 'running' ||
+        (status === 'skipped' && (retry || (!this.#checkedGitEntry && this.gitEntryExists()))))
+    );
+  }
+
+  private gitEntryExists(): boolean {
+    return existsSync(path.join(this.opts.project.root, '.git'));
+  }
+
+  /** Detects a project that gained a Git repository while it was open. */
+  reconsiderGit(): void {
+    if (this.#graph.status === 'skipped' && this.needed()) void this.start();
   }
 
   /** Runs the build in the background when it is needed; resolves when it has finished. */
-  start(): Promise<void> {
+  start(retry = false): Promise<void> {
     if (this.#running) return this.#running;
-    if (this.#stopped || !this.needed()) return Promise.resolve();
-    this.#running = this.run().finally(() => {
-      this.#running = null;
-    });
+    if (this.#stopped || !this.needed(retry)) return Promise.resolve();
+    return this.track(this.run());
+  }
+
+  /** On reopen, verify the saved graph against this checkout without holding up Studio. */
+  startAtOpen(): Promise<void> {
+    if (this.#running || this.#graph.status !== 'done' || !this.opts.enabled() || this.#stopped) return this.start();
+    this.#checkingIndex = true;
+    return this.track(this.checkIndex());
+  }
+
+  private async checkIndex(): Promise<void> {
+    const root = await GitRoot.open(this.opts.project.root).catch(() => null);
+    const identity = await root?.identity().catch(() => null);
+    this.#checkingIndex = false;
+    if (!this.#stopped && (!identity || identity.version !== this.#graph.source_version)) await this.run();
+  }
+
+  private track(run: Promise<void>): Promise<void> {
+    this.#running = run
+      .catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.#graph = { ...this.#graph, status: 'failed', reason, finished_at: new Date().toISOString() };
+        this.observe('setup.failed', { status: 'failed', reason });
+        this.opts.logger.warn('setup did not finish', { message: reason });
+      })
+      .finally(() => {
+        this.#checkingIndex = false;
+        this.#running = null;
+      });
     return this.#running;
   }
 
@@ -255,10 +291,15 @@ export class SetupManager {
   }
 
   private async run(): Promise<void> {
+    this.#graph = { ...emptyStep(), status: 'running', started_at: new Date().toISOString() };
+    this.#checkedGitEntry = this.gitEntryExists();
     this.observe('setup.started', {});
     this.#graph = await buildProjectGraph({
       projectRoot: this.opts.project.root,
       graph: this.opts.graph,
+      onProgress: (progress) => {
+        this.#graph = { ...this.#graph, progress };
+      },
       onLine: (line) => {
         this.#graph = { ...this.#graph, status: 'running', lines: [...this.#graph.lines, line] };
         this.observe('setup.progress', { line });

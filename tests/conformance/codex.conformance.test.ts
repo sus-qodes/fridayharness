@@ -102,7 +102,7 @@ interface CodexConformanceSubject extends Omit<ConformanceSubject, 'attach'> {
 /** A daemon, and a way to attach Codex adapters whose scripted hosts play `script`. */
 async function subject(script: unknown): Promise<CodexConformanceSubject> {
   const clock = new FakeClock(new Date().toISOString());
-  const td = await startTestDaemon(ws(), { clock });
+  const td = await startTestDaemon(ws(), { clock, git: true });
   const dir = path.join(ws().root, 'codex');
   mkdirSync(dir, { recursive: true });
   const scriptFile = path.join(dir, 'script.json');

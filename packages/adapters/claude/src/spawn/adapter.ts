@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   AttemptStops,
+  answerOf,
   classifyHostFailure,
+  continuesAsFollowUp,
   FINAL_SCHEMA,
+  followUpMessage,
   type GenericHarnessClient,
   type HarnessDescriptor,
   type HostFailureSite,
@@ -13,9 +16,10 @@ import {
   type Registration,
   relayedMessage,
   SpawnLink,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
 import { type FridayTool, SPAWNED_AGENT_TOOLS, spawnedAgentToolsFor, spawnedToolsRule } from '@friday/mcp-server';
 import type { InboxItem, OutboundMessage, TaskStartParams } from '@friday/protocol';
 import { type DaemonClient, FRIDAY_VERSION, firstTaskMessage, holdsContract, renderContextMarkdown } from '@friday/sdk';
@@ -51,8 +55,12 @@ export interface ClaudeSpawnOptions {
   hook: { command: string; args: readonly string[] };
   /** Reasoning effort; the host's default otherwise. */
   effort?: string;
-  /** A spending cap for each attempt's session (`--max-budget-usd`); none otherwise. */
-  maxBudgetUsd?: number;
+  /**
+   * A spending cap for each attempt's session (`--max-budget-usd`); none otherwise. A function is
+   * asked at each attempt, so a limit a person raised applies to the next attempt without this
+   * adapter starting again.
+   */
+  maxBudgetUsd?: number | (() => number | undefined);
   /** Harness key; by default stable per project and agent, so a restart resumes its runs. */
   harnessKey?: string;
   /** Where each attempt's instructions and settings files go (default: the system temp folder). */
@@ -104,7 +112,14 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   sessionId: string;
+  /**
+   * Every id the attempt's session has had (a replacement may get a new one). Each reopens an
+   * agent's whole conversation, so each is taken out of the host's words before they leave here.
+   */
+  handles: Set<string>;
   group: ProcessGroup;
   /** The session's process; a continued session that could not resume is replaced by a new one. */
   proc: InteractiveProcess;
@@ -125,9 +140,19 @@ interface Attempt {
   verdict: { valid: true } | { valid: false; why: string } | null;
   /** The turn's first input was sent. */
   started: boolean;
+  /** The uuid of the message the turn was started with, and whether the host has taken it (its echo). */
+  openingId?: string;
+  openingTaken: boolean;
   stopping: boolean;
   done: boolean;
+  /** The spending cap this attempt's session runs with, and whether it is the agent's own. */
+  budget?: { cap_usd: number; own: boolean };
+  requestedEffort: string | null;
 }
+
+/** What a person reads when a session ended its turn with no answer at all. */
+const NO_ANSWER =
+  'It ended its turn without doing or saying anything, so nothing is claimed as done. Continue it, or give the task to another agent.';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 /** What `system/init` lists, by name: a string, or an object with a `name`. */
@@ -238,6 +263,7 @@ export class ClaudeSpawnAdapter {
         context_request: true,
         reconnect: true,
         model_control: 'set',
+        effort_control: 'task',
         hooks: true,
         // The session has none of Friday's MCP tools: its packets name none (ADR-0032 §8).
         friday_tools: false,
@@ -263,6 +289,14 @@ export class ClaudeSpawnAdapter {
 
   #log(msg: string): void {
     this.opts.log?.(msg);
+  }
+
+  /**
+   * The host's own words, fit to leave this adapter (a log line, a report Friday stores): the ids
+   * of the attempt's session are taken out, with any other handle the words could name.
+   */
+  #said(a: Attempt | undefined, text: string, ...handles: (string | null | undefined)[]): string {
+    return withoutSession(text, ...(a?.handles ?? []), ...handles);
   }
 
   /** Registers, keeps the lease, and serves Friday's instructions until stopped. */
@@ -316,9 +350,12 @@ export class ClaudeSpawnAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // Whatever refused the start may name the session it was asked for: the run's decline
+        // reason is shown on the board, so the handle is taken out of it and of the log line.
+        const said = this.#said(this.#attempts.get(p.run_id), (e as Error).message, p.session_ref, p.continue_session);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Claude Code could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Claude Code could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -337,9 +374,12 @@ export class ClaudeSpawnAdapter {
   ): Promise<{ sessionId: string; go: () => void }> {
     await this.#end(p.run_id);
     // `resume`: the same run after a restart or a human's decision; `continue`: a rework in the
-    // session of the attempt that failed (plan M13.2); `start`: a new session.
+    // session of the attempt that failed (plan M13.2), or a follow-up in the session that answered
+    // the conversation before (2026-12-05); `start`: a new session.
     const ref = how === 'resume' ? p.session_ref : how === 'continue' ? p.continue_session : null;
     const mode = ref ? how : 'start';
+    // A follow-up is another task than the one the session worked on.
+    const followUp = mode === 'continue' && continuesAsFollowUp(p);
     const sessionId = ref ?? randomUUID();
     // The session's hooks find this harness by the session id (the hooks route, ADR-0032 §11).
     await this.opts.bootstrap.post(this.opts.bootstrap.projectPath('/harness-sessions/bind'), {
@@ -357,9 +397,11 @@ export class ClaudeSpawnAdapter {
       runId: p.run_id,
     });
     const promptFile = path.join(dir, 'instructions.md');
-    // A continued session keeps the instructions it started with, byte for byte, so the host's
-    // prompt cache still holds its conversation (plan M13.2); a new one gets the attempt's packet.
-    const kept = mode === 'continue' ? this.#kept.get(sessionId) : undefined;
+    // A session continued for a rework keeps the instructions it started with, byte for byte, so
+    // the host's prompt cache still holds its conversation (plan M13.2); a new one gets the
+    // attempt's packet, and so does one continued for a follow-up: what it kept is the contract,
+    // the scope and the task id of the task before.
+    const kept = mode === 'continue' && !followUp ? this.#kept.get(sessionId) : undefined;
     let instructions = kept ?? (await this.#instructions(p, tools));
     this.#keep(sessionId, instructions);
     writeFileSync(promptFile, instructions.text);
@@ -375,7 +417,9 @@ export class ClaudeSpawnAdapter {
         },
       }),
     );
-    const budget = sessionBudgetUsd(this.opts.maxBudgetUsd, p.budget_usd);
+    const ownCap = this.#ownCap();
+    const budget = sessionBudgetUsd(ownCap, p.budget_usd);
+    const effort = p.effort ?? this.opts.effort;
     const args = (resumes: boolean) => [
       ...(this.opts.host.args ?? []),
       '-p',
@@ -405,7 +449,7 @@ export class ClaudeSpawnAdapter {
       '--json-schema',
       JSON.stringify(FINAL_SCHEMA),
       ...(p.model ? ['--model', p.model] : []),
-      ...(this.opts.effort ? ['--effort', this.opts.effort] : []),
+      ...(effort ? ['--effort', effort] : []),
       ...(budget === undefined ? [] : ['--max-budget-usd', String(budget)]),
     ];
     const group = this.#groups.create();
@@ -427,9 +471,13 @@ export class ClaudeSpawnAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       sessionId,
+      handles: new Set([sessionId]),
       group,
       proc: launch(mode !== 'start', group),
+      requestedEffort: effort ?? null,
       continuing: mode === 'continue',
       files: [dir],
       relayed: new Map(),
@@ -438,17 +486,24 @@ export class ClaudeSpawnAdapter {
       lastText: '',
       verdict: null,
       started: false,
+      openingTaken: false,
       stopping: false,
       done: false,
+      // The agent's own cap is the one that applies unless the task's is smaller: Friday ends an
+      // attempt at the task's cap itself, from the cost the host reports.
+      ...(budget === undefined ? {} : { budget: { cap_usd: budget, own: ownCap !== undefined && budget === ownCap } }),
     };
     const attempt = a;
     this.#attempts.set(p.run_id, attempt);
     /** The text that starts the turn, for the session as it now is. */
     const opening = () =>
       attempt.continuing
-        ? // A rework continues the session that did the work: why its claim was refused (plan M13.2).
-          (p.note ??
-          "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
+        ? followUp
+          ? // A follow-up continues the session that answered before: the new task's own instruction.
+            followUpMessage(p)
+          : // A rework continues the session that did the work: why its claim was refused (plan M13.2).
+            (p.note ??
+            "Friday's verification refused your completion claim. Fix the task in this worktree, then give your final answer again.")
         : mode === 'resume'
           ? // A human's decision says why the run continues (plan M9 §5.6); otherwise it restarted.
             (p.note ?? 'The previous session of this task ended unexpectedly. Continue the task where you left off.')
@@ -456,7 +511,8 @@ export class ClaudeSpawnAdapter {
             firstTaskMessage(p, instructions.contract);
     const start = () => {
       try {
-        this.#send(attempt, opening());
+        attempt.openingTaken = false;
+        attempt.openingId = this.#send(attempt, opening());
         attempt.started = true;
         return true;
       } catch (e) {
@@ -467,7 +523,7 @@ export class ClaudeSpawnAdapter {
           return true;
         }
         // The session cannot be given its task: the attempt is over, and Friday's recovery decides.
-        this.#log(`the turn of ${attempt.taskId} could not start: ${(e as Error).message}`);
+        this.#log(`the turn of ${attempt.taskId} could not start: ${this.#said(attempt, (e as Error).message)}`);
         void this.#lost(attempt, (e as Error).message);
         return false;
       }
@@ -481,7 +537,9 @@ export class ClaudeSpawnAdapter {
           // with): the attempt starts in a new session with its packet and the handoff summary, as
           // any other rework starts (plan M13.2): under the same id, which Friday knows the run by,
           // and when the host refuses that id too, under a new one bound to this harness.
-          this.#log(`${attempt.taskId}: the session could not be continued (${why.slice(0, 200)}); starting a new one`);
+          // The host names the session it refuses: its handle stays out of the log.
+          const said = this.#said(attempt, why).slice(0, 200);
+          this.#log(`${attempt.taskId}: the session could not be continued (${said}); starting a new one`);
           const fresh = !attempt.continuing;
           attempt.continuing = false;
           attempt.replaced += 1;
@@ -490,6 +548,7 @@ export class ClaudeSpawnAdapter {
           attempt.relayed.clear();
           if (fresh) {
             attempt.sessionId = randomUUID();
+            attempt.handles.add(attempt.sessionId);
             try {
               await this.opts.bootstrap.post(this.opts.bootstrap.projectPath('/harness-sessions/bind'), {
                 vendor: 'claude-code',
@@ -618,11 +677,16 @@ export class ClaudeSpawnAdapter {
     try {
       m = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      this.#log(`claude: ${line.slice(0, 300)}`);
+      this.#log(`claude: ${this.#said(a, line).slice(0, 300)}`);
       return;
     }
     if (m.type === 'system' && m.subtype === 'init') {
       this.#initialised(a, m);
+      return;
+    }
+    if (m.type === 'user' && typeof m.uuid === 'string' && m.uuid === a.openingId) {
+      // The host took the message the turn was started with: what it answers from here is the turn's.
+      a.openingTaken = true;
       return;
     }
     if (m.type === 'user' && typeof m.uuid === 'string' && a.relayed.has(m.uuid)) {
@@ -643,7 +707,28 @@ export class ClaudeSpawnAdapter {
       if (text) a.lastText = text;
       return;
     }
-    if (m.type === 'result') void this.#finish(a, m);
+    if (m.type === 'result') {
+      // A resumed session first answers what it had queued itself (a background command of the
+      // process before it, reported as "didn't finish"): a turn of its own with no model call and
+      // nothing said, before it takes the message it was resumed with. That empty result was read
+      // as the task's final answer: a session a person had just continued was recorded as a
+      // completion claim "done", three seconds later, with every check still to fail (2.1.306,
+      // 2026-11-18). A result is the turn's only once the host took the turn's message; an error
+      // is never waited out.
+      if (
+        m.subtype === 'success' &&
+        m.is_error !== true &&
+        a.openingId !== undefined &&
+        !a.openingTaken &&
+        num(m.num_turns) === 0 &&
+        m.structured_output === undefined &&
+        !str(m.result)
+      ) {
+        this.#log(`${a.taskId}: an empty result before the turn's message was taken is not the turn's; waiting`);
+        return;
+      }
+      void this.#finish(a, m);
+    }
   }
 
   /**
@@ -692,10 +777,25 @@ export class ClaudeSpawnAdapter {
       permission_mode: m.permissionMode ?? null,
       model: m.model ?? null,
       host_version: m.claude_code_version ?? this.opts.host.version ?? null,
+      requested_effort: a.requestedEffort,
+      reasoning_effort: str(m.effort) ?? null,
       repository_config: 'ignored',
     });
     if (str(m.model)) void this.#event(a, 'model.observed', { model: m.model, basis: 'reported' });
     if (!a.verdict.valid) void this.#lost(a, a.verdict.why, 'turn');
+  }
+
+  /** The agent's own cap for the attempt that starts now; none when it cannot be read. */
+  #ownCap(): number | undefined {
+    const own = this.opts.maxBudgetUsd;
+    if (typeof own !== 'function') return own;
+    try {
+      const now = own();
+      return typeof now === 'number' && Number.isFinite(now) && now > 0 ? now : undefined;
+    } catch (e) {
+      this.#log(`the spending cap could not be read: ${(e as Error).message}`);
+      return undefined;
+    }
   }
 
   async #finish(a: Attempt, m: Record<string, unknown>): Promise<void> {
@@ -720,7 +820,15 @@ export class ClaudeSpawnAdapter {
     const spent = { events: [{ event_type: 'host.usage', data: hostUsage(m) }], stop: () => stopped };
     if (m.subtype === 'success' && m.is_error !== true) {
       const final = parseFinal(m.structured_output ?? str(m.result) ?? a.lastText, a.lastText);
-      if (final.status === 'blocked') {
+      // A turn that answered nothing claims nothing: it is said to a person, never taken as "done".
+      const silent = m.structured_output === undefined && !str(m.result) && !a.lastText.trim();
+      if (silent) {
+        void reports.report(
+          'result',
+          { ...ids, status: 'blocked', summary: 'ended without an answer', blocked_reason: NO_ANSWER },
+          spent,
+        );
+      } else if (final.status === 'blocked') {
         void reports.report(
           'result',
           {
@@ -732,20 +840,23 @@ export class ClaudeSpawnAdapter {
           spent,
         );
       } else {
-        // The changed paths are the worktree's, never the model's list (plan M13.4).
-        const changed = new Set<string>();
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the attempt's own changes, never pre-existing shared-checkout dirt.
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [],
+        });
         void reports.report(
           'result',
           {
             ...ids,
             status: 'completed_claim',
             summary: final.summary.slice(0, 2000) || 'done',
-            changed_paths: [...changed].slice(0, 200),
+            // A question's answer: the field it was asked for, else what the session last wrote
+            // when that says more than its summary (Friday keeps it only for a question).
+            ...answerOf(final, a.lastText),
+            changed_paths: changed.slice(0, 200),
             // What the session says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },
@@ -754,17 +865,21 @@ export class ClaudeSpawnAdapter {
       }
     } else {
       const message = `the Claude Code turn ended: ${String(m.subtype ?? 'error')}${str(m.result) ? `: ${m.result}` : ''}`;
+      // The host stopped at the spending cap of its session (`error_max_budget_usd`): said as that,
+      // with the figures, so Friday asks a human instead of running the task again at the same cap.
+      const capped = m.subtype === 'error_max_budget_usd' && a.budget?.own ? a.budget : undefined;
       // A turn the host ended because it could not serve it (not signed in, rate limited) is the
       // host's failure (ADR-0035 §3); any other error of the turn is the work's.
-      const failure = classifyHostFailure(message, 'turn');
+      const failure = capped ? null : classifyHostFailure(message, 'turn');
       void reports.report(
         'error',
         {
           ...ids,
-          message: message.slice(0, 2000),
+          message: this.#said(a, message).slice(0, 2000),
           // The attempt is over (its session ends below): Friday's recovery decides what follows.
           fatal: true,
           ...(failure ? { failure } : {}),
+          ...(capped ? { spending_cap: { cap_usd: capped.cap_usd, cost_usd: num(m.total_cost_usd) } } : {}),
         },
         spent,
       );
@@ -787,7 +902,9 @@ export class ClaudeSpawnAdapter {
       {
         task_id: a.taskId,
         run_id: a.runId,
-        message: `Claude Code stopped: ${why}`.slice(0, 2000),
+        // The host names the session it could not reopen: the message is stored, shown beside the
+        // tool and handed to the next agent, so the handle is taken out of it first.
+        message: `Claude Code stopped: ${this.#said(a, why)}`.slice(0, 2000),
         fatal: true,
         ...(failure ? { failure } : {}),
       },

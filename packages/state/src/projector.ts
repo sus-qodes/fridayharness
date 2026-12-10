@@ -69,6 +69,18 @@ const AGENT_CHANGES: Record<string, Encoder> = {
   role: 'role',
 };
 
+/** What `conversation.turn_changed` may change on a turn. */
+const TURN_CHANGES: Record<string, Encoder> = {
+  status: 'status',
+  task_id: 'task_id',
+  run_id: 'run_id',
+  agent_key: 'agent_key',
+  connection: 'connection',
+  model: 'model',
+  effort: 'effort',
+  note: { column: 'note_json', encode: (v) => (v === null || v === undefined ? null : toJson(v)) },
+};
+
 type Payload = Record<string, unknown>;
 const str = (v: unknown): string => String(v);
 const opt = (v: unknown): SqlValue => (v === undefined ? null : (v as SqlValue));
@@ -159,6 +171,23 @@ export class StateProjector implements Projector {
             "UPDATE task_runs SET execution_root = ?, base_commit = ?, branch_ref = ?, workspace = 'ready' WHERE run_id = ?",
           )
           .run(str(p.execution_root), opt(p.base_commit), opt(p.branch_ref), str(p.run_id));
+        if (p.worktree_id) {
+          this.db
+            .prepare('UPDATE worktrees SET base_commit = ?, updated_at = ? WHERE worktree_id = ?')
+            .run(opt(p.base_commit), e.occurred_at, str(p.worktree_id));
+        }
+        return;
+      case 'run.session_noted':
+        // A host that names its session only after the run started (Antigravity, 2026-12-02).
+        this.db
+          .prepare('UPDATE task_runs SET session_ref = ? WHERE run_id = ? AND session_ref IS NULL')
+          .run(str(p.session_ref), str(p.run_id));
+        return;
+      case 'run.baseline_recorded':
+        // Captured once before the attempt's model can act; kept if resumed so verification spans the run.
+        this.db
+          .prepare('UPDATE task_runs SET baseline_json = ? WHERE run_id = ? AND baseline_json IS NULL')
+          .run(toJson(p.baseline), str(p.run_id));
         return;
       case 'run.rebound':
         // The run's work now lives in a worktree of this clone (review M7.1 R05).
@@ -625,6 +654,12 @@ export class StateProjector implements Projector {
           .prepare("UPDATE approvals SET status = 'revoked', note = ? WHERE approval_id = ?")
           .run(opt(p.note), str(p.approval_id));
         return;
+      // The agent's own words for a request the hook had already made (2026-11-18): one card, both reasons.
+      case 'approval.reason_added':
+        this.db
+          .prepare('UPDATE approvals SET purpose = ? WHERE approval_id = ?')
+          .run(opt(p.purpose), str(p.approval_id));
+        return;
       case 'escalation.requested': {
         const x = p.escalation as Payload;
         this.db
@@ -1015,6 +1050,103 @@ export class StateProjector implements Projector {
           );
         return;
       }
+      // ---- conversations (2026-12-05, docs/CHAT_PLAN.md)
+      case 'conversation.created': {
+        const c = p.conversation as Payload;
+        this.db
+          .prepare(
+            `INSERT INTO conversations (id, project_id, title, created_at, updated_at, last_position, read_position)
+             VALUES (?, ?, ?, ?, ?, 0, 0)`,
+          )
+          .run(str(c.id), e.project_id, str(c.title), str(c.created_at), str(c.created_at));
+        return;
+      }
+      case 'conversation.turn_added':
+        this.insertTurn(e, p.turn as Payload);
+        return;
+      case 'conversation.turn_started': {
+        const res = this.db
+          .prepare(
+            `UPDATE conversation_turns SET status = 'running', goal_id = COALESCE(?, goal_id),
+               task_id = COALESCE(?, task_id), updated_at = ? WHERE id = ? AND kind = 'message'`,
+          )
+          .run(opt(p.goal_id), opt(p.task_id), e.occurred_at, str(p.turn_id));
+        if (res.changes !== 1)
+          throw new FridayError('internal_error', `event ${e.type}: turn ${str(p.turn_id)} not found`);
+        this.touchConversation(e, str(p.conversation_id), e.occurred_at);
+        return;
+      }
+      case 'conversation.turn_replied': {
+        // The one reply of a message: written once, and written again when the same work reports again.
+        const r = p.turn as Payload;
+        if (p.revised) {
+          const res = this.db
+            .prepare(
+              `UPDATE conversation_turns SET author = ?, text = ?, text_artifact_ref = ?, task_id = ?, run_id = ?,
+                 agent_key = ?, connection = ?, model = ?, effort = ?, note_json = ?, revision = ?, updated_at = ?
+               WHERE id = ? AND kind = 'reply'`,
+            )
+            .run(
+              str(r.author),
+              str(r.text),
+              opt(r.text_artifact_ref),
+              opt(r.task_id),
+              opt(r.run_id),
+              opt(r.agent_key),
+              opt(r.connection),
+              opt(r.model),
+              opt(r.effort),
+              r.note ? toJson(r.note) : null,
+              opt(r.revision),
+              str(r.updated_at),
+              str(r.id),
+            );
+          if (res.changes !== 1)
+            throw new FridayError('internal_error', `event ${e.type}: reply ${str(r.id)} not found`);
+          // A reply written again was not seen yet: what the person has read ends before it.
+          this.db
+            .prepare('UPDATE conversations SET read_position = MIN(read_position, ?) WHERE id = ?')
+            .run(Number(r.position) - 1, str(r.conversation_id));
+          this.touchConversation(e, str(r.conversation_id), str(r.updated_at));
+        } else {
+          this.insertTurn(e, r);
+        }
+        const res = this.db
+          .prepare(
+            `UPDATE conversation_turns SET status = 'answered', task_id = COALESCE(?, task_id),
+               run_id = COALESCE(?, run_id), updated_at = ? WHERE id = ? AND kind = 'message'`,
+          )
+          .run(opt(r.task_id), opt(r.run_id), str(r.updated_at), str(r.reply_to));
+        if (res.changes !== 1)
+          throw new FridayError('internal_error', `event ${e.type}: turn ${str(r.reply_to)} not found`);
+        return;
+      }
+      case 'conversation.turn_changed':
+        this.update('conversation_turns', 'id', str(p.turn_id), (p.changes as Payload) ?? {}, TURN_CHANGES, e, {});
+        this.touchConversation(e, str(p.conversation_id), e.occurred_at);
+        return;
+      case 'conversation.goal_linked':
+        // The goal is the key: a goal belongs to exactly one conversation.
+        this.db
+          .prepare(
+            'INSERT INTO conversation_goals (goal_id, project_id, conversation_id, turn_id, linked_at) VALUES (?, ?, ?, ?, ?)',
+          )
+          .run(str(p.goal_id), e.project_id, str(p.conversation_id), opt(p.turn_id), e.occurred_at);
+        if (p.turn_id) {
+          this.db
+            .prepare('UPDATE conversation_turns SET goal_id = ? WHERE id = ? AND goal_id IS NULL')
+            .run(str(p.goal_id), str(p.turn_id));
+        }
+        return;
+      case 'conversation.read': {
+        const res = this.db
+          .prepare('UPDATE conversations SET read_position = MAX(read_position, ?) WHERE id = ?')
+          .run(Number(p.position), str(p.conversation_id));
+        if (res.changes !== 1) {
+          throw new FridayError('internal_error', `event ${e.type}: conversation ${str(p.conversation_id)} not found`);
+        }
+        return;
+      }
       default:
         if (t.startsWith('task.') && p.transition) {
           this.update('tasks', 'task_id', str(p.task_id), (p.changes as Payload) ?? {}, TASK_CHANGES, e, {
@@ -1033,7 +1165,7 @@ export class StateProjector implements Projector {
   }
 
   private update(
-    table: 'tasks' | 'task_runs' | 'harnesses' | 'agents',
+    table: 'tasks' | 'task_runs' | 'harnesses' | 'agents' | 'conversation_turns',
     idColumn: string,
     id: string,
     changes: Payload,
@@ -1068,6 +1200,64 @@ export class StateProjector implements Projector {
     if (sets.length === 0) return;
     const res = this.db.prepare(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${idColumn} = ?`).run(...params, id);
     if (res.changes !== 1) throw new FridayError('internal_error', `event ${e.type}: ${table} row ${id} not found`);
+  }
+
+  /**
+   * A turn as its event carries it: its place in the line, its text and its times all come from the
+   * payload, so a replay writes the same row. The conversation's last position follows.
+   */
+  private insertTurn(e: StoredEvent, t: Payload): void {
+    this.db
+      .prepare(
+        `INSERT INTO conversation_turns (id, project_id, conversation_id, position, kind, author, mode, status, text,
+           text_artifact_ref, reply_to, from_turn, goal_id, task_id, run_id, agent_key, connection, model, effort,
+           pick_json, note_json, revision, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        str(t.id),
+        e.project_id,
+        str(t.conversation_id),
+        Number(t.position),
+        str(t.kind),
+        str(t.author),
+        opt(t.mode),
+        str(t.status),
+        str(t.text),
+        opt(t.text_artifact_ref),
+        opt(t.reply_to),
+        opt(t.from_turn),
+        opt(t.goal_id),
+        opt(t.task_id),
+        opt(t.run_id),
+        opt(t.agent_key),
+        opt(t.connection),
+        opt(t.model),
+        opt(t.effort),
+        t.pick ? toJson(t.pick) : null,
+        t.note ? toJson(t.note) : null,
+        opt(t.revision),
+        str(t.created_at),
+        str(t.updated_at),
+      );
+    const res = this.db
+      .prepare(
+        'UPDATE conversations SET last_position = MAX(last_position, ?), updated_at = MAX(updated_at, ?) WHERE id = ?',
+      )
+      .run(Number(t.position), str(t.updated_at), str(t.conversation_id));
+    if (res.changes !== 1) {
+      throw new FridayError('internal_error', `event ${e.type}: conversation ${str(t.conversation_id)} not found`);
+    }
+  }
+
+  /** Something happened in a conversation: it moves up the list. */
+  private touchConversation(e: StoredEvent, conversationId: string, at: string): void {
+    const res = this.db
+      .prepare('UPDATE conversations SET updated_at = MAX(updated_at, ?) WHERE id = ?')
+      .run(at, conversationId);
+    if (res.changes !== 1) {
+      throw new FridayError('internal_error', `event ${e.type}: conversation ${conversationId} not found`);
+    }
   }
 
   private insertTask(e: StoredEvent, t: Payload): void {
@@ -1115,8 +1305,8 @@ export class StateProjector implements Projector {
     this.db
       .prepare(
         `INSERT INTO goals (goal_id, project_id, request, objective, constraints_json, outcomes_json,
-           non_goals_json, definition_of_done_json, priority, status, created_by_kind, created_by_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`,
+           non_goals_json, definition_of_done_json, priority, status, created_by_kind, created_by_id, created_at, updated_at, mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?)`,
       )
       .run(
         str(g.goal_id),
@@ -1132,6 +1322,7 @@ export class StateProjector implements Projector {
         str(by.id),
         e.occurred_at,
         e.occurred_at,
+        g.mode === 'do' || g.mode === 'ask' ? g.mode : 'plan',
       );
   }
 
@@ -1288,8 +1479,8 @@ export class StateProjector implements Projector {
       );
     const insert = this.db.prepare(
       `INSERT INTO plan_tasks (plan_id, version, key, project_id, position, change, task_id, kind, summary, description,
-         acceptance_criteria_json, depends_on_json, scope_json, role, priority, risk_level, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         acceptance_criteria_json, depends_on_json, scope_json, role, priority, risk_level, note, assign_to)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     ((plan.tasks as Payload[] | undefined) ?? []).forEach((t, i) => {
       insert.run(
@@ -1310,6 +1501,7 @@ export class StateProjector implements Projector {
         str(t.priority),
         str(t.risk_level),
         opt(t.note),
+        opt(t.assign_to),
       );
     });
   }

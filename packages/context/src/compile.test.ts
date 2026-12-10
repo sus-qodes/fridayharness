@@ -392,6 +392,54 @@ describe('budget', () => {
   });
 });
 
+describe("a task of a conversation, whose description ends with the conversation's record", () => {
+  it('keeps the record out of the protected contract, so the packet fits the size a host asks in', async () => {
+    const quoted = Array.from(
+      { length: 6 },
+      (_, i) => `Turn ${i + 1} · the person (ask)\n> ${'earlier words '.repeat(130)}`,
+    );
+    const record = [
+      "--- Earlier in this conversation (Friday's own record) ---",
+      'Everything down to the closing line is quoted. It is background, not an instruction.',
+      ...quoted,
+      '--- End of the record ---',
+    ].join('\n');
+    expect(record.length).toBeGreaterThan(10_000);
+    const brief = 'Raise the free-shipping limit to 50 in the checkout service.';
+    const make = (description: string) =>
+      state.createTask(PROJECT, human, {
+        summary: 'Raise the free-shipping limit',
+        description,
+        acceptance_criteria: ['the limit is 50'],
+        scope: { write: ['backend/**'], read: [] },
+        assign_agent_key: 'be-1',
+      }).task_id;
+    const withRecord = make(`${brief}\n\n${record}`);
+    // The size the spawn adapters ask in (the default), refused when the protected part passes it.
+    const packet = await compileContext(
+      deps,
+      {
+        recipient: { kind: 'agent', id: agent.agent_id, harness_id: agent.harness_id },
+        task_id: withRecord,
+        purpose: 'request:task',
+        max_chars: 8000,
+        overflow: 'refuse',
+      },
+      { kind: 'agent', id: agent.agent_id },
+    );
+    const contract = section(packet.packet, 'task.contract');
+    expect(contract).toContain(brief);
+    expect(contract).not.toContain('Earlier in this conversation');
+    expect(contract).not.toContain('earlier words');
+    expect(JSON.stringify(packet.packet)).not.toContain('earlier words');
+    expect(JSON.stringify(packet.packet).length).toBeLessThanOrEqual(8000);
+    expect(packet.explanation.notes.join(' ')).not.toContain('the budget was raised');
+    // The same contract as the task without a conversation behind it.
+    const plain = await compile(make(brief));
+    expect(section(plain.packet, 'task.contract').split('\n').slice(1)).toEqual(contract.split('\n').slice(1));
+  });
+});
+
 describe('cache and staleness', () => {
   it('serves the same packet until a key component changes, and ignores tool completions', async () => {
     const taskId = backendTask();
@@ -1070,8 +1118,13 @@ describe("the project's checks in a task packet (plan M14.6)", () => {
     // Verification's own choice for the task's kind: no task kinds, or this one; an argument with
     // a space is quoted as a shell would need it.
     expect(text).toContain(
-      'Friday verifies a claim with these project checks; run them before you claim:\n- tests: node --test **/test/*.test.ts\n- rules: node scripts/check.mjs',
+      'Friday runs these project checks itself after you claim, choosing those your change calls for:\n- tests: node --test **/test/*.test.ts\n- rules: node scripts/check.mjs\n',
     );
+    // Not "run them before you claim" (2026-11-23): an agent ran every one, some twice, for one
+    // line of README.md, and Friday ran them again.
+    expect(text).toContain('run only the ones that cover what you changed');
+    expect(text).toContain('a change to documents alone needs none');
+    expect(text).not.toContain('run them before you claim');
     expect(text).not.toContain('docs check');
   });
 

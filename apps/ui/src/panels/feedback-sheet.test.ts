@@ -8,20 +8,20 @@ describe('feedbackSheet', () => {
     const close = vi.fn();
     const sheet = feedbackSheet(ctx, close);
 
-    expect(sheet.title).toBe('Friday Oversight & Feedback');
+    expect(sheet.title).toBe('Friday oversight and feedback');
     expect(sheet.size).toBe('md');
 
     const catButtons = Array.from(sheet.el.querySelectorAll('.fb-seg-btn'));
     expect(catButtons).toHaveLength(3);
-    expect(catButtons[0]?.textContent).toBe('Customer Feedback');
-    expect(catButtons[1]?.textContent).toBe('Agent Oversight');
-    expect(catButtons[2]?.textContent).toBe('Issue Report');
+    expect(catButtons[0]?.textContent).toBe('Customer feedback');
+    expect(catButtons[1]?.textContent).toBe('Agent oversight');
+    expect(catButtons[2]?.textContent).toBe('Issue report');
 
     const ratePills = Array.from(sheet.el.querySelectorAll('.fb-rate-pill'));
     expect(ratePills).toHaveLength(3);
     expect(ratePills[0]?.textContent).toContain('Exceptional');
     expect(ratePills[1]?.textContent).toContain('Solid');
-    expect(ratePills[2]?.textContent).toContain('Needs Polish');
+    expect(ratePills[2]?.textContent).toContain('Needs polish');
 
     const textarea = sheet.el.querySelector('textarea.fb-textarea');
     expect(textarea).not.toBeNull();

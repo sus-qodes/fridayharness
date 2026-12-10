@@ -6,6 +6,8 @@
  * Pure: no DOM, no daemon.
  */
 import type { LivePlanVersion, SnapshotTask } from '@friday/protocol';
+import { cleanText, truncate } from '../ui/format.js';
+import { statusLook } from './status.js';
 
 export const TASK_KINDS = ['implementation', 'verification', 'review', 'research', 'docs', 'chore'] as const;
 export type DraftKind = (typeof TASK_KINDS)[number];
@@ -25,6 +27,8 @@ const TERMINAL = new Set(['COMPLETED', 'CANCELLED', 'ABANDONED']);
 
 const KEY_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const ROLE_RE = /^[a-z][a-z0-9-]{0,31}$/;
+/** An agent key, as the server's `AgentKeyRef` takes it. */
+const AGENT_KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Import refuses larger files (a plan is a few kilobytes). */
 export const MAX_IMPORT_BYTES = 1_000_000;
 
@@ -40,6 +44,11 @@ export interface DraftTask {
   scope: { write: string[]; read: string[] };
   priority: DraftPriority;
   risk_level: DraftRisk;
+  /**
+   * The agent this task is for (`dev-1`): reserved for it when the plan is approved, so no other
+   * agent takes it first. Absent or empty: Friday gives it to an agent by role.
+   */
+  assign_to?: string;
 }
 
 /** A first plan for a goal (`PlanDraft`). */
@@ -83,7 +92,7 @@ export interface DraftIssue {
   /**
    * Where it is: `objective`, `summary`, `plan`, `tasks`, `tasks.<i>.<field>` (`key`, `summary`,
    * `kind`, `role`, `description`, `acceptance_criteria`, `depends_on`, `scope.write`,
-   * `scope.read`, `priority`, `risk_level`), `rework.<task_id>`, `drop.<task_id>`; a revision's
+   * `scope.read`, `priority`, `risk_level`, `assign_to`), `rework.<task_id>`, `drop.<task_id>`; a revision's
    * new tasks use `new_tasks.<i>.<field>`.
    */
   path: string;
@@ -157,6 +166,7 @@ function cleanList(list: readonly string[]): string[] {
 /** A task as it is sent: trimmed text, empty lines and globs removed, an empty description left out. */
 export function normalizeTask(t: DraftTask): DraftTask {
   const description = (t.description ?? '').trim();
+  const assignTo = (t.assign_to ?? '').trim();
   return {
     key: t.key.trim(),
     summary: t.summary.trim(),
@@ -168,6 +178,7 @@ export function normalizeTask(t: DraftTask): DraftTask {
     scope: { write: cleanList(t.scope.write), read: cleanList(t.scope.read) },
     priority: t.priority,
     risk_level: t.risk_level,
+    ...(assignTo ? { assign_to: assignTo } : {}),
   };
 }
 
@@ -208,10 +219,22 @@ export function globsOverlap(a: readonly string[], b: readonly string[]): boolea
   return false;
 }
 
+/**
+ * Whether two writing tasks may run at the same time (the daemon's `canRunSideBySide`): their
+ * scopes are apart, or each has files of its own beside the ones they share (a router, a texts
+ * file, a changelog). Each then works in a copy of its own, and Friday merges their work.
+ */
+export function canRunSideBySide(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  if (!globsOverlap(a, b)) return true;
+  const own = (x: readonly string[], y: readonly string[]) => x.some((p) => !globsOverlap([p], y));
+  return own(a, b) && own(b, a);
+}
+
 /** Why a glob is not a project-relative POSIX glob, or null. */
 export function scopeGlobProblem(glob: string): string | null {
-  if (glob.length === 0) return 'a glob cannot be empty';
-  if (glob.length > 200) return 'a glob has at most 200 characters';
+  if (glob.length === 0) return 'a glob can’t be empty';
+  if (glob.length > 200) return 'a glob can have at most 200 characters';
   if (glob.startsWith('/') || /^[A-Za-z]:/.test(glob) || glob.includes('\\') || glob.split('/').includes('..')) {
     return `"${glob}": use a project-relative glob with forward slashes and no ".." (for example "backend/**")`;
   }
@@ -279,12 +302,12 @@ function overlaps(nodes: Map<string, Node>, involving?: ReadonlySet<string>): Dr
       const b = live[j] as Node;
       if (involving && !involving.has(a.id) && !involving.has(b.id)) continue;
       const ordered = before.get(a.id)?.has(b.id) || before.get(b.id)?.has(a.id);
-      if (ordered || !globsOverlap(a.write, b.write)) continue;
+      if (ordered || canRunSideBySide(a.write, b.write)) continue;
       const main = involving && !involving.has(b.id) ? a : b;
       const other = main === a ? b : a;
       issues.push({
         path: main.path,
-        message: `${a.label} and ${b.label} can run at the same time but both write ${a.write.join(', ')} / ${b.write.join(', ')}: add a dependency between them or give them disjoint write scopes`,
+        message: `${a.label} and ${b.label} can run at the same time but would change the same files (${a.write.join(', ')} / ${b.write.join(', ')}). Make one depend on the other, or give each its own files. Two tasks can share a few files (a router, a strings file, a changelog) when each also has files of its own`,
         ...(other.path ? { related: [other.path] } : {}),
       });
     }
@@ -297,7 +320,7 @@ function overlaps(nodes: Map<string, Node>, involving?: ReadonlySet<string>): Dr
 function lengthIssue(value: string, min: number, max: number, what: string): string | null {
   const n = Array.from(value).length;
   if (n < min) return min <= 1 ? `${what} is required` : `${what} needs at least ${min} characters`;
-  if (n > max) return `${what} has at most ${max} characters`;
+  if (n > max) return `${what} can have at most ${max} characters`;
   return null;
 }
 
@@ -311,7 +334,7 @@ function taskIssues(t: DraftTask, prefix: string, label: string): DraftIssue[] {
     KEY_RE.test(t.key) ? null : 'use 1-48 lowercase letters, digits and dashes, starting with a letter or digit',
   );
   add('summary', lengthIssue(t.summary, 3, 200, 'the summary'));
-  if (!(TASK_KINDS as readonly string[]).includes(t.kind)) add('kind', `"${t.kind}" is not a task kind`);
+  if (!(TASK_KINDS as readonly string[]).includes(t.kind)) add('kind', `"${t.kind}" isn’t a task type`);
   add(
     'role',
     ROLE_RE.test(t.role) ? null : 'roles are lowercase words such as "backend", "frontend", "qa" or "developer"',
@@ -322,7 +345,7 @@ function taskIssues(t: DraftTask, prefix: string, label: string): DraftIssue[] {
   else if (criteria.length > PLAN_LIMITS.maxCriteria)
     add('acceptance_criteria', `at most ${PLAN_LIMITS.maxCriteria} criteria`);
   else if (criteria.some((c) => Array.from(c).length > 300))
-    add('acceptance_criteria', 'each criterion has at most 300 characters');
+    add('acceptance_criteria', 'each criterion can have at most 300 characters');
   if (new Set(t.depends_on).size !== t.depends_on.length) add('depends_on', `${label} lists a dependency twice`);
   if (t.depends_on.length > PLAN_LIMITS.maxTasks) add('depends_on', `at most ${PLAN_LIMITS.maxTasks} dependencies`);
   for (const side of ['write', 'read'] as const) {
@@ -332,10 +355,15 @@ function taskIssues(t: DraftTask, prefix: string, label: string): DraftIssue[] {
     if (bad) add(`scope.${side}`, bad);
   }
   if (t.scope.write.length === 0 && !READ_ONLY_KINDS.includes(t.kind)) {
-    add('scope.write', `${label} must declare a write scope (only review and research tasks may be read-only)`);
+    add(
+      'scope.write',
+      `${label} must list the files it can change (only review and research tasks can change nothing)`,
+    );
   }
-  if (!(PRIORITIES as readonly string[]).includes(t.priority)) add('priority', `"${t.priority}" is not a priority`);
-  if (!(RISKS as readonly string[]).includes(t.risk_level)) add('risk_level', `"${t.risk_level}" is not a risk level`);
+  if (!(PRIORITIES as readonly string[]).includes(t.priority)) add('priority', `"${t.priority}" isn’t a priority`);
+  if (!(RISKS as readonly string[]).includes(t.risk_level)) add('risk_level', `"${t.risk_level}" isn’t a risk level`);
+  if (t.assign_to && !AGENT_KEY_RE.test(t.assign_to))
+    add('assign_to', 'an agent key is lowercase letters, digits and dashes, such as "dev-1"');
   return issues;
 }
 
@@ -355,7 +383,7 @@ export function validateFirstPlan(draft: FirstPlanDraft): DraftIssue[] {
   if (s) issues.push({ path: 'summary', message: s });
   if (draft.tasks.length === 0) issues.push({ path: 'tasks', message: 'a plan needs at least one task' });
   if (draft.tasks.length > PLAN_LIMITS.maxTasks)
-    issues.push({ path: 'tasks', message: `a plan has at most ${PLAN_LIMITS.maxTasks} tasks` });
+    issues.push({ path: 'tasks', message: `a plan can have at most ${PLAN_LIMITS.maxTasks} tasks` });
 
   const keys = new Set<string>();
   draft.tasks.forEach((t, i) => {
@@ -371,7 +399,7 @@ export function validateFirstPlan(draft: FirstPlanDraft): DraftIssue[] {
       else if (!keys.has(d))
         issues.push({
           path: `tasks.${i}.depends_on`,
-          message: `${label} depends on "${d}", which is not a task key in this plan`,
+          message: `${label} depends on "${d}", which isn’t a task key in this plan`,
         });
     }
     if (!nodes.has(t.key)) {
@@ -401,6 +429,11 @@ export function validateFirstPlan(draft: FirstPlanDraft): DraftIssue[] {
 export function validateRevision(draft: RevisionDraft, existing: readonly ExistingTask[]): DraftIssue[] {
   const issues: DraftIssue[] = [];
   const byId = new Map(existing.map((t) => [t.task_id, t]));
+  /** A task of the plan as a message names it: its plan key, else its summary; its id only when the plan has no such task. */
+  const named = (id: string): string => {
+    const t = byId.get(id);
+    return t ? taskName(t) : id;
+  };
   const usedKeys = new Set(existing.map((t) => t.key).filter((k): k is string => Boolean(k)));
   const dropped = new Set(draft.drop.map((d) => d.task_id));
   const reworked = new Set(draft.rework.map((r) => r.task_id));
@@ -408,41 +441,53 @@ export function validateRevision(draft: RevisionDraft, existing: readonly Existi
   const s = lengthIssue(draft.summary, 5, 1000, 'the summary');
   if (s) issues.push({ path: 'summary', message: s });
   if (draft.rework.length + draft.drop.length + draft.new_tasks.length === 0) {
-    issues.push({ path: 'plan', message: 'the revision changes nothing: rework, drop or add a task' });
+    issues.push({
+      path: 'plan',
+      message: 'the revision changes nothing. Request changes to a task, drop one or add one',
+    });
   }
-  for (const [name, n] of [
-    ['rework', draft.rework.length],
-    ['drop', draft.drop.length],
-    ['new_tasks', draft.new_tasks.length],
+  for (const [what, n] of [
+    ['changes can be requested for', draft.rework.length],
+    ['a revision can drop', draft.drop.length],
+    ['a revision can add', draft.new_tasks.length],
   ] as const) {
     if (n > PLAN_LIMITS.maxTasks)
-      issues.push({ path: 'plan', message: `${name} lists at most ${PLAN_LIMITS.maxTasks} tasks` });
+      issues.push({ path: 'plan', message: `${what} at most ${PLAN_LIMITS.maxTasks} tasks` });
   }
 
   for (const r of draft.rework) {
     const path = `rework.${r.task_id}`;
     const t = byId.get(r.task_id);
-    if (!t) issues.push({ path, message: `rework: ${r.task_id} is not a task of this plan` });
+    if (!t)
+      issues.push({ path, message: `${r.task_id} isn’t a task of this plan, so changes can’t be requested for it` });
     else if (!canRework(t))
-      issues.push({ path, message: `rework: ${r.task_id} is ${t.status}; only FAILED tasks can be reworked` });
-    if (dropped.has(r.task_id)) issues.push({ path, message: `${r.task_id} cannot be both reworked and dropped` });
+      issues.push({
+        path,
+        message: `${taskName(t)} is ${statusWord(t.status)}, and changes can be requested only for a task whose checks failed`,
+      });
+    if (dropped.has(r.task_id))
+      issues.push({
+        path,
+        message: `${named(r.task_id)} can’t be dropped in the revision that requests changes to it`,
+      });
     const n = lengthIssue(r.note, 3, 1000, 'the note');
     if (n) issues.push({ path, message: n });
   }
   for (const d of draft.drop) {
     const path = `drop.${d.task_id}`;
     const t = byId.get(d.task_id);
-    if (!t) issues.push({ path, message: `drop: ${d.task_id} is not a task of this plan` });
+    if (!t) issues.push({ path, message: `${d.task_id} isn’t a task of this plan, so it can’t be dropped` });
     else if (!canDrop(t))
       issues.push({
         path,
-        message: `drop: ${d.task_id} is ${t.status}; only tasks that have not started can be dropped`,
+        message: `${taskName(t)} is ${statusWord(t.status)}, and only tasks that haven’t started can be dropped`,
       });
     const n = lengthIssue(d.reason, 3, 500, 'the reason');
     if (n) issues.push({ path, message: n });
   }
-  if (reworked.size !== draft.rework.length) issues.push({ path: 'plan', message: 'rework lists a task twice' });
-  if (dropped.size !== draft.drop.length) issues.push({ path: 'plan', message: 'drop lists a task twice' });
+  if (reworked.size !== draft.rework.length)
+    issues.push({ path: 'plan', message: 'changes are requested twice for the same task' });
+  if (dropped.size !== draft.drop.length) issues.push({ path: 'plan', message: 'the same task is dropped twice' });
 
   const newKeys = new Set<string>();
   draft.new_tasks.forEach((t, i) => {
@@ -456,7 +501,7 @@ export function validateRevision(draft: RevisionDraft, existing: readonly Existi
     if (dropped.has(t.task_id) || TERMINAL.has(t.status)) continue;
     nodes.set(t.task_id, {
       id: t.task_id,
-      label: `task ${t.task_id}${t.key ? ` ("${t.key}")` : ''}`,
+      label: taskName(t),
       path: reworked.has(t.task_id) ? `rework.${t.task_id}` : '',
       deps: t.depends_on.filter((d) => byId.has(d)),
       write: t.write,
@@ -466,7 +511,7 @@ export function validateRevision(draft: RevisionDraft, existing: readonly Existi
       if (dropped.has(dep))
         issues.push({
           path: `drop.${dep}`,
-          message: `drop: ${dep} is still needed by ${t.task_id}; drop or rework that task too`,
+          message: `${named(dep)} can’t be dropped while ${taskName(t)} depends on it. Drop that task too, or request changes to it`,
         });
     }
   }
@@ -483,7 +528,7 @@ export function validateRevision(draft: RevisionDraft, existing: readonly Existi
         if (dropped.has(d) || dep.status === 'CANCELLED' || dep.status === 'ABANDONED') {
           issues.push({
             path: `${prefix}.depends_on`,
-            message: `${label} depends on ${d}, which is ${dropped.has(d) ? 'being dropped' : dep.status}`,
+            message: `${label} depends on ${taskName(dep)}, which is ${dropped.has(d) ? 'being dropped' : statusWord(dep.status)}`,
           });
         } else if (dep.status !== 'COMPLETED') deps.push(d);
       } else
@@ -497,9 +542,24 @@ export function validateRevision(draft: RevisionDraft, existing: readonly Existi
     }
   });
   const cycle = findCycle(new Map([...nodes.values()].map((n) => [n.id, n.deps])));
-  if (cycle) issues.push({ path: 'plan', message: `dependencies form a cycle: ${cycle.join(' -> ')}` });
-  else issues.push(...overlaps(nodes, new Set([...newKeys, ...reworked])));
+  // A new task is in the cycle by its key, a task of the plan by its name: never by its id.
+  if (cycle) {
+    issues.push({ path: 'plan', message: `dependencies form a cycle: ${cycle.map((id) => named(id)).join(' -> ')}` });
+  } else issues.push(...overlaps(nodes, new Set([...newKeys, ...reworked])));
   return issues;
+}
+
+/**
+ * A task of the active plan as a message names it: `task "api"` by its plan key, else by its
+ * summary (`task “Add the API”`). Its id (`task_2jeg7t…`) says nothing to a person.
+ */
+function taskName(t: Pick<ExistingTask, 'key' | 'summary'>): string {
+  return t.key ? `task "${t.key}"` : `task “${truncate(cleanText(t.summary), 60)}”`;
+}
+
+/** A task's status inside a sentence, in the words of the status table ("checks failed", "canceled"). */
+function statusWord(status: string): string {
+  return statusLook(status).label.replace(/_/g, ' ').toLowerCase();
 }
 
 /** What a revision changes, for the review before it is sent. */
@@ -530,13 +590,61 @@ export function revisionChanges(draft: RevisionDraft, existing: readonly Existin
 export function changeLines(c: RevisionChanges): string[] {
   return [
     ...c.adds.map((a) => `Add "${a.key}": ${a.summary}`),
-    ...c.reworks.map((r) => `Rework ${r.label}: ${r.note}`),
+    ...c.reworks.map((r) => `Request changes to ${r.label}: ${r.note}`),
     ...c.drops.map((d) => `Drop ${d.label}: ${d.reason}`),
     `Keep ${c.keeps === 1 ? '1 task' : `${c.keeps} tasks`} as ${c.keeps === 1 ? 'it is' : 'they are'}`,
   ];
 }
 
 // ---- JSON ----------------------------------------------------------------------------------------
+
+/**
+ * A proposed plan as the editor's draft, to change it before approving (2026-11-17). A first plan is
+ * its tasks as they stand. A revision is what it changes: the tasks it adds, the ones it reworks and
+ * the ones it drops, with a dependency on a task of the active plan named by that task's id, as the
+ * revision editor names it. What the proposal keeps as it is, is not part of a revision.
+ */
+export function draftFromProposal(
+  proposed: Pick<LivePlanVersion, 'summary' | 'tasks'>,
+  o: { revision: boolean; objective?: string | null },
+): FirstPlanDraft | RevisionDraft {
+  const tasks = [...proposed.tasks].sort((a, b) => a.position - b.position);
+  const idByKey = new Map(tasks.filter((t) => t.task_id).map((t) => [t.key, t.task_id as string]));
+  const added = new Set(tasks.filter((t) => t.change === 'new').map((t) => t.key));
+  const asDraft = (t: (typeof tasks)[number], dep: (key: string) => string): DraftTask => ({
+    key: t.key,
+    summary: t.summary,
+    kind: (TASK_KINDS as readonly string[]).includes(t.kind) ? (t.kind as DraftKind) : 'implementation',
+    role: t.role,
+    ...(t.description ? { description: t.description } : {}),
+    acceptance_criteria: t.acceptance_criteria.length ? [...t.acceptance_criteria] : [''],
+    depends_on: t.depends_on.map(dep),
+    scope: { write: [...(t.scope?.write ?? [])], read: [...(t.scope?.read ?? [])] },
+    priority: (PRIORITIES as readonly string[]).includes(t.priority) ? (t.priority as DraftPriority) : 'normal',
+    risk_level: (RISKS as readonly string[]).includes(t.risk_level) ? (t.risk_level as DraftRisk) : 'low',
+    ...(t.assign_to ? { assign_to: t.assign_to } : {}),
+  });
+  if (!o.revision) {
+    const objective = (o.objective ?? '').trim();
+    return {
+      ...(objective ? { objective } : {}),
+      summary: proposed.summary,
+      tasks: tasks.filter((t) => t.change !== 'drop').map((t) => asDraft(t, (k) => k)),
+    };
+  }
+  return {
+    summary: proposed.summary,
+    rework: tasks
+      .filter((t) => t.change === 'rework' && t.task_id)
+      .map((t) => ({ task_id: t.task_id as string, note: t.note ?? '' })),
+    drop: tasks
+      .filter((t) => t.change === 'drop' && t.task_id)
+      .map((t) => ({ task_id: t.task_id as string, reason: t.note ?? '' })),
+    new_tasks: tasks
+      .filter((t) => t.change === 'new')
+      .map((t) => asDraft(t, (k) => (added.has(k) ? k : (idByKey.get(k) ?? k)))),
+  };
+}
 
 export function exportJson(draft: FirstPlanDraft | RevisionDraft): string {
   return JSON.stringify(draft, null, 2);
@@ -553,7 +661,7 @@ function parseObject(text: string): { ok: true; value: Record<string, unknown> }
     return { ok: false, error: `not valid JSON: ${(e as Error).message}` };
   }
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    return { ok: false, error: 'the JSON is not an object' };
+    return { ok: false, error: 'the JSON isn’t an object' };
   let obj = value as Record<string, unknown>;
   // The route's own body form, `{"draft": {...}}`, is accepted too.
   if (obj.draft && typeof obj.draft === 'object' && !Array.isArray(obj.draft))
@@ -564,10 +672,17 @@ function parseObject(text: string): { ok: true; value: Record<string, unknown> }
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.map(str).filter((s) => s.length > 0) : []);
 
-function pick<T extends string>(v: unknown, allowed: readonly T[], fallback: T, what: string, warnings: string[]): T {
+function pick<T extends string>(
+  v: unknown,
+  allowed: readonly T[],
+  fallback: T,
+  key: string,
+  field: string,
+  warnings: string[],
+): T {
   if (v === undefined || v === null || v === '') return fallback;
   if ((allowed as readonly unknown[]).includes(v)) return v as T;
-  warnings.push(`${what} "${str(v)}" is not known; "${fallback}" is used`);
+  warnings.push(`task "${key}" has an unknown ${field} "${str(v)}", so "${fallback}" is used`);
   return fallback;
 }
 
@@ -578,14 +693,15 @@ function taskFrom(v: unknown, i: number, warnings: string[]): DraftTask {
   return {
     key,
     summary: str(o.summary),
-    kind: pick(o.kind, TASK_KINDS, 'implementation', `task "${key}": kind`, warnings),
+    kind: pick(o.kind, TASK_KINDS, 'implementation', key, 'kind', warnings),
     role: str(o.role) || 'developer',
     description: str(o.description),
     acceptance_criteria: strList(o.acceptance_criteria),
     depends_on: strList(o.depends_on),
     scope: { write: strList(scope.write), read: strList(scope.read) },
-    priority: pick(o.priority, PRIORITIES, 'normal', `task "${key}": priority`, warnings),
-    risk_level: pick(o.risk_level, RISKS, 'low', `task "${key}": risk_level`, warnings),
+    priority: pick(o.priority, PRIORITIES, 'normal', key, 'priority', warnings),
+    risk_level: pick(o.risk_level, RISKS, 'low', key, 'risk_level', warnings),
+    ...(str(o.assign_to) ? { assign_to: str(o.assign_to) } : {}),
   };
 }
 
@@ -611,7 +727,7 @@ export function importRevision(text: string): ImportResult<RevisionDraft> {
   const o = r.value;
   const warnings: string[] = [];
   if (Array.isArray(o.tasks) && !('new_tasks' in o))
-    return { ok: false, error: 'this JSON is a first plan; a revision has "rework", "drop" and "new_tasks"' };
+    return { ok: false, error: 'this JSON is a first plan. A revision has "rework", "drop" and "new_tasks"' };
   const entries = (v: unknown, field: 'note' | 'reason') =>
     (Array.isArray(v) ? v : [])
       .map((e) => (e && typeof e === 'object' ? (e as Record<string, unknown>) : {}))

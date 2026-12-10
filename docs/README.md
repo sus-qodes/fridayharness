@@ -125,7 +125,7 @@ The 65 h figure is total planned effort. The dependency-aware elapsed budgets ar
 | Codex | spawned through its app-server | supported |
 | Cursor | attached and spawned, from its documented behaviour | experimental, live check to do |
 | Gemini CLI | attached and spawned, from its documented behaviour | experimental, live check to do |
-| Antigravity | attached, with hooks | experimental, live check to do |
+| Antigravity | spawned (CLI 1.5.15+, headless) or attached, with hooks | experimental |
 | OpenCode | spawned through a pinned launcher and a policy plugin | experimental |
 | DeepSeek Harness | detected and configured | not dispatchable |
 | `meridian` | known by name only | no adapter |

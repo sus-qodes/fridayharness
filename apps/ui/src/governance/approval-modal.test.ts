@@ -1,3 +1,4 @@
+import type { UiSnapshot } from '@friday/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../platform/transport.js';
 import { openModal } from '../shell/context.js';
@@ -5,7 +6,7 @@ import { mountDrawerHost } from '../shell/drawer-host.js';
 import { LayerStack } from '../shell/layers.js';
 import { mountModalHost } from '../shell/modal-host.js';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeAgent, makeApproval, makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeApproval, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { h } from '../ui/dom.js';
 import { approvalModal, isFileTarget } from './approval-modal.js';
 import { requestReach } from './decisions.js';
@@ -47,9 +48,9 @@ describe('approval modal (macro)', () => {
     vi.useRealTimers();
   });
 
-  function open(a = makeApproval(), answers: Record<string, unknown> = {}) {
+  function open(a = makeApproval(), answers: Record<string, unknown> = {}, board: Partial<UiSnapshot> = {}) {
     ctx = makeContext({
-      snapshot: makeSnapshot({ agents: [makeAgent()], tasks: [makeTask()], approvals: [a] }),
+      snapshot: makeSnapshot({ agents: [makeAgent()], tasks: [makeTask()], approvals: [a], ...board }),
       answers: {
         [`POST /approvals/${APR}/approve`]: { ok: true, status: 'granted' },
         [`POST /approvals/${APR}/reject`]: { ok: true, status: 'denied' },
@@ -76,6 +77,21 @@ describe('approval modal (macro)', () => {
     m.destroy();
   });
 
+  it('names who asks by its product in the title and the Agent row, the key in the tooltip; a key as written without a session', () => {
+    const agentRow = (el: HTMLElement) => el.querySelector('.gv-meta-row dd') as HTMLElement;
+    const known = open(makeApproval(), {}, { harnesses: [makeHarness()] });
+    expect(known.el.querySelector('.gv-card-title')?.textContent).toContain('Claude Code wants to ');
+    expect(agentRow(known.el).textContent).toBe('Claude Code');
+    expect(agentRow(known.el).title).toBe('Agent key: claude-1');
+    expect(agentRow(known.el).classList.contains('mono')).toBe(false);
+    known.destroy();
+    const unknown = open();
+    expect(agentRow(unknown.el).textContent).toBe('Claude Code');
+    expect(agentRow(unknown.el).title).toBe('Agent key: claude-1');
+    expect(agentRow(unknown.el).classList.contains('mono')).toBe(false);
+    unknown.destroy();
+  });
+
   it('shows the request in full with visible marks, the binding note and the reach selector', () => {
     const m = open(
       makeApproval({ target: `${HOSTILE}\u202E\u200B${'y'.repeat(5000)}`, purpose: `p ${HOSTILE}`, risk: 'medium' }),
@@ -87,7 +103,7 @@ describe('approval modal (macro)', () => {
     expect(target).toContain('⟨U+200B⟩');
     expect(target).toContain('y'.repeat(5000));
     expect(m.el.querySelector('.gv-target .hidden-warning')).not.toBeNull();
-    expect(m.el.textContent).toContain('bound to this task, this attempt and this exact target');
+    expect(m.el.textContent).toContain('Allowing covers only this action, for this task');
     const reach = [...m.el.querySelectorAll('.gv-reach button')].map((b) => [
       b.textContent,
       b.getAttribute('aria-pressed'),
@@ -136,6 +152,10 @@ describe('approval modal (macro)', () => {
     arm(m.el);
     const holdBtn = m.el.querySelector<HTMLButtonElement>('.gv-hold') as HTMLButtonElement;
     expect(holdBtn.textContent).toContain('Hold to allow once');
+    // The button is held, not clicked: the line under it says so.
+    expect(m.el.querySelector('.gv-approve-slot .field-hint')?.textContent).toBe(
+      'High risk. Hold the button (or hold Space on it) for 1.2 seconds to allow.',
+    );
     hold(holdBtn, 1000);
     holdBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     vi.advanceTimersByTime(2000);
@@ -155,7 +175,7 @@ describe('approval modal (macro)', () => {
     vi.advanceTimersByTime(800);
     await flush();
     expect(ctx.transport.calls.filter((c) => c.path.includes('/approve'))).toHaveLength(0);
-    expect(m.el.textContent).toContain('Not authorized: the view changed while you held. Hold again.');
+    expect(m.el.textContent).toContain('Not allowed. The view changed while you were holding. Hold again.');
     expect(holdBtn.classList.contains('gv-held')).toBe(false);
     m.destroy();
   });
@@ -182,7 +202,7 @@ describe('approval modal (macro)', () => {
     arm(m.el);
     const note = m.el.querySelector<HTMLTextAreaElement>('.gv-reject-note') as HTMLTextAreaElement;
     note.value = `Do not hardcode secrets ${HOSTILE}`;
-    buttonNamed(m.el, 'Reject with feedback').click();
+    buttonNamed(m.el, 'Deny with feedback').click();
     await flush();
     expect(ctx.transport.to('POST', `/approvals/${APR}/reject`)[0]?.body).toEqual({
       via: 'ui',
@@ -196,12 +216,12 @@ describe('approval modal (macro)', () => {
     const m = open();
     arm(m.el);
     ctx.confirmAnswer = false;
-    buttonNamed(m.el, 'Reject and release the task').click();
+    buttonNamed(m.el, 'Deny and unassign').click();
     await flush();
     expect(ctx.confirms).toHaveLength(1);
     expect(ctx.transport.calls).toHaveLength(0);
     ctx.confirmAnswer = true;
-    buttonNamed(m.el, 'Reject and release the task').click();
+    buttonNamed(m.el, 'Deny and unassign').click();
     await flush();
     expect(ctx.transport.calls.map((c) => c.path.replace(/.*\/projects\/[^/]+/, ''))).toEqual([
       `/approvals/${APR}/reject`,
@@ -231,7 +251,7 @@ describe('approval modal (macro)', () => {
     arm(m.el);
     ctx.board(makeSnapshot({ approvals: [] }));
     expect(m.el.querySelector('.gv-gone')?.hasAttribute('hidden')).toBe(false);
-    expect(buttonNamed(m.el, 'Reject with feedback').disabled).toBe(true);
+    expect(buttonNamed(m.el, 'Deny with feedback').disabled).toBe(true);
     m.destroy();
   });
 
@@ -266,17 +286,17 @@ describe('approval modal (macro)', () => {
     expect(summary.textContent).toContain('+14');
     expect(summary.textContent).toContain('−2');
     expect(summary.textContent).toContain('⟨U+202E⟩');
-    expect(summary.textContent).toContain('protected');
+    expect(summary.textContent).toContain('Protected');
     expect(summary.querySelector('.gv-file-target')).not.toBeNull();
     expect(m.el.querySelector('.gv-impact')?.textContent).toContain('src/checkout.ts');
     expect(m.el.querySelector('.gv-impact')?.textContent).toContain('test/pricing.test.ts');
-    buttonNamed(m.el, 'Open the diff').click();
+    buttonNamed(m.el, 'View diff').click();
     expect(closed).toBe(1);
     expect(ctx.store.select('ui').drawer).toEqual({
       kind: 'diff',
       id: TASK,
       path: target,
-      back: { modal: { kind: 'approval', id: APR }, label: 'Back to the approval' },
+      back: { modal: { kind: 'approval', id: APR }, label: 'Back to approval' },
     });
     m.destroy();
   });
@@ -289,8 +309,8 @@ describe('approval modal (macro)', () => {
       },
     });
     await flush();
-    expect(m.el.querySelector('.gv-impact')?.textContent).toContain('no answer');
-    expect(m.el.querySelector('.gv-diff-summary')?.textContent).toContain('no checkout');
+    expect(m.el.querySelector('.gv-impact')?.textContent).toContain('no data for this file');
+    expect(m.el.querySelector('.gv-diff-summary')?.textContent).toContain('no worktree');
     m.destroy();
   });
 
@@ -332,13 +352,13 @@ describe('the diff from the approval', () => {
     try {
       openModal(ctx, { kind: 'approval', id: APR });
       await flush();
-      buttonNamed(modals.el, 'Open the diff').click();
+      buttonNamed(modals.el, 'View diff').click();
       expect(ctx.store.select('ui').modal).toBeNull();
       const drawer = drawers.el.querySelector<HTMLElement>('[role="dialog"]');
       expect(drawer?.querySelector('.diff-stub')).not.toBeNull();
       expect(layers.modalOpen()).toBe(false);
       expect(layers.top()?.el).toBe(drawer);
-      buttonNamed(drawers.el, 'Back to the approval').click();
+      buttonNamed(drawers.el, 'Back to approval').click();
       expect(ctx.store.select('ui').drawer).toBeNull();
       expect(ctx.store.select('ui').modal).toEqual({ kind: 'approval', id: APR });
       expect(drawers.el.querySelector('[role="dialog"]')).toBeNull();

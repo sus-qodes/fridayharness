@@ -57,7 +57,7 @@ describe('createFridayMascot Component', () => {
       expect(mascot.el.tabIndex).toBe(0);
       expect(mascot.el.getAttribute('role')).toBe('button');
       expect(mascot.el.style.cursor).toBe('pointer');
-      expect(mascot.el.getAttribute('aria-label')).toBe('Friday Mascot (idle)');
+      expect(mascot.el.getAttribute('aria-label')).toBe('Friday mascot (idle)');
     });
 
     it('configures non-interactive host as image role without tabindex', () => {
@@ -65,7 +65,7 @@ describe('createFridayMascot Component', () => {
       expect(mascot.el.getAttribute('role')).toBe('img');
       expect(mascot.el.tabIndex).toBe(-1);
       expect(mascot.el.style.cursor).not.toBe('pointer');
-      expect(mascot.el.getAttribute('aria-label')).toBe('Friday Mascot (idle)');
+      expect(mascot.el.getAttribute('aria-label')).toBe('Friday mascot (idle)');
     });
 
     it('accepts custom className and combines with default classes', () => {

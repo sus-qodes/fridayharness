@@ -2,7 +2,7 @@
  * The code graph drawer (plan §7.4, handoff Part 05 §4, ERRATA F28, F39): the main checkout's
  * import graph (TS/JS files only), the 2-hop neighbourhood of one file laid out in layers around it
  * (graph-layout.ts), drawn as SVG. A click selects a file and shows its panel (what it imports, who
- * imports it, its tests, Open in VS Code); a double-click — or "Centre here" — recentres on it.
+ * imports it, its tests, Open in VS Code); a double-click — or "Center here" — recentres on it.
  * "Reindex" rebuilds the graph while the mascot searches (`ui.indexing`).
  */
 import type { GraphQuery } from '../api/client.js';
@@ -68,11 +68,11 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
     placeholder: 'src/path/to/file.ts',
     autocomplete: 'off',
     spellcheck: false,
-    aria: { label: 'File to centre the graph on' },
+    aria: { label: 'File to center the graph on' },
   });
   const reindexButton = button([icon('rework', 14), 'Reindex'], () => void reindex(), {
     class: 'btn',
-    title: 'Rebuild the code graph of the main checkout',
+    title: 'Rebuild the code graph of your project folder',
   });
   const form = h(
     'form',
@@ -96,8 +96,8 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
   const panel = h('aside', { class: 'dr-graph-panel', aria: { label: 'Selected file' } });
   const legend = h(
     'ul',
-    { class: 'dr-legend', aria: { label: 'Colours' } },
-    h('li', null, h('span', { class: 'dr-swatch dr-g-tone-scope' }), 'In the write scope of a running task'),
+    { class: 'dr-legend', aria: { label: 'Colors' } },
+    h('li', null, h('span', { class: 'dr-swatch dr-g-tone-scope' }), 'In the files a running task can change'),
     h('li', null, h('span', { class: 'dr-swatch dr-g-tone-contract' }), 'Shared contract'),
     h('li', null, h('span', { class: 'dr-swatch dr-g-tone-test' }), 'Test'),
   );
@@ -108,7 +108,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
       'p',
       { class: 'dr-note' },
       icon('graph', 14),
-      " This is the main checkout's code graph (TS/JS files). Changes still in task worktrees are not in it.",
+      ' This is the code graph of your project folder (TS/JS files). Task changes that aren’t merged yet aren’t included.',
     ),
     form,
     legend,
@@ -209,7 +209,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
         transform: `translate(${node.x} ${node.y})`,
         tabindex: 0,
         role: 'button',
-        'aria-label': `${visible(node.path)}: ${roleText[node.role]}`,
+        'aria-label': `${visible(node.path)}, ${roleText[node.role]}`,
         'aria-pressed': String(node.path === selected),
         'data-path': node.path,
       },
@@ -245,7 +245,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
                 null,
                 button(visible(p), () => void centreOn(p), {
                   class: 'dr-link dr-mono',
-                  title: `Centre on ${visible(p)}`,
+                  title: `Center on ${visible(p)}`,
                 }),
               ),
             ),
@@ -274,7 +274,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
       replace(panel);
       return;
     }
-    replace(panel, loading('Reading the file’s links…'));
+    replace(panel, loading('Loading imports and tests…'));
     const q = await detailsOf(path);
     if (destroyed || path !== selected) return;
     const owners = scopes().filter((x) => matchesAny(path, [x.glob]));
@@ -300,13 +300,13 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
             )
           : null,
         look.test ? badge('Test', 'good') : null,
-        q?.node?.area ? badge(`area ${cleanText(String(q.node.area))}`, 'muted') : null,
+        q?.node?.area ? badge(`Area ${cleanText(String(q.node.area))}`, 'muted') : null,
       ),
       owners.length
         ? h(
             'div',
             { class: 'dr-graph-owners' },
-            h('span', { class: 'muted' }, 'In the write scope of: '),
+            h('span', { class: 'muted' }, 'Tasks that can change this file'),
             h(
               'ul',
               null,
@@ -329,7 +329,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
         'div',
         { class: 'row-wrap dr-graph-actions' },
         path !== center
-          ? button([icon('target', 14), 'Centre here'], () => void centreOn(path), { class: 'btn' })
+          ? button([icon('target', 14), 'Center here'], () => void centreOn(path), { class: 'btn' })
           : null,
         button([icon('expand', 14), 'Open in VS Code'], () => ctx.platform.openInEditor(joinPath(root, path)), {
           class: 'btn btn-ghost',
@@ -348,7 +348,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
         ),
         pathList('Tests', q.tests),
       );
-    } else kids.push(h('div', { class: 'muted' }, 'Friday could not read this file’s links.'));
+    } else kids.push(h('div', { class: 'muted' }, 'Friday couldn’t load this file’s imports and tests.'));
     replace(panel, kids);
   }
 
@@ -368,8 +368,8 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
     input.value = p;
     selected = p;
     const mine = ++token;
-    replace(status, 'Reading the code graph… (it is rebuilt when the main checkout changed)');
-    replace(canvas, loading('Reading the code graph…'));
+    replace(status, 'Loading the code graph… (it’s rebuilt when your project folder has changed)');
+    replace(canvas, loading('Loading the code graph…'));
     try {
       const answer = graphOf(await ctx.api.graphQuery(p, 2));
       if (destroyed || mine !== token) return;
@@ -388,7 +388,17 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
       query = null;
       layout = null;
       replace(status);
-      replace(canvas, errorNote('Could not read the code graph', e));
+      // A file the graph does not hold is no error (2026-11-18): it may be one a task made in its
+      // own copy and that is not landed, or not a TypeScript or JavaScript file. The panel showed
+      // "COS-1000 … is not in the code graph (only TS/JS files git sees are)".
+      replace(
+        canvas,
+        e instanceof Error && /is not in the code graph/.test(e.message)
+          ? empty(
+              `Nothing to show for ${visible(p)} yet. The code graph shows your project folder, and this file isn’t in it. A task’s changes appear after its goal is merged. Only TypeScript and JavaScript files are shown.`,
+            )
+          : errorNote('Couldn’t load the code graph', e),
+      );
       replace(panel);
     }
   }
@@ -427,7 +437,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
               ),
             ),
           )
-        : empty('Type a file path above, or open the graph from a file in the inspector’s Context tab.'),
+        : empty('Enter a file path above, or open the graph from a file in a task’s Context tab.'),
     );
   }
 
@@ -435,7 +445,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
     if (ctx.store.select('ui').indexing) return;
     ctx.store.patch('ui', { indexing: true });
     try {
-      const r = await ctx.act('Reindex the code graph', () => ctx.api.graphReindex(), 'The code graph was rebuilt');
+      const r = await ctx.act('Couldn’t reindex the code graph', () => ctx.api.graphReindex(), 'Code graph rebuilt');
       if (r !== undefined && !destroyed) {
         details.clear();
         contractsLoaded = false;
@@ -469,7 +479,7 @@ export function createCodeGraph(ctx: AppContext, request: DrawerRequest): Compon
 
   if (center) void centreOn(center);
   else {
-    replace(canvas, empty('Type a file path above, or open the graph from a file in the inspector’s Context tab.'));
+    replace(canvas, empty('Enter a file path above, or open the graph from a file in a task’s Context tab.'));
     void loadContracts();
   }
 

@@ -5,10 +5,12 @@
  * the delivery (`POST inbox/human/ack`). Messages are information, never approval or permission.
  */
 import type { MessageView, SnapshotInboxItem } from '@friday/protocol';
+import { agentKeyTip, agentName, senderName } from '../model/agent-names.js';
+import { PRIORITY } from '../model/status.js';
 import { visible } from '../model/text.js';
 import type { AppContext, Component, DrawerRequest } from '../shell/context.js';
-import { button, h, replace, setText } from '../ui/dom.js';
-import { cleanText, timeAgo, truncate } from '../ui/format.js';
+import { button, h, type Props, replace, setText } from '../ui/dom.js';
+import { cleanText, humanize, timeAgo, truncate } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import { errorText, nextId, taskLine } from './common.js';
 
@@ -19,11 +21,15 @@ export function replyTarget(item: Pick<SnapshotInboxItem, 'from'>): string | nul
   return null;
 }
 
-function senderText(item: Pick<SnapshotInboxItem, 'from'>): string {
-  if (item.from.kind === 'agent') return item.from.agent_key ?? item.from.id;
-  if (item.from.kind === 'master_brain') return 'Master Brain';
-  if (item.from.kind === 'system') return 'Friday';
-  return item.from.kind;
+/**
+ * The sender as the list and the message name them: an agent by the name every screen gives it,
+ * its key in the tooltip; monospaced only when it is a key as written.
+ */
+function senderProps(ctx: AppContext, item: Pick<SnapshotInboxItem, 'from'>, cls: string): Props {
+  const board = ctx.store.select('board');
+  const key = item.from.kind === 'agent' ? (item.from.agent_key ?? item.from.id) : null;
+  const named = item.from.kind !== 'agent' || !!agentName(board, key);
+  return { class: [!named && 'mono', cls], ...agentKeyTip(board, key) };
 }
 
 export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component & { title: string } {
@@ -39,7 +45,7 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
   const renderList = (): void => {
     const all = items();
     if (!all.length) {
-      replace(list, h('li', { class: 'empty' }, 'No messages for you.'));
+      replace(list, h('li', { class: 'empty' }, 'No messages.'));
       return;
     }
     replace(
@@ -55,12 +61,16 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
               h(
                 'span',
                 { class: 'gv-inbox-head' },
-                h('span', { class: 'mono gv-inbox-from' }, visible(senderText(item))),
+                h(
+                  'span',
+                  senderProps(ctx, item, 'gv-inbox-from'),
+                  visible(senderName(ctx.store.select('board'), item.from)),
+                ),
                 item.priority === 'high' || item.priority === 'urgent'
-                  ? h('span', { class: 'badge badge-warn' }, item.priority)
+                  ? h('span', { class: 'badge badge-warn' }, PRIORITY[item.priority]?.label ?? humanize(item.priority))
                   : null,
                 item.blocking || item.mode === 'request'
-                  ? h('span', { class: 'badge badge-info' }, 'waits for a reply')
+                  ? h('span', { class: 'badge badge-info' }, 'Needs a reply')
                   : null,
                 h('span', { class: 'spacer' }),
                 sent ? h('span', { class: 'muted gv-age' }, timeAgo(sent, ctx.now())) : null,
@@ -88,7 +98,7 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
       },
       (e: unknown) => {
         if (disposed || token !== loadToken) return;
-        replace(detail, h('p', { class: 'muted' }, `The message could not be read (${errorText(e)}).`));
+        replace(detail, h('p', { class: 'muted' }, `Couldn’t load the message (${errorText(e)}).`));
         renderActions(item);
       },
     );
@@ -109,17 +119,17 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
         'p',
         { class: 'gv-from' },
         'From ',
-        h('strong', { class: 'mono' }, visible(senderText(item))),
+        h('strong', senderProps(ctx, item, ''), visible(senderName(ctx.store.select('board'), item.from))),
         item.task_id ? [' · ', taskLine(ctx.store.select('board'), item.task_id)] : null,
       ),
       h('div', { class: 'gv-message-body' }, cleanText(m.body)),
       m.body_artifact_ref
-        ? h('p', { class: 'field-hint' }, 'The full message is longer and kept as an artifact.')
+        ? h('p', { class: 'field-hint' }, 'The full message is longer and is saved as an artifact.')
         : null,
       m.facts?.length
         ? h('ul', { class: 'gv-facts' }, ...m.facts.slice(0, 20).map((f) => h('li', null, cleanText(f.fact))))
         : null,
-      h('p', { class: 'field-hint' }, 'Messages are information from an agent; they never grant anything.'),
+      h('p', { class: 'field-hint' }, 'Messages are information from an agent. They never allow anything.'),
       actionsBox,
     );
     renderActions(item);
@@ -127,13 +137,16 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
 
   const renderActions = (item: SnapshotInboxItem): void => {
     const to = replyTarget(item);
+    // Who reads the reply, by name; `to` is the address Friday sends it to.
+    const toName =
+      item.from.kind === 'master_brain' ? 'the planning model' : senderName(ctx.store.select('board'), item.from);
     const replyId = nextId('inbox-reply');
     const reply = h('textarea', {
       class: 'textarea',
       id: replyId,
       rows: 3,
       maxLength: 8000,
-      placeholder: 'Your reply…',
+      placeholder: 'Write a reply',
     });
     const status = h('div', { class: 'gv-status', role: 'status', aria: { live: 'polite' } });
     const send = button(
@@ -141,14 +154,14 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
       async () => {
         const content = reply.value.trim();
         if (!to || !content) {
-          setText(status, 'Write the reply first.');
+          setText(status, 'Write a reply first.');
           return;
         }
         send.disabled = true;
         const r = await ctx.act(
-          'Reply',
+          'Couldn’t send the reply',
           () => ctx.api.send({ to, content, reply_to: item.message_id }),
-          `Reply sent to ${to}`,
+          `Reply sent to ${visible(toName)}`,
         );
         send.disabled = false;
         if (r) {
@@ -163,7 +176,11 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
       'Acknowledge',
       async () => {
         ack.disabled = true;
-        const r = await ctx.act('Acknowledge', () => ctx.api.ackHuman([item.delivery_id]), 'Acknowledged');
+        const r = await ctx.act(
+          'Couldn’t acknowledge the message',
+          () => ctx.api.ackHuman([item.delivery_id]),
+          'Acknowledged',
+        );
         ack.disabled = false;
         if (r) {
           setText(status, 'Acknowledged');
@@ -178,10 +195,10 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
         ? h(
             'div',
             { class: 'field' },
-            h('label', { class: 'field-label', for: replyId }, `Reply to ${visible(to)}`),
+            h('label', { class: 'field-label', for: replyId }, `Reply to ${visible(toName)}`),
             reply,
           )
-        : h('p', { class: 'field-hint' }, 'Nobody reads replies to this sender.'),
+        : h('p', { class: 'field-hint' }, 'Replies to this sender aren’t read.'),
       h('div', { class: 'gv-actions' }, to ? send : null, ack),
       status,
     );
@@ -189,7 +206,7 @@ export function inboxDrawer(ctx: AppContext, request: DrawerRequest): Component 
   };
 
   renderList();
-  if (!openId) replace(detail, h('p', { class: 'muted gv-inbox-hint' }, 'Open a message to read it.'));
+  if (!openId) replace(detail, h('p', { class: 'muted gv-inbox-hint' }, 'Select a message to read it.'));
   else {
     const first = items().find((i) => i.delivery_id === openId || i.message_id === openId);
     if (first) open(first);

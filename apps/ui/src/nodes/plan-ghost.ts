@@ -8,7 +8,7 @@
 import type { LivePlanVersion } from '@friday/protocol';
 import type { PlanGhost } from '../model/board.js';
 import { TASK_KIND } from '../model/status.js';
-import { visible } from '../model/text.js';
+import { everyFile, scopeWords, visible } from '../model/text.js';
 import { type AppContext, openModal } from '../shell/context.js';
 import { button, h, replace, setVar, toggleClass } from '../ui/dom.js';
 import { cleanText, humanize, shortId, truncate } from '../ui/format.js';
@@ -91,8 +91,8 @@ export function planCounts(plan: Pick<LivePlanVersion, 'tasks'>): {
 
 export function proposer(plan: Pick<LivePlanVersion, 'proposed_by'>): string {
   const kind = plan.proposed_by?.kind;
-  if (kind === 'master_brain') return 'the Master Brain';
-  if (kind === 'human') return 'a human';
+  if (kind === 'master_brain') return 'the planning model';
+  if (kind === 'human') return 'you';
   return kind ? humanize(kind) : 'someone';
 }
 
@@ -174,17 +174,17 @@ export function createPlanReviewBar(ctx: AppContext, initial: PlanBarModel): Nod
       rows: 2,
       maxLength: 2000,
       placeholder: 'What should change (sent with the rejection)',
-      aria: { label: 'Why the plan is rejected' },
+      aria: { label: 'Reason for rejecting the plan' },
     });
     const send = button(
-      'Reject the plan',
+      'Reject plan',
       () => {
         const p = model.plan;
         const note = field.value.trim();
         closeNote();
         void ctx
           .act(
-            'Reject the plan',
+            'Couldn’t reject the plan',
             () => ctx.api.rejectPlan(p.plan_id, p.version, note || undefined),
             `Plan v${p.version} rejected`,
           )
@@ -199,7 +199,7 @@ export function createPlanReviewBar(ctx: AppContext, initial: PlanBarModel): Nod
         'div',
         { class: 'row' },
         h('span', { class: 'spacer' }),
-        button('Back', closeNote, { class: 'btn btn-ghost' }),
+        button('Cancel', closeNote, { class: 'btn btn-ghost' }),
         send,
       ),
     );
@@ -216,7 +216,7 @@ export function createPlanReviewBar(ctx: AppContext, initial: PlanBarModel): Nod
     if (noteOpen) closeNote();
     const parts = [
       counts.new && `${counts.new} new`,
-      counts.rework && `${counts.rework} rework`,
+      counts.rework && `${counts.rework} with changes requested`,
       counts.drop && `${counts.drop} dropped`,
       counts.keep && `${counts.keep} kept`,
     ].filter(Boolean);
@@ -229,7 +229,7 @@ export function createPlanReviewBar(ctx: AppContext, initial: PlanBarModel): Nod
         h('span', { class: 'nd-title' }, `Plan v${p.version} proposed`),
         h('span', { class: 'muted nd-by' }, `by ${proposer(p)}`),
         h('span', { class: 'spacer' }),
-        badge(parts.join(' · ') || 'no tasks', 'warn'),
+        badge(parts.join(' · ') || 'No tasks', 'warn'),
       ),
       h(
         'p',
@@ -246,13 +246,13 @@ export function createPlanReviewBar(ctx: AppContext, initial: PlanBarModel): Nod
       {
         cls: 'nd-act-primary',
         action: 'review',
-        title: 'Open the plan with every task in full, the diff, and Approve',
+        title: 'Open the full plan with every task and the diff, then approve it',
       },
     );
     const rejectBtn = actionButton('Reject…', 'cross', decide(openNote), { cls: 'nd-act-danger', action: 'reject' });
     decisions.push(rejectBtn);
     replace(controls, approveBtn, rejectBtn);
-    el.setAttribute('aria-label', `Plan version ${p.version} waits for review`);
+    el.setAttribute('aria-label', `Plan version ${p.version} is waiting for review`);
     arming.reset();
     for (const b of decisions) {
       b.setAttribute('aria-disabled', 'true');
@@ -300,20 +300,26 @@ export function createPlanGhost(ctx: AppContext, initial: GhostCardModel): NodeV
     foot,
   );
 
+  /** The task a rework applies to, by its name when the board holds it. */
+  function reworked(taskId: string): string {
+    const t = ctx.store.select('board')?.tasks.find((x) => x.task_id === taskId);
+    return t ? `“${truncate(cleanText(t.summary), 60)}”` : shortId(taskId);
+  }
+
   function render(force = false): void {
     const g = model.ghost;
     const pt = g.planTask;
     const print = fingerprint([g.id, g.change, g.taskId, pt.summary, pt.kind, pt.role, pt.scope, pt.note, g.deps]);
     if (!force && print === printed) return;
     printed = print;
-    const kind = TASK_KIND[pt.kind] ?? { label: pt.kind, color: 'var(--color-slate-400)' };
+    const kind = TASK_KIND[pt.kind] ?? { label: humanize(pt.kind), color: 'var(--color-slate-400)' };
     const write = pt.scope?.write ?? [];
     replace(
       body,
       h(
         'div',
         { class: 'nd-head', dataset: { dragHandle: '' } },
-        badge(g.change === 'new' ? 'New' : 'Rework', g.change === 'new' ? 'info' : 'warn'),
+        badge(g.change === 'new' ? 'New' : 'Request changes', g.change === 'new' ? 'info' : 'warn'),
         h('span', { class: 'pill nd-kind', ref: (k) => setVar(k, '--nd-kind', kind.color) }, kind.label),
         h('span', { class: 'nd-id mono', title: visible(pt.key) }, truncate(visible(pt.key), 32)),
         h('span', { class: 'spacer' }),
@@ -328,8 +334,8 @@ export function createPlanGhost(ctx: AppContext, initial: GhostCardModel): NodeV
         ? h(
             'div',
             { class: 'nd-scope' },
-            h('span', { class: 'nd-label' }, 'writes'),
-            pills(write, 3, (glob) => pill(visible(glob), 'mono', visible(glob))),
+            h('span', { class: 'nd-label' }, 'Files it can change'),
+            pills(write, 3, (glob) => pill(scopeWords(glob), everyFile(glob) ? '' : 'mono', visible(glob))),
           )
         : null,
     );
@@ -342,15 +348,17 @@ export function createPlanGhost(ctx: AppContext, initial: GhostCardModel): NodeV
         'span',
         { class: 'muted nd-ghost-note', ...(note ? { title: truncate(note, 1000) } : {}) },
         g.change === 'rework' && g.taskId
-          ? `Rework of ${shortId(g.taskId)}${note ? `: ${truncate(note, 80)}` : ''}`
-          : `Proposed in plan v${g.version}${note ? `: ${truncate(note, 80)}` : ''}`,
+          ? `Request changes to ${reworked(g.taskId)}${note ? ` · ${truncate(note, 80)}` : ''}`
+          : `Proposed in plan v${g.version}${note ? ` · ${truncate(note, 80)}` : ''}`,
       ),
       h('span', { class: 'spacer' }),
-      actionButton('Review', 'eye', () => openModal(ctx, { kind: 'plan-review', id: g.goalId }), { action: 'review' }),
+      actionButton('Review plan', 'eye', () => openModal(ctx, { kind: 'plan-review', id: g.goalId }), {
+        action: 'review',
+      }),
     );
     el.setAttribute(
       'aria-label',
-      `Proposed ${g.change === 'new' ? 'new task' : 'rework'}: ${truncate(cleanText(pt.summary), 120)}`,
+      `Proposed ${g.change === 'new' ? 'new task' : 'retry'}: ${truncate(cleanText(pt.summary), 120)}`,
     );
   }
 

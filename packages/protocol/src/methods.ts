@@ -9,6 +9,7 @@ import {
   Vendor,
   VerificationStatus,
   WaitingReason,
+  WorkerEffort,
 } from './enums.js';
 
 /** Fields every harness → daemon call may carry (spec Part 14 §13–§14). */
@@ -126,6 +127,14 @@ export const HarnessAckResult = z.object({
 
 // ---- daemon → harness (delivered through the outbox) ---------------------------------------
 
+/**
+ * The most a `note` holds, in characters. It was 2000 while a note only said why a run goes on;
+ * since 2026-12-05 the note of a follow-up that continues its agent's session is the new task's
+ * whole instruction: a title (200), the brief of a question (about 1000) and a message of 4000.
+ * What is left is room for what Friday has to say about the task's folder.
+ */
+export const TASK_NOTE_MAX = 8000;
+
 export const TaskStartParams = z.object({
   task_id: z.string(),
   run_id: z.string(),
@@ -143,25 +152,33 @@ export const TaskStartParams = z.object({
    */
   model: z.string().nullable().default(null),
   model_binding: z.boolean().default(false),
+  /** Omitted for a host which has not declared per-task effort control. */
+  effort: WorkerEffort.nullable().optional(),
   /**
    * The host session this run worked in, as its adapter reported it when it accepted the run
    * (ADR-0032 §3): null for a new attempt; on `task.resume`, the session to resume.
    */
   session_ref: z.string().nullable().default(null),
   /**
-   * On `task.start` of a rework (plan M13.2): the host session of the attempt whose claim
-   * verification refused, when the same agent on the same harness takes the rework and the harness
+   * On `task.start`, a host session of this agent on this harness to go on in, when the harness
    * declared `capabilities.resume_session`. The adapter continues that session for the new attempt,
-   * with `note` as its next message, and starts a new one when the host cannot resume it.
+   * with `note` as its next message, and starts a new one when the host cannot resume it. Two cases:
+   *  - a rework (`attempt` above 1, plan M13.2): the session of the attempt whose claim
+   *    verification refused;
+   *  - a follow-up in a conversation (`attempt` 1, 2026-12-05): the session that answered the
+   *    conversation's previous message of the same line. The task is a new one: the session gets
+   *    this task's instructions, never those it kept from the task before.
    */
   continue_session: z.string().max(200).nullable().default(null),
   /**
    * On `task.resume` of a run whose session ended to wait for a human (plan M9 §5.6): why it
    * continues ("A human granted your request …", "Friday runs again …", the human's answer). The
    * adapter sends it as the resumed session's next message; without it, its restart text. On a
-   * `task.start` with `continue_session`: why the claim was refused and what to fix.
+   * `task.start` with `continue_session`: for a rework, why the claim was refused and what to fix;
+   * for a follow-up, the new task's own instruction (the person's message under its brief), without
+   * the conversation's record, which the session already holds.
    */
-  note: z.string().max(2000).nullable().default(null),
+  note: z.string().max(TASK_NOTE_MAX).nullable().default(null),
   /**
    * The task's spending cap in dollars (`routing.task_budget_usd`, plan M11.5): null when none is
    * set. An adapter whose host can enforce a cap passes it on (Claude Code's `--max-budget-usd`, the
@@ -241,6 +258,11 @@ export const AgentResultParams = z.object({
   run_id: z.string(),
   status: z.enum(['completed_claim', 'blocked']),
   summary: z.string().min(1).max(2000),
+  /**
+   * The whole answer, when the task was a question a person asked (2026-11-18): what they read.
+   * Kept as an artifact, never in an event. A summary is one sentence about it.
+   */
+  answer: z.string().max(60_000).optional(),
   changed_paths: z.array(z.string()).max(200).default([]),
   checks: z.array(CheckReport).max(50).default([]),
   notes: z.array(z.string().max(1000)).max(20).default([]),
@@ -264,6 +286,15 @@ export const AgentErrorParams = z.object({
   worker_stopped: z.boolean().optional(),
   /** Why the host failed, when the adapter could tell (ADR-0035 §3); absent for a work failure. */
   failure: HostFailure.optional(),
+  /**
+   * The host ended the attempt at the spending cap of its own session (Claude Code's
+   * `--max-budget-usd`, 2026-11-17), with the cap and what the attempt had cost when the host said
+   * it. Neither the work nor the host is at fault, and another attempt would spend up to the cap
+   * again: the task waits for a human, who raises the agent's limit or cancels the task.
+   */
+  spending_cap: z
+    .object({ cap_usd: z.number().positive(), cost_usd: z.number().nonnegative().nullable().default(null) })
+    .optional(),
 });
 export const AgentErrorResult = z.object({ task_status: TaskStatus });
 

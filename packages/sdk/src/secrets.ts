@@ -23,7 +23,10 @@ export function credentialsDir(env: NodeJS.ProcessEnv = process.env): string {
 
 function fileFor(name: string, env: NodeJS.ProcessEnv): string {
   if (!NAME.test(name)) {
-    throw new FridayError('invalid_request', `secret names are lowercase words such as "anthropic" (got "${name}")`);
+    throw new FridayError(
+      'invalid_request',
+      `Secret names must be lowercase words such as "anthropic" (got "${name}").`,
+    );
   }
   return path.join(credentialsDir(env), `${name}.key`);
 }
@@ -47,8 +50,8 @@ export async function storeSecret(
 ): Promise<{ path: string; protection: SecretProtection; note?: string }> {
   fileFor(name, env);
   const v = value.trim();
-  if (!v) throw new FridayError('invalid_request', 'the secret is empty');
-  if (/\s/.test(v)) throw new FridayError('invalid_request', 'the secret contains whitespace; paste only the key');
+  if (!v) throw new FridayError('invalid_request', 'The secret is empty.');
+  if (/\s/.test(v)) throw new FridayError('invalid_request', 'The secret contains whitespace. Paste only the key.');
   let note: string | undefined;
   if (dpapiAvailable() && env.FRIDAY_SECRET_STORE !== 'file') {
     try {

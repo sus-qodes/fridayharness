@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Clock, IdGenerator } from '@friday/core';
 import { closeDatabase, openDatabase } from '@friday/db';
 import { type ExecutionProfile, ProcessGroups } from '@friday/execution';
-import { GitRoot, rootKey, worktreesDir } from '@friday/git';
+import { GitRoot, rootKey, runGit, worktreesDir } from '@friday/git';
 import type { PlannerModel } from '@friday/planner';
 import { type Actor, API_VERSION, type ContextPacket, FridayError, PROTOCOL_VERSIONS } from '@friday/protocol';
 import {
@@ -12,39 +12,47 @@ import {
   type ModelRecord,
   type ModelRecordInput,
   mergeModels,
-  ROLE_REGISTRY_SOURCE,
   type RoutingSettings,
   validateRoleRegistry,
-  withProjectRoleCandidates,
 } from '@friday/routing';
 import {
   type DaemonDiscovery,
+  ensureLintSkip,
   ensurePrivateDir,
   FRIDAY_DIR,
   FRIDAY_VERSION,
   type FridayConfig,
+  installCheck,
+  LINT_SKIP_FOLDERS,
   loadProject,
   type ProjectRef,
   privateDirFor,
+  stateDir,
   writePrivateFile,
 } from '@friday/sdk';
 import { FridayState, type StateConfig } from '@friday/state';
 import { serve } from '@hono/node-server';
 import type { Hono } from 'hono';
 import { buildApp } from './app.js';
+import { BenchmarkRefresh } from './benchmark-refresh.js';
 import { type BrainHandle, createMasterBrain } from './brain.js';
 import { reloadingConfig } from './config-reload.js';
 import { type CompileInput, createContextService } from './context.js';
 import { ControlManager } from './control.js';
+import { TurnRunner } from './conversation-runner.js';
+import { fileCopier } from './copy-files.js';
 import { DependencyCache, dependencyCacheDir } from './dependency-cache.js';
 import { profileCache } from './execution.js';
 import { GraphService } from './graph-service.js';
 import { IntegrationManager } from './integration.js';
+import { landGoal, landingWatch } from './land.js';
+import { type LockHolder, lockIsHeld } from './lock.js';
 import { createLogger, type Level, type Logger, silentLogger } from './log.js';
+import { type ManagedWorkers, managedWorkers } from './not-started.js';
 import { OperationManager } from './operations.js';
-import { type EffectivePolicy, loadEffectivePolicy, reloadingPolicy, writePolicyTrust } from './policy.js';
+import { type EffectivePolicy, loadEffectivePolicy, reloadingPolicy, settleTrust, trustSettings } from './policy.js';
 import { RecoveryManager } from './recovery.js';
-import { RoutingService } from './routing.js';
+import { RoutingService, writeHostModels } from './routing.js';
 import { SetupManager } from './setup.js';
 import { createToolJudge, type ToolJudge } from './tool-policy.js';
 import { UiAuth } from './ui-auth.js';
@@ -52,6 +60,7 @@ import { fileHasher } from './ui-snapshot.js';
 import { openUiBundle } from './ui-static.js';
 import { runVerification } from './verify.js';
 import { WorkspaceManager } from './workspaces.js';
+import { worktreeSetupHint } from './worktree-hint.js';
 import { WorktreeSetup } from './worktree-setup.js';
 
 export interface DaemonOptions {
@@ -66,6 +75,8 @@ export interface DaemonOptions {
   tickMs?: number;
   /** Poll interval for long-polls and streams. */
   pollIntervalMs?: number;
+  /** Inject benchmark reads for integration tests. False uses the disk cache only. */
+  benchmarkFetch?: typeof fetch | false;
   logLevel?: Level;
   /** Write logs to `.friday/logs/daemon.jsonl` (default true). */
   logToFile?: boolean;
@@ -91,6 +102,16 @@ export interface DaemonOptions {
         autoStart?: boolean;
         /** The installed Claude Code and the environment it signs in with, for `master_brain.provider: claude-code` (the CLI finds it). */
         claudeCode?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
+        /** The installed Codex and the environment it signs in with, for `master_brain.provider: codex` (the CLI finds it). */
+        codex?: { command: string; args?: readonly string[]; env?: NodeJS.ProcessEnv };
+        /** The installed Antigravity CLI and Friday's hook launcher, for `master_brain.provider: antigravity`. */
+        antigravity?: {
+          command: string;
+          args?: readonly string[];
+          env?: NodeJS.ProcessEnv;
+          hookLauncher: string;
+          models?: readonly { id: string; label: string }[] | null;
+        };
       };
   /** The interface's built bundle (`apps/ui/dist`), served at /ui/ (M9); `friday run` passes it. */
   uiDir?: string;
@@ -123,6 +144,10 @@ export interface DaemonContext {
   quiesce: (taskId: string, reason: string) => Promise<void>;
   /** Judges a host's tool call, for every host the same way (ADR-0032 §4). */
   judgeTool: ToolJudge;
+  /** Model routing: what would run a task now (`explain`), for whatever starts a worker for it. */
+  routing: RoutingService;
+  /** The workers Friday starts by itself: the agent launcher registers here, anything may ask for one. */
+  workers: ManagedWorkers;
 }
 
 export interface Daemon extends DaemonContext {
@@ -176,11 +201,6 @@ function routingRegistry(cfg: FridayConfig): ModelRecord[] {
   return mergeModels(loadModelCatalog().models, cfg.routing.models as ModelRecordInput[], cfg.master_brain);
 }
 
-/** Friday's static role candidates plus the project's `routing.role_candidates` extensions. */
-function routingRoles(cfg: FridayConfig) {
-  return withProjectRoleCandidates(ROLE_REGISTRY_SOURCE, cfg.routing.role_candidates);
-}
-
 /**
  * Routing copied its settings and registries when it was made (routing.ts); a changed config.yaml
  * brings the one instance every reader holds up to date in place, so the next decision uses it.
@@ -188,7 +208,7 @@ function routingRoles(cfg: FridayConfig) {
 function applyRouting(routing: RoutingService, cfg: FridayConfig): void {
   const r = cfg.routing;
   const models = routingRegistry(cfg);
-  const roles = routingRoles(cfg);
+  const roles = routing.buildRoleRegistry(r.role_candidates);
   validateRoleRegistry(roles, models);
   Object.assign(routing.settings, {
     must_use_local: r.must_use_local,
@@ -198,16 +218,11 @@ function applyRouting(routing: RoutingService, cfg: FridayConfig): void {
   routing.roleRegistry = roles;
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** One daemon per project (ADR-0012): an exclusive lock file in the private directory. */
+/**
+ * One daemon per project (ADR-0012): an exclusive lock file in the private directory. A lock left
+ * by a daemon that was killed is taken over, also when its process id has since gone to another
+ * program (`lockIsHeld`).
+ */
 function acquireLock(dir: string, instanceId: string): string {
   const lock = path.join(dir, 'daemon.lock');
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -218,14 +233,16 @@ function acquireLock(dir: string, instanceId: string): string {
       return lock;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      let holder: { pid?: number } = {};
+      let holder: LockHolder = {};
       try {
-        holder = JSON.parse(readFileSync(lock, 'utf8')) as { pid?: number };
+        const read: unknown = JSON.parse(readFileSync(lock, 'utf8'));
+        if (read && typeof read === 'object') holder = read as LockHolder;
       } catch {
         // unreadable lock: treat as stale
       }
-      // close() always removes the lock, so a lock held by a live pid (even this one) is a live daemon.
-      if (holder.pid && pidAlive(holder.pid)) {
+      // close() always removes the lock, so a lock held by the live process that wrote it (even
+      // this one) is a live daemon.
+      if (lockIsHeld(holder)) {
         throw new FridayError(
           'invalid_request',
           `a Friday daemon is already running for this project (pid ${holder.pid})`,
@@ -251,9 +268,10 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   const fridayDir = path.join(project.root, FRIDAY_DIR);
   mkdirSync(path.join(fridayDir, 'run'), { recursive: true });
 
-  // Task worktrees need a git project with a commit (ADR-0023 §2); otherwise runs use the main checkout.
+  // A writable workspace needs Git and a commit. Read-only work can use the opened folder.
   const gitRoot = await GitRoot.open(project.root).catch(() => null);
-  const head = gitRoot ? ((await gitRoot.refs().catch(() => null))?.head ?? null) : null;
+  const refs = await gitRoot?.refs().catch(() => null);
+  const head = refs?.head ?? null;
   const worktreeMode = project.config.worktrees.mode === 'per_task' && head ? 'per_task' : 'off';
   // config.yaml is read again when it changes (`reloadingConfig` below, plan M11.2); the board and
   // `friday status` name the changed keys that still wait for a restart.
@@ -263,6 +281,8 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   // The project's own policy (ADR-0028): what tracked files tighten applies now, what they loosen
   // only once this clone trusted exactly that.
   let policy = loadEffectivePolicy(project, privateDir);
+  // The trust file follows the policy in force: a setting that is gone loses its trust.
+  settleTrust(privateDir, policy);
   // A fixed port from the tracked config applies once this clone trusts it (plan M9 §5.13).
   const listenPort = policy.daemon_port ?? 0;
 
@@ -278,8 +298,11 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     enforcementRequired: policy.enforcement_required,
     ...stateSettings(project.config),
     worktreeMode,
+    requireWorktreeForWrites: true,
+    worktreeSetupHint: worktreeSetupHint(Boolean(head), worktreeMode),
     // This clone's worktree folder: a worktree recorded anywhere else is another clone's (review F08).
-    worktreeRoot: gitRoot ? path.join(worktreesDir(env), rootKey(gitRoot.root)) : null,
+    worktreeRoot: path.join(worktreesDir(env), rootKey(gitRoot?.root ?? project.root)),
+    worktreeCommonDir: refs?.commonDir ?? path.join(project.root, '.git'),
     ...opts.state,
   };
 
@@ -318,12 +341,16 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
 
   // Read again whenever the policy files change, so what they tighten applies at once (LESSONS D-43).
   let policyReason: string | null = null;
+  // Set once automatic verification is wired (below): runs when a reload turns it on.
+  let autoVerificationTurnedOn: (() => void) | null = null;
   const policies = reloadingPolicy({
     projectRoot: project.root,
     initial: policy,
     load: () => loadEffectivePolicy(project, privateDir),
     onLoad: (p, why) => {
+      const turnedOn = !policy.auto_verification && p.auto_verification;
       policy = p;
+      settleTrust(privateDir, p);
       (state.config as { enforcementRequired: StateConfig['enforcementRequired'] }).enforcementRequired =
         p.enforcement_required;
       logger.info('policy reloaded', {
@@ -332,6 +359,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
         trusted: p.trusted,
         errors: p.errors.length,
       });
+      if (turnedOn) autoVerificationTurnedOn?.();
     },
   });
 
@@ -360,7 +388,23 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   // The one-time setup: the code graph `friday init` built, or built once now when it is missing.
   const setup = new SetupManager({ state, project, graph, logger, enabled: () => project.config.setup.graph });
   // Every new run is routed in its own transaction (ADR-0031 §6): set before anything can create one.
-  const routing = new RoutingService({ state, project, logger });
+  const antigravityModels = opts.brain ? opts.brain.antigravity?.models : null;
+  if (antigravityModels) {
+    try {
+      writeHostModels(privateDir, 'antigravity', antigravityModels, state.clock.now());
+    } catch {
+      logger.warn('could not save Antigravity’s offered models');
+    }
+  }
+  const routing = new RoutingService({ state, project, logger, privateDir, env });
+  const benchmarks = new BenchmarkRefresh({
+    dir: path.join(stateDir(env), 'routing'),
+    legacyDir: privateDir,
+    fetcher: opts.benchmarkFetch ?? (process.env.NODE_ENV === 'test' ? false : fetch),
+    logger,
+    now: () => new Date().toISOString(),
+    apply: (snapshot) => routing.applyBenchmarks(snapshot),
+  });
   state.setRouter(routing.router);
   // config.yaml, read again whenever it changes (plan M11.2): `project.config`, which every service
   // holds, becomes the configuration in force, so a key read where it is used applies at the next
@@ -370,7 +414,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     initial: project.config,
     check: (next) => {
       const models = routingRegistry(next);
-      validateRoleRegistry(routingRoles(next), models);
+      validateRoleRegistry(routing.buildRoleRegistry(next.routing.role_candidates), models);
     },
     onApply: (change) => {
       project.config = change.config;
@@ -407,6 +451,9 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   state.planBounds = () => ({ teams: currentPolicy().teams });
   // What each agent's work costs, for a rework that escalates to a stronger agent (plan M13.3).
   state.costClassOf = (task, agentId) => routing.fitFor(task, agentId)?.cost_class ?? null;
+  // Work left from before Friday started workers by itself here (the launcher knows which) is
+  // given to no worker by itself until its person acts on it.
+  state.heldForPerson = (task) => managedWorkers(state).fromBefore(task);
   // A rework continues a session only under the policy its packet was compiled under (plan M13.2).
   state.policyVersion = () => currentPolicy().version ?? null;
   // Every check's and operation's process tree is a group that ends with it (review F07).
@@ -416,6 +463,8 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   // Task worktrees: prepared as soon as a run needs one, released when its task ends (ADR-0023).
   // Set once the execution profile exists (below): a fresh worktree's dependencies (plan Phase 7).
   let worktreeSetup: WorktreeSetup | undefined;
+  // Files the project keeps out of version control and lists for its copies (a settings file).
+  const copyFiles = fileCopier({ root: project.root, policy: currentPolicy, logger });
   const workspaces = new WorkspaceManager({
     state,
     project,
@@ -424,6 +473,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     quiesce: (taskId) => quiesce(taskId, 'a new attempt needs its worktree'),
     setup: (w, ids) => (worktreeSetup ? worktreeSetup.run(w, ids) : Promise.resolve(null)),
     setupFailure: () => project.config.worktrees.setup.on_failure,
+    files: (dir, ids) => copyFiles(dir, ids),
   });
   // Installed trees kept per lockfile beside the worktrees folder: a worktree whose lockfile was
   // installed before gets the tree back as hard links instead of installing again.
@@ -450,7 +500,17 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     cache: dependencyCache,
   });
   // A completed goal task's verified work goes to its goal branch before its worktree is released (ADR-0025).
-  const integration = new IntegrationManager({ state, project, logger, workspaces, profile, groups });
+  const integration = new IntegrationManager({
+    state,
+    project,
+    logger,
+    workspaces,
+    profile,
+    groups,
+    // The merged revision's checkout gets its dependencies as a task worktree does, cache included.
+    setup: (w, ids) => (worktreeSetup ? worktreeSetup.run(w, ids) : Promise.resolve(null)),
+    files: (dir, ids) => copyFiles(dir, ids),
+  });
   const stopWorkspaces = state.transport.subscribe(
     { project_id: project.project_id, types: ['run.created', 'task.cancelled', 'task.completed'] },
     (e) => {
@@ -469,14 +529,96 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       const done =
         e.type === 'task.completed'
           ? integration.completed(taskId)
-          : quiesce(taskId, 'the task was cancelled')
+          : quiesce(taskId, 'the task was canceled')
               .catch(() => undefined)
-              .then(() => workspaces.release(taskId, 'the task was cancelled'));
+              .then(() => workspaces.release(taskId, 'the task was canceled'));
       void Promise.resolve(done).catch((err) =>
         logger.warn('finishing a task worktree failed', { task_id: taskId, message: (err as Error).message }),
       );
     },
   );
+  // Landing without a click (2026-11-17). A person chose it: for the project (`landing.mode`, a
+  // loosening this clone trusted) or for one goal (the tick on Approve). `goal`: when the goal is
+  // complete; `task`: each time a task's work reaches the goal branch. Only in a project with a
+  // required check, never while Friday is paused, and with every refusal of a landing by hand
+  // (a file of the person's in the way, a merge in progress): then nothing is touched, the reason
+  // is recorded, and the goal waits for its Land button as before.
+  const landingFor = (goalId: string): 'ask' | 'goal' | 'task' => {
+    const own = state.store
+      .readSince(project.project_id, 0, { types: ['goal.landing_choice'], limit: 2000 })
+      .filter((e) => (e.payload as { goal_id?: unknown }).goal_id === goalId)
+      .at(-1)?.payload as { mode?: unknown } | undefined;
+    if (own?.mode === 'ask' || own?.mode === 'goal' || own?.mode === 'task') return own.mode;
+    return currentPolicy().auto_landing ?? 'ask';
+  };
+  const landItself = async (goalId: string): Promise<void> => {
+    const goal = state.q.findGoal(project.project_id, goalId);
+    if (!goal) return;
+    // A question has nothing to land.
+    if (goal.mode === 'ask') return;
+    const mode = landingFor(goalId);
+    const whole = goal.status === 'COMPLETED';
+    if (mode === 'ask' || (mode === 'goal' && !whole) || (!whole && goal.status !== 'ACTIVE')) return;
+    if (state.q.control(project.project_id).paused) return;
+    if (!project.config.verification.checks.some((c) => c.required)) return;
+    try {
+      const r = await landGoal(state, project, goalId, { kind: 'system', id: 'friday' }, { partial: !whole });
+      logger.info('goal landed without a click', { goal_id: goalId, mode, status: r.status, head: r.head });
+    } catch (e) {
+      const reason = (e as Error).message.slice(0, 600);
+      logger.info('landing by itself was held', { goal_id: goalId, mode, reason });
+      state.recordObservation(
+        project.project_id,
+        { kind: 'system', id: 'friday' },
+        'goal.landing_held',
+        { goal_id: goalId, mode, reason },
+        [],
+      );
+    }
+  };
+  const stopLanding = state.transport.subscribe(
+    { project_id: project.project_id, types: ['goal.status_changed', 'integration.completed'] },
+    (e) => {
+      const p = e.payload as {
+        goal_id?: string;
+        transition?: { to?: string };
+        integration?: { goal_id?: string };
+      };
+      const goalId = e.type === 'goal.status_changed' ? p.goal_id : p.integration?.goal_id;
+      if (!goalId || (e.type === 'goal.status_changed' && p.transition?.to !== 'COMPLETED')) return;
+      void landItself(goalId).catch((err) =>
+        logger.warn('landing by itself failed', { goal_id: goalId, message: (err as Error).message }),
+      );
+    },
+  );
+  // A merged goal's worktrees are no longer needed (2026-12-10): they stayed on disk until a person
+  // found "Delete merged worktrees" in the Merge dialog or in Settings. Once a goal is in the
+  // person's branch (merged here, by itself, or noticed as merged by hand), the worktrees of its
+  // tasks are removed: only released ones, only clean ones (never forced), never another goal's.
+  // Their branches stay, so the work can be opened again. What could not be removed is logged, and
+  // "Delete merged worktrees" tries it again.
+  const cleaning = new Set<string>();
+  const cleanAfterLanding = async (goalId: string): Promise<void> => {
+    if (cleaning.has(goalId)) return;
+    cleaning.add(goalId);
+    try {
+      // The last task's worktree is released a moment after its work was integrated.
+      await workspaces.idle(10_000);
+      const r = await workspaces.prune({ kind: 'system', id: 'friday' }, { goalId });
+      if (r.removed.length || r.kept.length) {
+        logger.info('worktrees of a merged goal removed', { goal_id: goalId, removed: r.removed.length, kept: r.kept });
+      }
+    } finally {
+      cleaning.delete(goalId);
+    }
+  };
+  const stopCleaning = state.transport.subscribe({ project_id: project.project_id, types: ['goal.landed'] }, (e) => {
+    const goalId = (e.payload as { goal_id?: string }).goal_id;
+    if (!goalId || state.q.findGoal(project.project_id, goalId)?.status !== 'COMPLETED') return;
+    void cleanAfterLanding(goalId).catch((err) =>
+      logger.warn('worktrees of a merged goal were not removed', { goal_id: goalId, message: (err as Error).message }),
+    );
+  });
   // Lost and failed attempts: assessed, preserved, fenced and reassigned within limits (ADR-0026).
   const recovery = new RecoveryManager({
     state,
@@ -531,6 +673,8 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     groups,
     quiesce: (taskId, reason) => quiesce(taskId, reason),
     judgeTool,
+    routing,
+    workers: managedWorkers(state),
   };
   for (const e of policy.errors) logger.error('policy file not applied', e);
   if (!policy.trusted) logger.warn('policy settings wait for "friday policy trust"', { loosening: policy.loosening });
@@ -560,13 +704,19 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   // With no project checks Friday's own checks judge the claim (diff, evidence, credentials): a
   // project that trusts automatic verification gets it whether or not it configured checks.
   const autoVerifies = () => currentPolicy().auto_verification;
+  // A question a person asked (2026-11-18) is checked the moment it is answered, trusted or not:
+  // its check runs none of the project's code (verify.ts), only that nothing was changed.
+  const isQuestion = (taskId: string): boolean => {
+    const goalId = state.q.findTask(project.project_id, taskId)?.goal_id;
+    return Boolean(goalId && state.q.findGoal(project.project_id, goalId)?.mode === 'ask');
+  };
   const paused = () => state.q.control(project.project_id).paused;
   const stopAutoVerify = state.transport.subscribe(
     { project_id: project.project_id, types: ['task.completion_claimed'] },
     (e) => {
       const taskId = (e.payload as { task_id?: string }).task_id;
       // A claim made while Friday is paused is recorded; its checks run after the resume (plan M9 §5.5).
-      if (taskId && autoVerifies() && !paused()) void autoVerify(taskId);
+      if (taskId && (autoVerifies() || isQuestion(taskId)) && !paused()) void autoVerify(taskId);
     },
   );
   // A human resumed Friday: what waited for it runs now, as after a restart.
@@ -574,10 +724,8 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     { project_id: project.project_id, types: ['control.resumed'] },
     () => {
       void (async () => {
-        if (autoVerifies()) {
-          for (const t of state.q.tasks(project.project_id, { statuses: ['READY_FOR_VERIFICATION'] })) {
-            await autoVerify(t.task_id);
-          }
+        for (const t of state.q.tasks(project.project_id, { statuses: ['READY_FOR_VERIFICATION'] })) {
+          if (autoVerifies() || isQuestion(t.task_id)) await autoVerify(t.task_id);
         }
         await integration.sweep();
       })().catch((err) =>
@@ -585,14 +733,32 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       );
     },
   );
-  if (autoVerifies() && !paused()) {
-    // Claims made while the daemon was down, or whose verification it interrupted.
-    void (async () => {
-      for (const t of state.q.tasks(project.project_id, { statuses: ['READY_FOR_VERIFICATION'] })) {
-        await autoVerify(t.task_id);
-      }
-    })();
+  /** Verifies every claim that waits: after a start, and when automatic verification is turned on. */
+  const verifyWaitingClaims = async (only: (taskId: string) => boolean = () => true) => {
+    for (const t of state.q.tasks(project.project_id, { statuses: ['READY_FOR_VERIFICATION'] })) {
+      if (only(t.task_id)) await autoVerify(t.task_id);
+    }
+  };
+  if (!paused()) {
+    // Claims made while the daemon was down, or whose verification it interrupted; without the
+    // trust that automatic verification needs, the answered questions alone.
+    // A daemon closed while this is between two claims reads a database that is no longer open:
+    // said in the log, like the other two places that look over what waits, not thrown at nobody.
+    void verifyWaitingClaims(autoVerifies() ? undefined : isQuestion).catch((err) =>
+      logger.warn('verifying what waited at the start failed', { message: (err as Error).message }),
+    );
   }
+  // A person turned automatic verification on (and trusted it) while work already waited: it is
+  // checked now, not at the next restart or resume (2026-11-17). Off the reload's own call stack.
+  autoVerificationTurnedOn = () => {
+    setImmediate(() => {
+      if (autoVerifies() && !paused()) {
+        void verifyWaitingClaims().catch((err) =>
+          logger.warn('verifying what waited failed', { message: (err as Error).message }),
+        );
+      }
+    });
+  };
 
   const brain =
     opts.brain === false
@@ -603,11 +769,21 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           env,
           logger,
           policy: currentPolicy,
+          modelCatalog: () => {
+            routing.refreshHostModels();
+            return routing.models;
+          },
           modelFit: (task, agentId) => routing.fitFor(task, agentId),
           ...(opts.brain && opts.brain.model !== undefined ? { model: opts.brain.model } : {}),
-          ...(opts.brain && opts.brain.claudeCode ? { claudeCode: opts.brain.claudeCode } : {}),
+          ...(opts.brain?.claudeCode ? { claudeCode: opts.brain.claudeCode } : {}),
+          ...(opts.brain?.codex ? { codex: opts.brain.codex } : {}),
+          ...(opts.brain?.antigravity ? { antigravity: opts.brain.antigravity } : {}),
         });
 
+  // The messages of conversations (2026-12-05): started when their line is free, by events and a
+  // sweep at start, never by a timer. A task its person gave to a tool with no agent yet is the
+  // one thing it looks at again: it asks the workers' board for a worker of that tool.
+  const conversations = new TurnRunner({ state, project, logger, routing, workers: managedWorkers(state), env });
   let closing: Promise<void> | undefined;
   const uiAuth = new UiAuth(state, project.project_id, () => state.clock.nowMs(), { privateDir });
   const app = buildApp({
@@ -619,14 +795,26 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     control: new ControlManager({ state, project, logger, operations, recovering: (t) => recovery.isBusy(t) }),
     uiInfo: () => {
       configs.current();
+      const agConfigured =
+        existsSync(path.join(project.root, '.agents', 'mcp_config.json')) &&
+        existsSync(path.join(project.root, '.friday', 'harness', 'antigravity', 'launch-mcp.mjs'));
+      const ic = installCheck();
+      const receipt: 'ok' | 'missing' | 'other_copy' =
+        ic.status === 'ok' ? 'ok' : ic.status === 'fail' ? 'missing' : 'other_copy';
       return {
         has_commit: Boolean(head),
         worktrees_mode: worktreeMode,
         config: { loaded_hash: configHash.loaded, current_hash: configHash.current(), changes: configs.changes() },
         auto_verification: autoVerifies(),
+        auto_landing: currentPolicy().auto_landing,
         // Whether the project's loosening applies on this clone: the rail's "Policy change not yet
         // trusted" row and the checklist's item rest on it (M9k.8).
         policy_trusted: currentPolicy().trusted,
+        antigravity_setup: {
+          configured: agConfigured,
+          receipt,
+          reason: ic.status === 'ok' ? null : ic.message,
+        },
       };
     },
     instanceId,
@@ -649,19 +837,52 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     graph,
     context,
     workspaces,
+    // The install of a task's worktree, run again at a person's word.
+    setupWorktree: async (taskId, actor) => {
+      const task = state.q.task(project.project_id, taskId);
+      const tree = state.q.worktreeForTask(taskId);
+      if (!tree || !existsSync(tree.path)) {
+        throw new FridayError('invalid_request', `${taskId} has no worktree to install into.`);
+      }
+      if (!worktreeSetup)
+        throw new FridayError('capability_unsupported', 'this daemon installs no worktree dependencies');
+      // Never under an agent that works there now.
+      if (task.status === 'ASSIGNED' || task.status === 'RUNNING') {
+        throw new FridayError(
+          'invalid_state_transition',
+          `An agent is working in the worktree of ${taskId} now. Run the install once it has stopped.`,
+        );
+      }
+      const run_id = state.q.runs(taskId).at(-1)?.run_id ?? null;
+      const outcome = await worktreeSetup.run(
+        { path: tree.path },
+        { task_id: taskId, run_id: run_id ?? '' },
+        { again: true },
+      );
+      state.recordObservation(
+        project.project_id,
+        actor,
+        'worktree.setup_ran',
+        { task_id: taskId, run_id, setup: outcome },
+        [{ kind: 'task', id: taskId }],
+      );
+      return outcome;
+    },
     integration,
     recovery,
     stateDir: path.dirname(path.dirname(privateDir)),
     policy: currentPolicy,
     reloadPolicy: () => ctx.reloadPolicy(),
-    trustPolicy: (hash: string) => {
-      writePolicyTrust(privateDir, hash, 'human');
+    // The whole list as the person was shown it, or the settings they clicked, by id (2026-11-18).
+    trustPolicy: (what: { all: true } | { items: readonly string[] }) => {
+      trustSettings(project, privateDir, what, 'human');
       return ctx.reloadPolicy();
     },
     operations,
     routing,
     judgeTool,
     setup,
+    conversations,
   });
   const extensionClosers: (() => Promise<void>)[] = [];
   for (const ext of opts.extensions ?? []) {
@@ -756,6 +977,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
           // A changed config.yaml applies within a second even while nothing else reads it.
           try {
             configs.current();
+            setup.reconsiderGit();
           } catch (e) {
             logger.error('reading config.yaml again failed', { message: (e as Error).message });
           }
@@ -787,13 +1009,52 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       : undefined;
   const sweep = setInterval(() => state.bus.sweepIdempotency(), 60 * 60 * 1000);
   sweep.unref();
+  benchmarks.start();
+  // A goal merged into the open branch outside Friday is recorded as landed (2026-11-18).
+  const noticeLandings = landingWatch(state, project);
+  const notice = () =>
+    void noticeLandings()
+      .then((ids) => {
+        if (ids.length) logger.info('goals found landed outside Friday', { goal_ids: ids });
+      })
+      .catch((e) => logger.warn('looking for goals landed by hand failed', { message: (e as Error).message }));
+  const landingTimer = tickMs > 0 ? setInterval(notice, 30_000) : undefined;
+  landingTimer?.unref();
+  if (tickMs > 0) notice();
   if (brain && !(opts.brain && opts.brain.autoStart === false)) brain.brain.start();
-  // A project initialized without its graph gets it once, now, in the background.
-  void setup.start().catch((e) => logger.warn('setup did not finish', { message: (e as Error).message }));
+  // Messages a restart left queued, or half-started, are taken up; then each line moves by events.
+  conversations.start();
+  void setup.startAtOpen();
+  // Questions left open by goals cancelled before a cancelled goal closed all of its questions
+  // (2026-11-23): one stayed in "Waiting for you" for good.
+  try {
+    const closed = state.settleQuestionsOfCancelledGoals(project.project_id);
+    if (closed) logger.info('questions of cancelled goals closed', { closed });
+  } catch (e) {
+    logger.warn('questions of cancelled goals were not closed', { message: (e as Error).message });
+  }
+
+  // Friday's own folders are kept out of the project's lint (2026-11-19, the trial's F18): an
+  // agent in the project folder ran `eslint .`, failed on Friday's hook launcher, and changed the
+  // project's eslint.config.js to get past it. Projects set up before this get it at their start,
+  // in a folder git does not track (nothing then shows as changed in theirs); where git tracks the
+  // folder, setup writes it, among Friday's files to commit.
+  void (async () => {
+    const tracked = new Set<string>();
+    for (const folder of LINT_SKIP_FOLDERS) {
+      const r = await runGit(project.root, ['ls-files', '-z', '--', folder], { okCodes: [128] }).catch(() => null);
+      if (r && r.code === 0 && r.stdout.length > 0) tracked.add(folder);
+    }
+    const wrote = ensureLintSkip(project.root, (folder) => tracked.has(folder));
+    if (wrote.length) logger.info("Friday's folders kept out of the project's lint", { files: wrote });
+  })().catch((e) =>
+    logger.warn("Friday's folders could not be kept out of the project's lint", { message: (e as Error).message }),
+  );
 
   async function close(reason = 'shutdown'): Promise<void> {
     if (closing) return closing;
     closing = (async () => {
+      benchmarks.stop();
       // Extensions first, while requests are still answered (their children disconnect over RPC).
       if (extensionClosers.length) {
         const all = Promise.allSettled(extensionClosers.map((close) => close()));
@@ -803,9 +1064,13 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
       draining = true;
       // Stop the Master Brain first: it aborts a model call in flight and finishes its current step.
       if (brain) await brain.brain.stop().catch(() => undefined);
+      conversations.stop();
       if (timer) clearInterval(timer);
       clearInterval(sweep);
+      if (landingTimer) clearInterval(landingTimer);
       stopWorkspaces();
+      stopLanding();
+      stopCleaning();
       stopAutoVerify();
       stopResumeSweep();
       // Integrations and worktree jobs in flight finish first, within a bound: no git process the

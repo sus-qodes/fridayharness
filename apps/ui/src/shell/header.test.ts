@@ -15,6 +15,7 @@ import {
 import { h } from '../ui/dom.js';
 import {
   CONFIG_ERROR_MESSAGE,
+  configBannerKeys,
   configBannerText,
   configChanged,
   mountBanners,
@@ -22,7 +23,13 @@ import {
   RESTART_HINT_BROWSER,
   RESTART_HINT_DESKTOP,
 } from './banners.js';
-import { connectionView, mountConnectionStrip, OFFLINE_AFTER_ATTEMPTS, SIGNED_OUT_MESSAGE } from './connection.js';
+import {
+  connectionView,
+  mountConnectionStrip,
+  OFFLINE_AFTER_ATTEMPTS,
+  SIGNED_OUT_MESSAGE,
+  sentence,
+} from './connection.js';
 import type { AppContext, Component, DesktopCommands } from './context.js';
 import { daemonAddress, headerCounts, mountHeader } from './header.js';
 
@@ -69,6 +76,90 @@ describe('header', () => {
     expect(name.title).not.toContain(BIDI);
   });
 
+  it('in the desktop app the project’s name opens another project; in a browser it is only a name', async () => {
+    const browser = mountHeader(makeContext());
+    mounted.push(browser);
+    const plain = browser.el.querySelector('.sh-project-name') as HTMLElement;
+    expect(plain.tagName).toBe('SPAN');
+    expect(plain.title).toBe('C:/demo/shop');
+
+    const ctx = makeContext();
+    const openProject = vi.fn(async () => undefined);
+    (ctx as { platform: unknown }).platform = { ...ctx.platform, kind: 'tauri', desktop: { openProject } };
+    const header = mountHeader(ctx);
+    mounted.push(header);
+    const name = header.el.querySelector('.sh-project-name') as HTMLButtonElement;
+    expect(name.tagName).toBe('BUTTON');
+    expect(name.textContent).toBe('shop');
+    // The folder stays in the tooltip, with what a click does.
+    expect(name.title).toBe('C:/demo/shop. Select to switch projects.');
+    expect(name.getAttribute('aria-label')).toBe('shop, switch projects');
+    // A desktop app without the list of projects: the folder picker, as before.
+    name.click();
+    await Promise.resolve();
+    expect(openProject).toHaveBeenCalledOnce();
+  });
+
+  // Switching projects happens in this window, from a list of the recent ones with their state
+  // (2026-11-18): "it again opened the friday… looks like it reopened" (the trial).
+  it('lists the recent projects with their state, switches to one in this window, and offers another folder', async () => {
+    const ctx = makeContext();
+    const openProject = vi.fn(async () => undefined);
+    const openRecent = vi.fn(async (_root: string) => undefined);
+    const recentProjects = vi.fn(async () => [
+      { root: 'C:/demo/shop', name: 'shop', current: true, running: true, missing: false },
+      { root: 'C:/RestroSarthi', name: 'RestroSarthi', current: false, running: true, missing: false },
+      { root: 'C:/old/thing', name: 'thing', current: false, running: false, missing: true },
+      { root: 'C:/side', name: '<img src=x onerror=alert(1)>', current: false, running: false, missing: false },
+    ]);
+    (ctx as { platform: unknown }).platform = {
+      ...ctx.platform,
+      kind: 'tauri',
+      desktop: { openProject, openRecent, recentProjects },
+    };
+    const header = mountHeader(ctx);
+    mounted.push(header);
+    document.body.append(header.el);
+    const name = header.el.querySelector('.sh-project-name') as HTMLButtonElement;
+    name.click();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    const menu = header.el.querySelector('.sh-project-menu') as HTMLElement;
+    expect(menu.hidden).toBe(false);
+    expect(name.getAttribute('aria-expanded')).toBe('true');
+    const rows = [...menu.querySelectorAll('[data-item="project"]')] as HTMLButtonElement[];
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'shopOpen',
+      'RestroSarthiRunning',
+      'thingFolder not found',
+      '<img src=x onerror=alert(1)>',
+    ]);
+    expect(menu.querySelector('img')).toBeNull();
+    expect(rows[2]?.disabled).toBe(true);
+    expect(rows[1]?.title).toBe('C:/RestroSarthi');
+    // Another project: in this window, said at once.
+    rows[1]?.click();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(openRecent).toHaveBeenCalledWith('C:/RestroSarthi');
+    expect(ctx.toasts.at(-1)?.text).toBe('Opening RestroSarthi in this window…');
+    expect(menu.hidden).toBe(true);
+    // The one open now changes nothing; another folder is the picker.
+    name.click();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    (menu.querySelector('[data-item="project"]') as HTMLButtonElement).click();
+    expect(openRecent).toHaveBeenCalledOnce();
+    name.click();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    (menu.querySelector('[data-item="another"]') as HTMLButtonElement).click();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(openProject).toHaveBeenCalledOnce();
+    // Escape closes it and gives the name its focus back.
+    name.click();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(menu.hidden).toBe(true);
+    expect(document.activeElement).toBe(name);
+  });
+
   it('keeps the address in the state dot’s tooltip, not on the screen', () => {
     const ctx = makeContext();
     const header = mountHeader(ctx);
@@ -89,7 +180,7 @@ describe('header', () => {
     const header = mountHeader(ctx);
     mounted.push(header);
     const labels = [...header.el.querySelectorAll('.sh-metric-label')].map((x) => x.textContent);
-    expect(labels).toEqual(['Running', 'Waiting for you']);
+    expect(labels).toEqual(['Running', 'Needs input']);
   });
 
   it('puts the status sentence in the Running count’s tooltip', () => {
@@ -105,21 +196,19 @@ describe('header', () => {
       agents: [makeAgent({ agent_key: 'claude-1' }), makeAgent({ agent_key: 'codex-1', status: 'DISCONNECTED' })],
     });
     expect(statusSentence(board, NOW)).toBe(
-      '2 running, 3 waiting for you: 1 approval, 1 question, 1 blocked agent; 1 ready; 2 to verify; 1 failed or lost; 1 agent connected',
+      '2 running, 3 need input (1 approval, 1 question, 1 agent that needs input). 1 queued, 2 to check, 1 failed or interrupted, 1 agent connected.',
     );
-    expect(statusSentence(makeSnapshot(), NOW)).toBe('0 running, 0 waiting for you: 0 agents connected');
+    expect(statusSentence(makeSnapshot(), NOW)).toBe('0 running, 0 need input. 0 agents connected.');
     // A kind the old sentence did not name (a message awaiting a reply) is named, never an empty clause.
     const message = makeSnapshot({ inbox: [makeInboxItem({ mode: 'request' })] });
-    expect(statusSentence(message, NOW)).toBe(
-      '0 running, 1 waiting for you: 1 message to reply to; 0 agents connected',
-    );
+    expect(statusSentence(message, NOW)).toBe('0 running, 1 needs input (1 message to reply to). 0 agents connected.');
     expect(
       statusSentence(
         makeSnapshot({ control: { paused: true, reason: null, changed_at: null, changed_by: null, halted_at: null } }),
         NOW,
       ),
     ).toMatch(/^Paused\. 0 running/);
-    expect(statusSentence(null, NOW)).toBe('Friday is not connected');
+    expect(statusSentence(null, NOW)).toBe('Friday isn’t connected');
     const ctx = makeContext({ snapshot: board });
     const header = mountHeader(ctx);
     mounted.push(header);
@@ -152,7 +241,7 @@ describe('header', () => {
     mounted.push(header);
     const waiting = header.el.querySelector('.sh-metric-waiting') as HTMLButtonElement;
     expect(waiting.classList.contains('sh-metric-hot')).toBe(true);
-    expect(waiting.getAttribute('aria-label')).toBe('1 item waiting for you');
+    expect(waiting.getAttribute('aria-label')).toBe('Needs input, 1 item');
     waiting.click();
     expect(onShowWaiting).toHaveBeenCalledOnce();
   });
@@ -197,10 +286,10 @@ describe('header', () => {
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'inbox' });
     const settings = header.el.querySelector('[aria-label="Settings"]') as HTMLButtonElement;
     settings.click();
-    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'settings' });
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', drawer: null });
   });
 
-  it('the More menu opens Project memory, the Code graph and About (Settings at its About section)', () => {
+  it('the More menu opens project setup, memory, graph and About', () => {
     const ctx = makeContext();
     const header = mountHeader(ctx);
     mounted.push(header);
@@ -214,10 +303,14 @@ describe('header', () => {
     expect(menu.hidden).toBe(false);
     expect(more.getAttribute('aria-expanded')).toBe('true');
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
-      'Project memory',
+      'Project setup',
+      'Memory',
       'Code graph',
       'About',
     ]);
+    item('project-setup').click();
+    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'project-setup' });
+    more.click();
     item('memory').click();
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'memory' });
     expect(menu.hidden).toBe(true);
@@ -226,7 +319,7 @@ describe('header', () => {
     expect(ctx.store.select('ui').drawer).toEqual({ kind: 'graph' });
     more.click();
     item('about').click();
-    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'settings', tab: 'about' });
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'about', drawer: null });
     expect(ctx.store.select('ui').activeView).toBe('settings');
   });
 
@@ -267,7 +360,7 @@ describe('header', () => {
     });
     const header = mountHeader(ctx);
     mounted.push(header);
-    expect(header.el.querySelector('.sh-pause')?.textContent).toContain('Friday was halted and is paused');
+    expect(header.el.querySelector('.sh-pause')?.textContent).toContain('All agents were stopped and Friday is paused');
   });
 
   it('re-renders when an approval expires, then stops its timer', () => {
@@ -315,8 +408,9 @@ describe('banners', () => {
     expect(configChanged(makeSnapshot({ config: { loaded_hash: 'a', current_hash: 'b' } }))).toBe(false);
     expect(configChanged(makeSnapshot())).toBe(false);
     expect(configChanged(null)).toBe(false);
+    // Each setting by what it is, not by its key in config.yaml (2026-11-17).
     expect(configBannerText({ applied: [], restart_needed: ['daemon.port'], error: null })).toBe(
-      'config.yaml changed: daemon.port needs a restart to apply.',
+      'The project’s settings changed. A restart is needed to apply the port Friday listens on.',
     );
     expect(
       configBannerText({
@@ -324,7 +418,22 @@ describe('banners', () => {
         restart_needed: ['daemon.port', 'leases.lease_ttl_ms'],
         error: null,
       }),
-    ).toBe('config.yaml changed: scopes.api applied; daemon.port and leases.lease_ttl_ms need a restart to apply.');
+    ).toBe(
+      'The project’s settings changed. Friday applied the named scopes. A restart is needed to apply the port Friday listens on and the timeout for an agent that stopped responding.',
+    );
+    // Two keys of one setting are said once; a key Friday has no name for is shown as written.
+    expect(
+      configBannerText({
+        applied: [],
+        restart_needed: ['providers.anthropic.allow_remote', 'providers.anthropic.daily_budget_usd', 'future.key'],
+        error: null,
+      }),
+    ).toBe(
+      'The project’s settings changed. A restart is needed to apply planning with an Anthropic API key, the project’s spending limit for planning with an API key and future.key.',
+    );
+    expect(configBannerKeys({ applied: ['scopes.api'], restart_needed: ['daemon.port'], error: null })).toBe(
+      'In .friday/config.yaml: scopes.api, daemon.port',
+    );
     const ctx = makeContext({ snapshot: portChanged() });
     const open = vi.spyOn(ctx.platform, 'openInEditor');
     const banners = mountBanners(ctx);
@@ -332,14 +441,18 @@ describe('banners', () => {
     const banner = banners.el.querySelector('.sh-banner-warn') as HTMLElement;
     expect(banner.hidden).toBe(false);
     expect(banner.textContent).toContain(
-      'config.yaml changed: scopes.frontend.write applied; daemon.port needs a restart to apply.',
+      'The project’s settings changed. Friday applied the named scopes. A restart is needed to apply the port Friday listens on.',
+    );
+    // The keys themselves are one hover away.
+    expect((banner.querySelector('.sh-banner-config-text') as HTMLElement).title).toBe(
+      'In .friday/config.yaml: scopes.frontend.write, daemon.port',
     );
     expect(banner.textContent).toContain(RESTART_HINT_BROWSER);
     expect(banner.querySelector('.sh-banner-restart')).toBeNull();
     (banner.querySelector('button') as HTMLButtonElement).click();
     expect(open).toHaveBeenCalledWith('C:/demo/shop/.friday/config.yaml');
     (banner.querySelector('.sh-banner-settings') as HTMLButtonElement).click();
-    expect(ctx.store.select('ui').drawer).toEqual({ kind: 'settings', tab: 'friday' });
+    expect(ctx.store.select('ui')).toMatchObject({ activeView: 'settings', settingsTab: 'friday', drawer: null });
     // Friday restarted (or the key was changed back): nothing waits, so nothing is said.
     ctx.board(
       makeSnapshot({
@@ -360,7 +473,7 @@ describe('banners', () => {
     mounted.push(banners);
     const banner = banners.el.querySelector('.sh-banner-warn') as HTMLElement;
     expect(banner.hidden).toBe(false);
-    expect(banner.textContent).toContain(`${CONFIG_ERROR_MESSAGE} ${error}`);
+    expect(banner.textContent).toContain(`${CONFIG_ERROR_MESSAGE} ${error}.`);
     expect(banner.textContent).not.toContain(RESTART_HINT_BROWSER);
     expect((banner.querySelector('.sh-banner-settings') as HTMLElement).hidden).toBe(true);
     expect(banner.querySelector('img')).toBeNull();
@@ -464,10 +577,10 @@ describe('connection', () => {
     });
     expect(connectionView(sys({ connection: 'stopped', lastError: UNREACHABLE_MESSAGE }))).toMatchObject({
       state: 'stopped',
-      message: UNREACHABLE_MESSAGE,
+      message: sentence(UNREACHABLE_MESSAGE),
       retry: true,
     });
-    expect(connectionView(sys({ connection: 'stopped', lastError: null })).message).toBe(UNREACHABLE_MESSAGE);
+    expect(connectionView(sys({ connection: 'stopped', lastError: null })).message).toBe(sentence(UNREACHABLE_MESSAGE));
     expect(connectionView(sys({ connection: 'signed-out' }))).toMatchObject({
       state: 'signed-out',
       message: SIGNED_OUT_MESSAGE,
@@ -491,7 +604,7 @@ describe('connection', () => {
     const retry = strip.el.querySelector('.sh-strip-retry') as HTMLButtonElement;
     expect(retry.hidden).toBe(true);
     ctx.store.patch('system', { connection: 'stopped', lastError: UNREACHABLE_MESSAGE });
-    expect(strip.el.querySelector('.sh-strip-text')?.textContent).toBe(UNREACHABLE_MESSAGE);
+    expect(strip.el.querySelector('.sh-strip-text')?.textContent).toBe(sentence(UNREACHABLE_MESSAGE));
     expect(retry.hidden).toBe(false);
     retry.click();
     expect(onRetry).toHaveBeenCalledOnce();

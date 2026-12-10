@@ -41,6 +41,7 @@
           "enum": [
             "start",
             "auth",
+            "quota",
             "rate_limit",
             "transport",
             "timeout",
@@ -50,11 +51,35 @@
         "retry_after_s": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "maximum": 86400
+          "maximum": 604800
         }
       },
       "required": [
         "kind"
+      ]
+    },
+    "spending_cap": {
+      "type": "object",
+      "properties": {
+        "cap_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "cost_usd": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cap_usd"
       ]
     }
   },

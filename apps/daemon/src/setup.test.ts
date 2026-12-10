@@ -78,7 +78,7 @@ describe('buildProjectGraph', () => {
     expect(step.reason).toBe('not a git repository');
     expect(said).toEqual([
       'Building the code graph',
-      'No git repository here yet: the code graph is built once the repository has git',
+      'This folder isn’t a Git repository yet. The code graph is built once it is.',
     ]);
     expect(readSetupRecord(root)?.graph).toEqual(step);
   });

@@ -16,7 +16,11 @@ it('a harness that ignores cancellation keeps working after task.cancel, which c
   const td = await startTestDaemon(ws());
   const h = await FakeHarness.connect(td, { mode: 'spawn', ignoreCancel: true });
   ws().track({ close: () => h.close() });
-  const t = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), { summary: 'stubborn', ready: true });
+  const t = await td.operator.post<TaskView>(td.operator.projectPath('/tasks'), {
+    summary: 'stubborn',
+    kind: 'research',
+    ready: true,
+  });
   await td.operator.post(td.operator.projectPath(`/tasks/${t.task_id}/assign`), { agent_key: 'dev-1' });
   await h.waitFor('task.start');
   await td.operator.post(td.operator.projectPath(`/tasks/${t.task_id}/cancel`), { reason: 'not needed' });

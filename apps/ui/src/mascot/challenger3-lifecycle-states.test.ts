@@ -300,7 +300,7 @@ describe('Challenger 3: Adversarial Lifecycle & State Cycling Verification', () 
       const mascot = trackMascot(createFridayMascot());
       mascot.setState('thinking');
 
-      expect(mascot.el.getAttribute('aria-label')).toBe('Friday Mascot (thinking)');
+      expect(mascot.el.getAttribute('aria-label')).toBe('Friday mascot (thinking)');
       expect(mascot.el.dataset.state).toBe('thinking');
     });
   });
@@ -326,7 +326,7 @@ describe('Challenger 3: Adversarial Lifecycle & State Cycling Verification', () 
     it('strictly brands dataset and role as Friday', () => {
       const mascot = trackMascot(createFridayMascot());
       expect(mascot.el.dataset.mascot).toBe('friday');
-      expect(mascot.el.getAttribute('aria-label')).toContain('Friday Mascot');
+      expect(mascot.el.getAttribute('aria-label')).toContain('Friday mascot');
       expect(mascot.el.getAttribute('aria-label')).not.toContain('Blip');
       expect(mascot.el.getAttribute('aria-label')).not.toContain('Flip');
     });

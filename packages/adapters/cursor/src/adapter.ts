@@ -21,9 +21,10 @@ import {
   type Registration,
   relayedMessage,
   SpawnLink,
+  withoutSession,
 } from '@friday/adapter-generic';
 import { type InteractiveProcess, type ProcessGroup, ProcessGroups, runProcess, startProcess } from '@friday/execution';
-import { GitRoot } from '@friday/git';
+import { attemptChangedPaths, type ContentBaseline, captureBaseline } from '@friday/git';
 import { SPAWNED_AGENT_TOOLS, spawnedAgentTools } from '@friday/mcp-server';
 import type { InboxItem, OutboundMessage, TaskStartParams } from '@friday/protocol';
 import { type DaemonClient, FRIDAY_VERSION, renderContextMarkdown } from '@friday/sdk';
@@ -90,6 +91,8 @@ interface Attempt {
   taskId: string;
   runId: string;
   cwd: string;
+  shared: boolean;
+  baseline: ContentBaseline | null;
   model: string | undefined;
   chatId: string;
   /** The attempt's folder outside the worktree: its plugin with Friday's hooks and MCP server. */
@@ -387,9 +390,12 @@ export class CursorSpawnAdapter {
           },
         };
       } catch (e) {
-        this.#log(`could not start ${p.task_id}: ${(e as Error).message}`);
+        // Whatever refused the start may name the chat it was asked for: the run's decline reason
+        // is shown on the board, so the handle is taken out of it and of the log line.
+        const said = withoutSession((e as Error).message, this.#attempts.get(p.run_id)?.chatId, p.session_ref);
+        this.#log(`could not start ${p.task_id}: ${said}`);
         await this.#end(p.run_id);
-        return { accepted: false, reason: `Cursor could not start: ${(e as Error).message}`.slice(0, 1000) };
+        return { accepted: false, reason: `Cursor could not start: ${said}`.slice(0, 1000) };
       }
     }
     if (m.method === 'task.cancel') {
@@ -447,6 +453,8 @@ export class CursorSpawnAdapter {
       taskId: p.task_id,
       runId: p.run_id,
       cwd: p.working_directory,
+      shared: !p.git_ref,
+      baseline: !p.git_ref ? await captureBaseline(p.working_directory).catch(() => null) : null,
       model: p.model ?? undefined,
       chatId,
       dir,
@@ -506,7 +514,7 @@ export class CursorSpawnAdapter {
         a.started = true;
       } catch (e) {
         // The session cannot be given its task: the attempt is over, and Friday's recovery decides.
-        this.#log(`the run of ${a.taskId} could not start: ${(e as Error).message}`);
+        this.#log(`the run of ${a.taskId} could not start: ${withoutSession((e as Error).message, a.chatId)}`);
         void this.#lost(a, (e as Error).message);
       }
     };
@@ -586,7 +594,7 @@ export class CursorSpawnAdapter {
     try {
       m = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      this.#log(`cursor: ${line.slice(0, 300)}`);
+      this.#log(`cursor: ${withoutSession(line, a.chatId).slice(0, 300)}`);
       return;
     }
     if (m.type === 'system' && m.subtype === 'init') {
@@ -626,7 +634,10 @@ export class CursorSpawnAdapter {
     const session = str(m.session_id);
     // Should Cursor name the session otherwise than the chat it resumed, later hooks find it too.
     if (session && session !== a.chatId) {
-      void this.#bind(session).catch((e: Error) => this.#log(`could not bind ${session}: ${e.message}`));
+      // The session's id is a handle: it stays out of the log, the daemon's own words included.
+      void this.#bind(session).catch((e: Error) =>
+        this.#log(`could not bind the session of ${a.taskId}: ${withoutSession(e.message, session, a.chatId)}`),
+      );
     }
     const cwd = str(m.cwd);
     void this.#event(a, 'host.settings', {
@@ -710,20 +721,20 @@ export class CursorSpawnAdapter {
           spent,
         );
       } else {
-        // The changed paths are the session's file changes and the worktree's, never the model's list (plan M13.4).
-        const changed = new Set(a.changed);
-        try {
-          for (const x of (await (await GitRoot.open(a.cwd)).identity()).paths) changed.add(x);
-        } catch {
-          // the worktree's own changes are optional evidence; verification reads them itself
-        }
+        // The changed paths are the session's file changes plus attempt-local checkout changes (never pre-existing dirt).
+        const changed = await attemptChangedPaths({
+          cwd: a.cwd,
+          shared: a.shared,
+          baseline: a.baseline,
+          observed: [...a.changed],
+        });
         void reports.report(
           'result',
           {
             ...ids,
             status: 'completed_claim',
             summary: final.summary.slice(0, 2000) || 'done',
-            changed_paths: [...changed].slice(0, 200),
+            changed_paths: changed.slice(0, 200),
             // What the session says it ran: verification's evidence, bounded by what the hooks saw.
             checks: final.checks,
           },
@@ -771,7 +782,14 @@ export class CursorSpawnAdapter {
     const stopped = this.#end(a.runId);
     void this.#link.reports.report(
       'error',
-      { task_id: a.taskId, run_id: a.runId, message: `Cursor stopped: ${why}`.slice(0, 2000), fatal: true },
+      {
+        task_id: a.taskId,
+        run_id: a.runId,
+        // The host names the chat it could not reopen: the message is stored, shown beside the tool
+        // and handed to the next agent, so the handle is taken out of it first.
+        message: `Cursor stopped: ${withoutSession(why, a.chatId)}`.slice(0, 2000),
+        fatal: true,
+      },
       // Runs that ended before it spent what their results say.
       { ...(a.results.length ? this.#spent(a) : {}), stop: () => stopped },
     );

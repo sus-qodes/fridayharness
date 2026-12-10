@@ -5,14 +5,27 @@
  * an ACTIVE plan) adds tasks, drops tasks that have not started and reworks FAILED tasks with a
  * note, and shows what changes before it is sent. The page's checks run before sending; the
  * daemon's `details.errors` are the final word and are shown beside the form.
+ *
+ * Reviewed 2026-11-17 for a person who has never written a plan:
+ * - The editor says what a plan is, and a first plan opens on one task already filled in from the
+ *   goal (what it delivers, when it is done, where it may change files): it can be proposed as it
+ *   stands. Before, the editor opened blank, and a one-task plan still wanted a key, a kind, a role,
+ *   criteria and a write scope before Friday would take it.
+ * - A task added after it follows the one before and may change the whole project, so a list of
+ *   tasks reads as "first this, then that". Tasks that should run side by side are a choice: clear
+ *   "Depends on" and give each its own folders.
+ * - The fields a person seldom changes (key, kind, role, priority, risk, read scope) are under
+ *   "Advanced", which opens by itself when one of them is wrong.
  */
 import type { GoalView, LivePlanVersion } from '@friday/protocol';
+import { agentChoices } from '../model/board.js';
 import {
   canDrop,
   canRework,
   changeLines,
   type DraftIssue,
   type DraftTask,
+  draftFromProposal,
   type ExistingTask,
   existingFromPlan,
   exportJson,
@@ -36,8 +49,8 @@ import {
 import { PRIORITY, RISK, statusLook } from '../model/status.js';
 import { visible } from '../model/text.js';
 import type { AppContext, Component, ModalRequest } from '../shell/context.js';
-import { append, button, h, replace } from '../ui/dom.js';
-import { humanize, truncate } from '../ui/format.js';
+import { append, button, h, replace, setText } from '../ui/dom.js';
+import { humanize, truncate, withCode } from '../ui/format.js';
 import { icon } from '../ui/svg.js';
 import {
   actWithError,
@@ -48,10 +61,12 @@ import {
   fold,
   group,
   input,
+  linkButton,
   note,
   panel,
   plain,
   select,
+  sentence,
   Teardown,
   textarea,
 } from './common.js';
@@ -71,6 +86,38 @@ interface TaskEditor {
   el: HTMLElement;
   renderDeps(): void;
   destroy(): void;
+}
+
+/** The write scope of a task nobody narrowed: the whole project. */
+export const WHOLE_PROJECT = '**';
+
+/** What went wrong, then Friday's code for it in brackets, as the error toasts say it. */
+function errorWords(e: { code?: string | null; message: string }): string {
+  return withCode(e.message, e.code);
+}
+
+/** A goal's request on one line, as the starter task's summary. */
+function oneLine(text: string, max: number): string {
+  return truncate(text.replace(/\s+/g, ' ').trim(), max);
+}
+
+/**
+ * The task a first plan opens on: the goal itself as one piece of work, complete enough to be
+ * proposed as it stands.
+ */
+export function starterTask(goal: Pick<GoalView, 'request'>): DraftTask {
+  return {
+    ...newTask('task-1'),
+    summary: oneLine(goal.request, 200),
+    acceptance_criteria: ['It does what the goal asks'],
+    scope: { write: [WHOLE_PROJECT], read: [] },
+  };
+}
+
+/** A task added to a list: after the one before it, free to change the whole project. */
+export function followingTask(key: string, before: DraftTask | undefined): DraftTask {
+  const prior = before?.key.trim();
+  return { ...newTask(key), depends_on: prior ? [prior] : [], scope: { write: [WHOLE_PROJECT], read: [] } };
 }
 
 interface TaskEditorOptions {
@@ -93,13 +140,14 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
   const pickers: ScopePicker[] = [];
 
   const key = input({ class: 'input mono', value: t.key, maxLength: 48, aria: { label: `Task ${o.index + 1} key` } });
-  const keyField = field('Key', key, { hint: 'lowercase letters, digits and dashes' });
+  const keyField = field('Key', key, {
+    hint: 'A short name other tasks refer to it by. Use lowercase letters, digits and dashes.',
+  });
   let lastKey = t.key;
   key.addEventListener('input', () => {
     t.key = key.value;
     const before = lastKey;
     lastKey = key.value;
-    title.textContent = `Task ${o.index + 1} · ${visible(key.value || '…')}`;
     o.onKeyChange(before.trim(), key.value.trim());
     o.onInput();
   });
@@ -119,14 +167,39 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
       o.onInput();
     },
   );
-  const kindField = field('Kind', kind);
+  const kindField = field('Type', kind);
 
   const role = input({ class: 'input mono', value: t.role, maxLength: 32, placeholder: 'developer' });
-  const roleField = field('Role', role, { hint: 'who should take it: backend, frontend, qa, developer…' });
+  const roleField = field('Role', role, {
+    hint: 'Who should take it, for example backend, frontend, qa or developer.',
+  });
   role.addEventListener('input', () => {
     t.role = role.value;
     o.onInput();
   });
+
+  // Who takes it: Friday by role, or one agent by name (reserved for it when the plan is approved).
+  const choices = agentChoices(ctx.store.select('board'));
+  const chosen = (t.assign_to ?? '').trim();
+  const assignOptions = [
+    { value: '', label: 'Auto (an agent with this role)' },
+    ...choices.map((c) => ({ value: c.agent_key, label: visible(c.label) })),
+    ...(chosen && !choices.some((c) => c.agent_key === chosen)
+      ? [{ value: chosen, label: `${visible(chosen)} · not seen by Friday yet` }]
+      : []),
+  ];
+  const assignHint = (key: string) => {
+    if (!key) return 'Friday assigns it to an idle agent when the plan is approved.';
+    const c = choices.find((x) => x.agent_key === key);
+    return `Reserved for ${visible(c?.name ?? key)} when the plan is approved. ${sentence(c ? c.note : 'it won’t start until this agent connects')}`;
+  };
+  const assign = select(assignOptions, chosen, (v) => {
+    t.assign_to = v || undefined;
+    setText(assignNote, assignHint(v));
+    o.onInput();
+  });
+  const assignField = field('Assign to', assign);
+  const assignNote = h('div', { class: 'field-hint' }, assignHint(chosen));
 
   const priority = select(
     PRIORITIES.map((v) => ({ value: v, label: PRIORITY[v]?.label ?? v })),
@@ -161,7 +234,9 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
   });
 
   const criteria = textarea({ rows: 3, value: t.acceptance_criteria.join('\n'), placeholder: 'node --test passes' });
-  const criteriaField = field('Acceptance criteria', criteria, { hint: 'one per line; at least one' });
+  const criteriaField = field('Acceptance criteria', criteria, {
+    hint: 'How you and Friday can tell the task is done. One per line, at least one.',
+  });
   criteria.addEventListener('input', () => {
     t.acceptance_criteria = criteria.value.split('\n');
     o.onInput();
@@ -172,18 +247,29 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
   const deps = group('Depends on', depsBox, depsError);
 
   const write = scopePicker(ctx, {
-    label: 'Write scope',
+    label: 'Files it can change',
     value: t.scope.write,
-    emptyText: 'No write scope: only review and research tasks may be read-only.',
+    emptyText: 'None. Only review and research tasks can change no files.',
     onChange: (globs) => {
-      t.scope.write = globs;
+      // "The whole project" and a folder together would still be the whole project: a folder
+      // added to it narrows the task to that folder, and the whole project added to folders
+      // replaces them.
+      const had = t.scope.write.includes(WHOLE_PROJECT);
+      const next =
+        globs.length > 1 && globs.includes(WHOLE_PROJECT)
+          ? had
+            ? globs.filter((g) => g !== WHOLE_PROJECT)
+            : [WHOLE_PROJECT]
+          : globs;
+      t.scope.write = next;
+      if (next.length !== globs.length) write.set(next);
       o.onInput();
     },
   });
   const read = scopePicker(ctx, {
-    label: 'Read scope',
+    label: 'Files it can read',
     value: t.scope.read,
-    emptyText: 'No read scope: the agent reads what its context gives it.',
+    emptyText: 'None set. The agent reads what its brief points it to.',
     onChange: (globs) => {
       t.scope.read = globs;
       o.onInput();
@@ -191,7 +277,7 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
   });
   pickers.push(write, read);
 
-  const title = h('h4', { class: 'pn-task-title' }, `Task ${o.index + 1} · ${visible(t.key || '…')}`);
+  const title = h('h4', { class: 'pn-task-title' }, `Task ${o.index + 1}`);
   const up = button(icon('chevronDown', 14), () => o.onMove(-1), {
     class: 'btn btn-ghost btn-icon pn-flip',
     ariaLabel: `Move task ${o.index + 1} up`,
@@ -234,14 +320,26 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
   }
   renderDeps();
 
-  const reg = (name: string, f: { setError(m: string | null): void }, focus: HTMLElement) =>
-    o.register(`${p}.${name}`, { setError: (m) => f.setError(m), focus: () => focus.focus() });
-  reg('key', keyField, key);
+  // What a person seldom changes; a field of it that is wrong opens the fold, so the error is seen.
+  const advanced = fold('Advanced', { class: 'pn-task-advanced' });
+  const reg = (name: string, f: { setError(m: string | null): void }, focus: HTMLElement, folded = false) =>
+    o.register(`${p}.${name}`, {
+      setError: (m) => {
+        f.setError(m);
+        if (m && folded) advanced.open = true;
+      },
+      focus: () => {
+        if (folded) advanced.open = true;
+        focus.focus();
+      },
+    });
+  reg('key', keyField, key, true);
   reg('summary', summaryField, summary);
-  reg('kind', kindField, kind);
-  reg('role', roleField, role);
-  reg('priority', priorityField, priority);
-  reg('risk_level', riskField, risk);
+  reg('kind', kindField, kind, true);
+  reg('role', roleField, role, true);
+  reg('priority', priorityField, priority, true);
+  reg('risk_level', riskField, risk, true);
+  reg('assign_to', assignField, assign);
   reg('description', descriptionField, description);
   reg('acceptance_criteria', criteriaField, criteria);
   o.register(`${p}.depends_on`, {
@@ -252,23 +350,54 @@ function taskEditor(ctx: AppContext, o: TaskEditorOptions): TaskEditor {
     focus: () => (depsBox.querySelector('input') as HTMLInputElement | null)?.focus(),
   });
   o.register(`${p}.scope.write`, { setError: (m) => write.setError(m), focus: () => write.input.focus() });
-  o.register(`${p}.scope.read`, { setError: (m) => read.setError(m), focus: () => read.input.focus() });
+  o.register(`${p}.scope.read`, {
+    setError: (m) => {
+      read.setError(m);
+      if (m) advanced.open = true;
+    },
+    focus: () => {
+      advanced.open = true;
+      read.input.focus();
+    },
+  });
 
+  advanced.append(
+    h('div', { class: 'pn-grid2' }, keyField.el, kindField.el),
+    h('div', { class: 'pn-grid3' }, roleField.el, priorityField.el, riskField.el),
+    h(
+      'div',
+      null,
+      h('div', { class: 'field-label' }, 'Files it can read'),
+      h(
+        'div',
+        { class: 'field-hint' },
+        'What the agent is pointed at to read. Empty leaves it to the agent’s context.',
+      ),
+      read.el,
+    ),
+  );
   const el = h(
     'li',
     { class: 'pn-task' },
     h('div', { class: 'pn-task-head' }, title, h('span', { class: 'spacer' }), up, down, remove),
-    h('div', { class: 'pn-grid2' }, keyField.el, summaryField.el),
-    h('div', { class: 'pn-grid4' }, kindField.el, roleField.el, priorityField.el, riskField.el),
+    summaryField.el,
     descriptionField.el,
     criteriaField.el,
-    deps,
+    h('div', { class: 'pn-assign' }, assignField.el, assignNote),
+    // The first task follows nothing: its "Depends on" would only say so.
+    o.index > 0 || o.prefix !== 'tasks' ? deps : null,
     h(
       'div',
-      { class: 'pn-grid2' },
-      h('div', null, h('div', { class: 'field-label' }, 'Write scope'), write.el),
-      h('div', null, h('div', { class: 'field-label' }, 'Read scope'), read.el),
+      null,
+      h('div', { class: 'field-label' }, 'Files it can change'),
+      h(
+        'div',
+        { class: 'field-hint' },
+        `The files this task can change. ${WHOLE_PROJECT} is the whole project. Add a folder to limit the task to it.`,
+      ),
+      write.el,
     ),
+    advanced,
   );
 
   return {
@@ -296,35 +425,97 @@ export function editorDataFromBoard(ctx: AppContext, goalId: string): PlanEditor
   return { goal, active: plans?.active ?? null, proposed: plans?.proposed ?? null };
 }
 
+/**
+ * Drafts not proposed yet, by goal and kind of plan, as the editor's own JSON (2026-11-17): a dialog
+ * closed by Esc, its close button or another dialog opening over it used to lose everything typed.
+ * Kept for as long as the page lives; proposing the plan, or "Start over", drops it.
+ */
+const DRAFTS = new Map<string, string>();
+
+/** The editor of one plan: what the dialog needs to keep its draft. */
+interface DraftEditor {
+  destroy(): void;
+  /** The draft as it stands, as the editor exports it. */
+  json(): string;
+  /** Replaces the draft with an exported one. */
+  load(text: string): void;
+}
+
 export function planEditorModal(
   ctx: AppContext,
   request: ModalRequest,
   close: () => void,
-): Component & { title: string; size: 'lg' } {
+): Component & { title: string; size: 'lg'; beforeClose: () => Promise<boolean> } {
   const td = new Teardown();
   const goalId = request.id ?? '';
   const body = h('div', { class: 'pn-editor-body' });
   const el = panel('pn-plan-editor', body);
-  let editor: { destroy(): void } | null = null;
+  let editor: DraftEditor | null = null;
+  /** The draft the editor opened with (nothing typed), and where this goal's draft is kept. */
+  let pristine: string | null = null;
+  let key: string | null = null;
+  let proposed = false;
+  const dirty = () => editor !== null && pristine !== null && !proposed && editor.json() !== pristine;
+  /** After the plan was proposed: nothing is left to keep or to ask about. */
+  const done = () => {
+    proposed = true;
+    if (key) DRAFTS.delete(key);
+    close();
+  };
 
   function start(data: PlanEditorData) {
     editor?.destroy();
     body.replaceChildren();
     const revision = data.active?.status === 'ACTIVE';
+    // "Edit before approving": the editor opens on the plan that waits for a decision.
+    const seed = request.seed === 'proposed' ? data.proposed : null;
     const notes: string[] = [];
     if (request.mode === 'revision' && !revision)
       notes.push('This goal has no active plan yet, so this is its first plan.');
-    if (request.mode !== 'revision' && revision)
-      notes.push('This goal already has an active plan, so this is a revision of it.');
-    if (data.proposed)
+    if (request.mode !== 'revision' && revision && !seed)
+      notes.push('This goal already has an active plan, so you’re editing that plan.');
+    if (seed)
       notes.push(
-        `Version ${data.proposed.version} is proposed and waits for a decision; approve or reject it on the board.`,
+        `This is version ${seed.version} as it was proposed. Change what you like. Proposing it replaces that version, which then no longer needs a decision.`,
       );
-    editor = revision ? revisionEditor(ctx, data, body, notes, close) : firstPlanEditor(ctx, data, body, notes, close);
+    else if (data.proposed)
+      notes.push(
+        `Version ${data.proposed.version} is proposed and needs a decision. Approve or reject it on the Canvas.`,
+      );
+    editor = revision
+      ? revisionEditor(ctx, data, body, notes, close, done)
+      : firstPlanEditor(ctx, data, body, notes, close, done);
+    if (seed) {
+      editor.load(
+        exportJson(draftFromProposal(seed, { revision, objective: data.goal.objective ?? data.goal.request })),
+      );
+    }
+    // What the editor opens on is what "nothing typed" means: the starter, or the proposal itself.
+    pristine = editor.json();
+    key = seed
+      ? `${goalId}:proposed:${seed.version}`
+      : `${goalId}:${revision ? `revision:${data.active?.version ?? 0}` : 'first'}`;
+    const kept = DRAFTS.get(key);
+    if (kept && kept !== pristine) {
+      const current = editor;
+      const empty = pristine;
+      current.load(kept);
+      const restored = h(
+        'div',
+        { class: 'pn-draft-restored', role: 'status' },
+        note('Your draft for this goal was kept. It’s back as you left it.'),
+        linkButton('Start over', () => {
+          current.load(empty);
+          if (key) DRAFTS.delete(key);
+          restored.remove();
+        }),
+      );
+      body.prepend(restored);
+    }
   }
 
   async function load() {
-    body.replaceChildren(h('div', { class: 'empty' }, 'Reading the goal…'));
+    body.replaceChildren(h('div', { class: 'empty' }, 'Loading the goal…'));
     try {
       const detail = await ctx.api.goal(goalId);
       if (td.done) return;
@@ -332,7 +523,7 @@ export function planEditorModal(
         start({ goal: detail.goal, active: detail.active ?? null, proposed: detail.proposed ?? null });
         return;
       }
-      body.replaceChildren(h('div', { class: 'empty' }, 'This goal is not on the board.'));
+      body.replaceChildren(h('div', { class: 'empty' }, 'This goal isn’t on the Canvas.'));
     } catch (e) {
       if (td.done) return;
       const err = errorOf(e);
@@ -340,12 +531,12 @@ export function planEditorModal(
         h(
           'div',
           { class: 'empty' },
-          `Could not read the goal: ${err.code ? `${err.code} ` : ''}${plain(err.message, 300)}`,
+          `Couldn’t load the goal. ${sentence(errorWords({ code: err.code, message: plain(err.message, 300) }))}`,
         ),
         h(
           'div',
           { class: 'pn-actions' },
-          button('Try again', () => void load(), { class: 'btn' }),
+          button('Retry', () => void load(), { class: 'btn' }),
         ),
       );
     }
@@ -356,15 +547,43 @@ export function planEditorModal(
   else void load();
 
   return {
-    title: fromBoard?.active?.status === 'ACTIVE' ? 'Revise the plan' : 'Write the plan',
+    title:
+      request.seed === 'proposed' && fromBoard?.proposed
+        ? 'Edit proposed plan'
+        : fromBoard?.active?.status === 'ACTIVE'
+          ? 'Edit active plan'
+          : 'Write plan',
     size: 'lg',
     el,
+    /** Asked for Esc, the close button and Cancel: a draft is not closed by a slip of the hand. */
+    async beforeClose() {
+      if (!dirty()) return true;
+      return ctx.confirm({
+        title: 'Close the plan editor?',
+        body: [
+          'The plan isn’t proposed yet.',
+          'Your draft is kept for this goal. Opening the editor again brings it back (until Friday is closed or reloaded).',
+        ],
+        confirmLabel: 'Close',
+        cancelLabel: 'Keep editing',
+      });
+    },
     destroy() {
+      // Closed with a draft, whichever way (another dialog opening over it too): it is kept.
+      if (key) {
+        if (dirty() && editor) DRAFTS.set(key, editor.json());
+        else if (!dirty()) DRAFTS.delete(key);
+      }
       td.run();
       editor?.destroy();
       el.remove();
     },
   };
+}
+
+/** Forgets every kept draft (tests). */
+export function forgetPlanDrafts(): void {
+  DRAFTS.clear();
 }
 
 // ---- the shared frame of both modes ------------------------------------------------------------
@@ -382,10 +601,10 @@ function frame(side: HTMLElement): Frame {
   const pageBox = h(
     'div',
     { class: 'pn-errors pn-errors-page', hidden: true, role: 'alert' },
-    h('div', { class: 'pn-errors-title' }, 'To fix before sending'),
+    h('div', { class: 'pn-errors-title' }, 'Fix before proposing'),
     pageList,
   );
-  const server = errorBox('Friday refused it');
+  const server = errorBox('Friday couldn’t accept the plan');
   side.append(pageBox, server.el);
   return {
     register: (path, target) => targets.set(path, target),
@@ -433,8 +652,8 @@ function jsonTools(
     h(
       'div',
       { class: 'pn-actions pn-actions-start' },
-      button('Load this JSON', () => apply(area.value), { class: 'btn btn-primary' }),
-      button('Choose a file…', () => file.click(), { class: 'btn' }),
+      button('Load JSON', () => apply(area.value), { class: 'btn btn-primary' }),
+      button('Choose file…', () => file.click(), { class: 'btn' }),
       button(
         'Copy',
         () => {
@@ -443,8 +662,8 @@ function jsonTools(
             .then((ok) =>
               ctx.toast(
                 ok
-                  ? { kind: 'success', text: 'Copied the plan JSON' }
-                  : { kind: 'warn', text: 'This page may not copy; select the text and copy it' },
+                  ? { kind: 'success', text: 'Copied plan JSON' }
+                  : { kind: 'warn', text: 'Couldn’t copy from this page. Select the text and copy it.' },
               ),
             );
         },
@@ -462,8 +681,8 @@ function jsonTools(
 
   function apply(text: string) {
     const r = load(text);
-    if (r.error) say(`Not loaded: ${r.error}`, true);
-    else say(r.warnings?.length ? `Loaded, with notes: ${r.warnings.join('; ')}` : 'Loaded.');
+    if (r.error) say(`Couldn’t load the plan. ${sentence(r.error)}`, true);
+    else say(r.warnings?.length ? `Loaded with notes. ${r.warnings.map(sentence).join(' ')}` : 'Loaded.');
   }
 
   file.addEventListener('change', () => {
@@ -471,7 +690,7 @@ function jsonTools(
     file.value = '';
     if (!f) return;
     if (f.size > MAX_IMPORT_BYTES) {
-      say('Not loaded: the file is too large for a plan (over 1 MB)', true);
+      say('Couldn’t load the file. It’s too large for a plan (over 1 MB).', true);
       return;
     }
     void f.text().then((text) => {
@@ -493,7 +712,7 @@ function jsonTools(
         () => {
           box.hidden = false;
           area.value = exportText();
-          say('The plan as JSON: copy it, or edit it and load it back.');
+          say('This is the plan as JSON. Copy it, or edit it and load it back.');
         },
         { class: 'btn btn-ghost' },
       ),
@@ -520,11 +739,12 @@ function firstPlanEditor(
   host: HTMLElement,
   notes: string[],
   close: () => void,
-): { destroy(): void } {
+  done: () => void,
+): DraftEditor {
   const draft: FirstPlanDraft = {
     objective: truncate(data.goal.objective ?? data.goal.request, 500),
-    summary: '',
-    tasks: [newTask('task-1')],
+    summary: 'One task that does what the goal asks.',
+    tasks: [starterTask(data.goal)],
   };
   let editors: TaskEditor[] = [];
   let attempted = false;
@@ -535,13 +755,18 @@ function firstPlanEditor(
   const f = frame(side);
 
   const objective = input({ value: draft.objective ?? '', maxLength: 500 });
-  const objectiveField = field('Objective', objective, { hint: 'the goal restated as one outcome' });
+  const objectiveField = field('Objective', objective, { hint: 'The goal restated as one outcome.' });
   objective.addEventListener('input', () => {
     draft.objective = objective.value;
     changed();
   });
-  const summary = textarea({ rows: 2, maxLength: 1000, placeholder: 'How the work is split, in a sentence or two' });
-  const summaryField = field('Summary', summary);
+  const summary = textarea({
+    rows: 2,
+    maxLength: 1000,
+    value: draft.summary,
+    placeholder: 'How the work is split, in a sentence or two',
+  });
+  const summaryField = field('Summary', summary, { hint: 'How the work is split, in a sentence or two.' });
   summary.addEventListener('input', () => {
     draft.summary = summary.value;
     changed();
@@ -549,16 +774,16 @@ function firstPlanEditor(
 
   const list = h('ol', { class: 'pn-tasks' });
   const addBtn = button(
-    [icon('plus', 14), 'Add a task'],
+    [icon('plus', 14), 'Add task'],
     () => {
-      draft.tasks.push(newTask(nextKey(draft.tasks.map((t) => t.key))));
+      draft.tasks.push(followingTask(nextKey(draft.tasks.map((t) => t.key)), draft.tasks.at(-1)));
       rebuild();
       changed();
       (list.lastElementChild?.querySelector('input') as HTMLInputElement | null)?.focus();
     },
     { class: 'btn' },
   );
-  const submitBtn = button([icon('check', 14), 'Propose the plan'], () => void submit(), { class: 'btn btn-primary' });
+  const submitBtn = button([icon('check', 14), 'Propose plan'], () => void submit(), { class: 'btn btn-primary' });
 
   function registerStatic() {
     f.register('objective', { setError: (m) => objectiveField.setError(m), focus: () => objective.focus() });
@@ -631,40 +856,49 @@ function firstPlanEditor(
     submitBtn.disabled = true;
     const r = await actWithError(
       ctx,
-      'Propose the plan',
+      'Couldn’t propose the plan',
       () => ctx.api.proposePlan(data.goal.goal_id, wire),
-      (e) => f.setServer(e.errors.length ? e.errors : [`${e.code ? `${e.code}: ` : ''}${e.message}`]),
-      'Plan proposed: review and approve it on the board',
+      (e) => f.setServer(e.errors.length ? e.errors : [errorWords(e)]),
+      'Plan proposed. Review and approve it on the Canvas.',
     );
     busy = false;
     submitBtn.disabled = false;
     if (!r) return;
     ctx.refresh();
-    close();
+    done();
   }
 
-  const tools = jsonTools(
-    ctx,
-    () => exportJson(normalizeFirstPlan(draft)),
-    (text) => {
-      const r = importFirstPlan(text);
-      if (!r.ok) return { error: r.error };
-      draft.objective = r.draft.objective ?? draft.objective;
-      draft.summary = r.draft.summary;
-      draft.tasks = r.draft.tasks.slice(0, PLAN_LIMITS.maxTasks);
-      objective.value = draft.objective ?? '';
-      summary.value = draft.summary;
-      rebuild();
-      changed();
-      const warnings = [...r.warnings];
-      if (r.draft.tasks.length > PLAN_LIMITS.maxTasks)
-        warnings.push(`only the first ${PLAN_LIMITS.maxTasks} tasks were loaded`);
-      return { warnings };
-    },
-  );
+  const json = () => exportJson(normalizeFirstPlan(draft));
+  /** Loads an exported draft: the JSON tools' import, and a kept draft coming back. */
+  const load = (text: string): { error: string } | { warnings: string[] } => {
+    const r = importFirstPlan(text);
+    if (!r.ok) return { error: r.error };
+    draft.objective = r.draft.objective ?? draft.objective;
+    draft.summary = r.draft.summary;
+    draft.tasks = r.draft.tasks.slice(0, PLAN_LIMITS.maxTasks);
+    objective.value = draft.objective ?? '';
+    summary.value = draft.summary;
+    rebuild();
+    changed();
+    const warnings = [...r.warnings];
+    if (r.draft.tasks.length > PLAN_LIMITS.maxTasks)
+      warnings.push(`only the first ${PLAN_LIMITS.maxTasks} tasks were loaded`);
+    return { warnings };
+  };
+  const tools = jsonTools(ctx, json, load);
 
   append(
     main,
+    h(
+      'div',
+      { class: 'pn-plan-intro' },
+      note(
+        'A plan is the list of tasks that gets the goal done. Friday assigns each task to an agent, runs checks on the result, and merges the changes together.',
+      ),
+      note(
+        'For a small goal one task is enough. The one below is filled in from your goal. Change what you like, add tasks if the work has steps, then propose the plan.',
+      ),
+    ),
     notes.length ? note(notes.join(' ')) : null,
     h('div', { class: 'pn-goal-line' }, h('span', { class: 'muted' }, 'Goal: '), plain(data.goal.request, 300)),
     objectiveField.el,
@@ -674,7 +908,7 @@ function firstPlanEditor(
     h('div', { class: 'pn-actions pn-actions-start' }, addBtn),
     tools,
   );
-  side.prepend(note('Friday checks the plan here before sending it; its own checks have the final word.'));
+  side.prepend(note('The plan is validated here before it’s sent. Friday’s own validation has the final word.'));
   host.append(
     h('div', { class: 'pn-editor' }, main, side),
     h(
@@ -687,6 +921,8 @@ function firstPlanEditor(
   rebuild();
 
   return {
+    json,
+    load: (text) => void load(text),
     destroy() {
       for (const e of editors) e.destroy();
       editors = [];
@@ -702,7 +938,8 @@ function revisionEditor(
   host: HTMLElement,
   notes: string[],
   close: () => void,
-): { destroy(): void } {
+  done: () => void,
+): DraftEditor {
   const active = data.active as LivePlanVersion;
   const existing: ExistingTask[] = existingFromPlan(active, ctx.store.select('board')?.tasks ?? []);
   const draft: RevisionDraft = { summary: '', rework: [], drop: [], new_tasks: [] };
@@ -715,8 +952,8 @@ function revisionEditor(
   const f = frame(side);
   const changesBox = h('div', { class: 'pn-changes' });
 
-  const summary = textarea({ rows: 2, maxLength: 1000, placeholder: 'What the revision changes and why' });
-  const summaryField = field('Summary of the revision', summary);
+  const summary = textarea({ rows: 2, maxLength: 1000, placeholder: 'What changes and why' });
+  const summaryField = field('Summary of changes', summary);
   summary.addEventListener('input', () => {
     draft.summary = summary.value;
     changed();
@@ -749,7 +986,8 @@ function revisionEditor(
             maxLength: 1000,
             value: entry?.note ?? '',
             placeholder: 'What to do differently',
-            aria: { label: `Rework note for ${visible(t.key ?? t.task_id)}` },
+            // The task by its plan key, else by its summary: never by its id.
+            aria: { label: `Change request for ${visible(t.key ?? plain(t.summary, 60))}` },
           });
           noteBox.addEventListener('input', () => {
             const r = draft.rework.find((x) => x.task_id === t.task_id);
@@ -758,7 +996,7 @@ function revisionEditor(
           });
           extra.append(noteBox);
           extra.hidden = !entry;
-          control = checkbox('Rework with a note', !!entry, (on) => {
+          control = checkbox('Request changes', !!entry, (on) => {
             draft.rework = draft.rework.filter((r) => r.task_id !== t.task_id);
             if (on) draft.rework.push({ task_id: t.task_id, note: noteBox.value });
             extra.hidden = !on;
@@ -774,8 +1012,8 @@ function revisionEditor(
           const reason = input({
             value: entry?.reason ?? '',
             maxLength: 500,
-            placeholder: 'Why it is no longer needed',
-            aria: { label: `Reason to drop ${visible(t.key ?? t.task_id)}` },
+            placeholder: 'Why it’s no longer needed',
+            aria: { label: `Reason to drop ${visible(t.key ?? plain(t.summary, 60))}` },
           });
           reason.addEventListener('input', () => {
             const d = draft.drop.find((x) => x.task_id === t.task_id);
@@ -784,7 +1022,7 @@ function revisionEditor(
           });
           extra.append(reason);
           extra.hidden = !entry;
-          control = checkbox('Drop it (not started)', !!entry, (on) => {
+          control = checkbox('Drop task (not started)', !!entry, (on) => {
             draft.drop = draft.drop.filter((d) => d.task_id !== t.task_id);
             if (on) draft.drop.push({ task_id: t.task_id, reason: reason.value });
             extra.hidden = !on;
@@ -797,7 +1035,7 @@ function revisionEditor(
             focus: () => reason.focus(),
           });
         } else {
-          control = h('span', { class: 'muted pn-kept' }, 'kept as it is');
+          control = h('span', { class: 'muted pn-kept' }, 'Unchanged');
         }
         return h('li', { class: 'pn-existing-item' }, head, control, extra, error);
       }),
@@ -813,7 +1051,7 @@ function revisionEditor(
 
   const newList = h('ol', { class: 'pn-tasks' });
   const addBtn = button(
-    [icon('plus', 14), 'Add a task'],
+    [icon('plus', 14), 'Add task'],
     () => {
       const taken = [...existing.map((t) => t.key ?? ''), ...draft.new_tasks.map((t) => t.key)];
       draft.new_tasks.push(newTask(nextKey(taken)));
@@ -823,7 +1061,7 @@ function revisionEditor(
     },
     { class: 'btn' },
   );
-  const submitBtn = button([icon('check', 14), 'Propose the revision'], () => void submit(), {
+  const submitBtn = button([icon('check', 14), 'Propose changes'], () => void submit(), {
     class: 'btn btn-primary',
   });
 
@@ -853,7 +1091,8 @@ function revisionEditor(
             )
             .map((t) => ({
               value: t.task_id,
-              label: `${t.key ?? t.task_id}: ${truncate(t.summary, 60)} (${statusLook(t.status).label})`,
+              // A task without a plan key is its summary alone: its id says nothing to a person.
+              label: `${t.key ? `${t.key}: ` : ''}${truncate(t.summary, 60)} (${statusLook(t.status).label})`,
             })),
         ],
         register: f.register,
@@ -894,7 +1133,7 @@ function revisionEditor(
     const c = revisionChanges(normalizeRevision(draft), existing);
     const lines = changeLines(c);
     changesBox.replaceChildren(
-      h('div', { class: 'pn-errors-title' }, 'What changes'),
+      h('div', { class: 'pn-errors-title' }, 'Proposed changes'),
       h(
         'ul',
         { class: 'pn-changes-list' },
@@ -921,48 +1160,47 @@ function revisionEditor(
     }
     const lines = changeLines(revisionChanges(wire, existing));
     const ok = await ctx.confirm({
-      title: 'Propose this revision?',
+      title: 'Propose these changes?',
       body: lines.map((l) => visible(l)),
-      confirmLabel: 'Propose the revision',
+      confirmLabel: 'Propose changes',
     });
     if (!ok) return;
     busy = true;
     submitBtn.disabled = true;
     const r = await actWithError(
       ctx,
-      'Propose the revision',
+      'Couldn’t propose the changes',
       () => ctx.api.proposePlan(data.goal.goal_id, wire),
-      (e) => f.setServer(e.errors.length ? e.errors : [`${e.code ? `${e.code}: ` : ''}${e.message}`]),
-      'Revision proposed: review and approve it on the board',
+      (e) => f.setServer(e.errors.length ? e.errors : [errorWords(e)]),
+      'Changes proposed. Review and approve them on the Canvas.',
     );
     busy = false;
     submitBtn.disabled = false;
     if (!r) return;
     ctx.refresh();
-    close();
+    done();
   }
 
-  const tools = jsonTools(
-    ctx,
-    () => exportJson(normalizeRevision(draft)),
-    (text) => {
-      const r = importRevision(text);
-      if (!r.ok) return { error: r.error };
-      draft.summary = r.draft.summary;
-      draft.rework = r.draft.rework;
-      draft.drop = r.draft.drop;
-      draft.new_tasks = r.draft.new_tasks.slice(0, PLAN_LIMITS.maxTasks);
-      summary.value = draft.summary;
-      renderExisting();
-      rebuild();
-      changed();
-      const known = new Set(existing.map((t) => t.task_id));
-      const warnings = [...r.warnings];
-      for (const id of [...draft.rework.map((x) => x.task_id), ...draft.drop.map((x) => x.task_id)])
-        if (!known.has(id)) warnings.push(`${id} is not a task of the active plan`);
-      return { warnings };
-    },
-  );
+  const json = () => exportJson(normalizeRevision(draft));
+  /** Loads an exported revision: the JSON tools' import, and a kept draft coming back. */
+  const load = (text: string): { error: string } | { warnings: string[] } => {
+    const r = importRevision(text);
+    if (!r.ok) return { error: r.error };
+    draft.summary = r.draft.summary;
+    draft.rework = r.draft.rework;
+    draft.drop = r.draft.drop;
+    draft.new_tasks = r.draft.new_tasks.slice(0, PLAN_LIMITS.maxTasks);
+    summary.value = draft.summary;
+    renderExisting();
+    rebuild();
+    changed();
+    const known = new Set(existing.map((t) => t.task_id));
+    const warnings = [...r.warnings];
+    for (const id of [...draft.rework.map((x) => x.task_id), ...draft.drop.map((x) => x.task_id)])
+      if (!known.has(id)) warnings.push(`${id} isn’t a task in the active plan`);
+    return { warnings };
+  };
+  const tools = jsonTools(ctx, json, load);
 
   renderExisting();
   append(
@@ -976,10 +1214,10 @@ function revisionEditor(
       h('span', { class: 'muted' }, ` · active plan version ${active.version}`),
     ),
     summaryField.el,
-    h('h3', { class: 'section-title' }, 'Tasks of the active plan'),
+    h('h3', { class: 'section-title' }, 'Tasks in the active plan'),
     existing.length ? existingList : h('div', { class: 'empty' }, 'The active plan has no tasks.'),
     note(
-      'Only FAILED tasks can be reworked, and only tasks that have not started (proposed or ready) can be dropped. Tasks you do not change are kept.',
+      'You can request changes only on tasks whose checks failed, and drop only tasks that haven’t started (planned or queued). Tasks you don’t change are kept.',
     ),
     h('h3', { class: 'section-title' }, 'New tasks'),
     newList,
@@ -1000,6 +1238,8 @@ function revisionEditor(
   renderChanges();
 
   return {
+    json,
+    load: (text) => void load(text),
     destroy() {
       for (const e of editors) e.destroy();
       editors = [];

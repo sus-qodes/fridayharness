@@ -58,6 +58,21 @@
       "default": false,
       "type": "boolean"
     },
+    "effort": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "session_ref": {
       "default": null,
       "type": [
@@ -82,7 +97,7 @@
       "anyOf": [
         {
           "type": "string",
-          "maxLength": 2000
+          "maxLength": 8000
         },
         {
           "type": "null"

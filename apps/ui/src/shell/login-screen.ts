@@ -8,6 +8,7 @@ import { visible } from '../model/text.js';
 import { UNREACHABLE_MESSAGE } from '../sync/sync-engine.js';
 import { button, h } from '../ui/dom.js';
 import { cleanText, truncate } from '../ui/format.js';
+import { sentence } from './connection.js';
 import type { Component } from './context.js';
 import { productMark } from './mark.js';
 
@@ -21,13 +22,13 @@ export type LoginReason =
   | 'error';
 
 export const NO_SESSION_MESSAGE = 'Open Friday from its shortcut or the desktop app, or run friday ui in the project.';
-export const USED_LINK_MESSAGE = 'This link was already used or has expired; open Friday again.';
-export const SW_REMOVED_MESSAGE = 'Friday removed a leftover service worker for this address; open Friday again.';
+export const USED_LINK_MESSAGE = 'This link was already used or has expired. Open Friday again.';
+export const SW_REMOVED_MESSAGE = 'Friday removed a leftover service worker for this address. Open Friday again.';
 export const STOPPED_MESSAGE = 'Friday stopped. Open it again from its shortcut or the desktop app.';
 export const SESSION_ENDED_MESSAGE =
-  'Your session ended: Friday restarted, you logged out, or 12 hours passed. Open Friday again from its shortcut or the desktop app.';
+  'Your session ended because Friday restarted, you signed out, or 12 hours passed. Open Friday again from its shortcut or the desktop app.';
 export const SESSION_NOTE =
-  'A sign-in link works once, for one minute. The session it starts lasts at most 12 hours and ends when Friday restarts or you log out; each tab signs in with its own link.';
+  'A sign-in link works once, for one minute. The session it starts lasts at most 12 hours and ends when Friday restarts or you sign out. Each tab signs in with its own link.';
 
 export interface LoginCopy {
   title: string;
@@ -42,18 +43,18 @@ export function loginCopy(reason: LoginReason): LoginCopy {
     case 'no-session':
       return { title: 'Sign in to Friday', message: NO_SESSION_MESSAGE, command: 'friday ui' };
     case 'used-link':
-      return { title: 'This link cannot be used', message: USED_LINK_MESSAGE, command: null };
+      return { title: 'This link can’t be used', message: USED_LINK_MESSAGE, command: null };
     case 'sw-removed':
       return { title: 'Friday cleaned up this address', message: SW_REMOVED_MESSAGE, command: null };
     case 'unreachable':
-      return { title: 'Friday is not reachable', message: `${UNREACHABLE_MESSAGE}.`, command: null };
+      return { title: 'Friday isn’t running', message: sentence(UNREACHABLE_MESSAGE), command: null };
     case 'stopped':
-      return { title: 'Friday stopped', message: STOPPED_MESSAGE, command: null };
+      return { title: 'Friday isn’t running', message: STOPPED_MESSAGE, command: null };
     case 'signed-out':
       return { title: 'Your session ended', message: SESSION_ENDED_MESSAGE, command: null };
     default:
       return {
-        title: 'Friday could not start this page',
+        title: 'Friday couldn’t load this page',
         message: 'Open Friday again from its shortcut or the desktop app.',
         command: null,
       };
@@ -65,7 +66,7 @@ export interface LoginScreenOptions {
   projectName?: string | null;
   /** A second line: the error code and message of what failed. */
   detail?: string | null;
-  /** Offers a button (Reload, Try again). */
+  /** Offers a button (Reload, Retry). */
   action?: { label: string; run: () => void } | null;
 }
 

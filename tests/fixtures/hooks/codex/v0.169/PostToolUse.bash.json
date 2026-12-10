@@ -1,0 +1,22 @@
+{
+  "host": "codex",
+  "host_version": "0.169",
+  "written_at": "2026-12-03",
+  "event": "PostToolUse",
+  "note": "after a shell command",
+  "input": {
+    "session_id": "codex-session-fixture-1",
+    "transcript_path": "${HOME}/.codex/sessions/2026/12/03/rollout-fixture.jsonl",
+    "cwd": "${PROJECT_DIR}",
+    "model": "gpt-5.6-luna",
+    "turn_id": "turn-fixture-1",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_use_id": "call_1",
+    "tool_input": {
+      "command": "npm test"
+    },
+    "tool_response": "ok"
+  }
+}

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { TaskScope } from '@friday/protocol';
 import { CLASS_CAPABILITY } from './capabilities.js';
 import { type Autonomy, type CommandClass, classifyCommand } from './commands.js';
@@ -290,7 +291,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
         targets: [target],
       });
     }
-    return r('ask', 'mcp.review', `${target} is a tool of another MCP server; a human decides.`, {
+    return r('ask', 'mcp.review', `${target} is a tool from another MCP server, so it needs approval.`, {
       targets: [target],
       grant: { capability: 'mcp.call', target },
     });
@@ -303,7 +304,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
         targets: [target],
         relied_on: [{ capability: 'network.read', target }],
       });
-    return r('ask', 'network.review', `network access (${target}) needs a human decision in M1.`, {
+    return r('ask', 'network.review', `Network access to ${target} needs approval.`, {
       command_class: 'network.fetch',
       targets: [target],
       grant: { capability: 'network.read', target },
@@ -327,6 +328,48 @@ export function evaluate(input: PolicyInput): PolicyResult {
         },
       );
     }
+    // A command that changes files Friday can name (`sed -i … a.ts`, `mkdir src/x`, `> notes.md`)
+    // is judged as a write of those files (2026-11-18): inside the task's files it passes as an
+    // edit of them does; outside them a human decides, with the file named, whatever
+    // `autonomy.file.write` says: that setting is for commands whose files cannot be named, and a
+    // change outside a task's own files always asks. Only where everything else in the command
+    // runs without asking (`file.write` is then its class, or nothing in it asks at all).
+    let unnamed = '';
+    const named = Boolean(c.writes && !c.writes.opaque && c.writes.paths.length);
+    if (named && c.writes && (c.class === 'file.write' || c.autonomy === 'auto')) {
+      const from = action.cwd ?? ctx.projectRoot;
+      const win = ctx.windows ?? process.platform === 'win32';
+      const lib = win ? path.win32 : path.posix;
+      const paths = c.writes.paths.map((p) => {
+        // Git Bash names a drive as `/c/…`.
+        const named = win ? p.replace(/^\/([A-Za-z])\/(?=.)/, '$1:/') : p;
+        return lib.resolve(from, named);
+      });
+      const w = evaluate({ ...input, action: { kind: 'write', tool: action.tool, paths } });
+      if (w.decision === 'allow') {
+        return r('allow', 'command.file.write', 'it changes only files this task may change.', {
+          command_class: 'file.write',
+          targets: [target],
+          ...(w.reserve ? { reserve: w.reserve } : {}),
+          ...(w.relied_on ? { relied_on: w.relied_on } : {}),
+        });
+      }
+      // What is protected stays so, whoever asks.
+      if (w.sensitive_class) return { ...w, command_class: 'file.write' };
+      unnamed = ` It would change ${w.targets.slice(0, 3).join(', ') || 'a file'}. ${w.reason.replace(HOW_TO_ASK, '').trim()}`;
+      if (input.approved?.('file.write', target)) {
+        return r('allow', 'command.approved', 'a human approved this command.', {
+          command_class: 'file.write',
+          targets: [target],
+          relied_on: [{ capability: 'file.write', target }],
+        });
+      }
+      return r('ask', 'command.file.write', `This command changes files, so it needs approval.${unnamed}`, {
+        command_class: 'file.write',
+        targets: [target],
+        grant: { capability: 'file.write', target },
+      });
+    }
     if (c.autonomy === 'auto')
       return r('allow', `command.${c.class}`, `${c.class} runs without review.`, {
         command_class: c.class,
@@ -345,11 +388,20 @@ export function evaluate(input: PolicyInput): PolicyResult {
         targets: [target],
       });
     }
-    return r('ask', `command.${c.class}`, `${c.class} commands need a human decision.`, {
-      command_class: c.class,
-      targets: [target],
-      grant: { capability: CLASS_CAPABILITY[c.class], target },
-    });
+    return r(
+      'ask',
+      `command.${c.class}`,
+      c.class === 'file.write'
+        ? 'This command changes files, so it needs approval. Friday can’t tell from the command which files.'
+        : c.class === 'unknown'
+          ? 'This command isn’t on the allowed list.'
+          : `${c.class} commands need approval.`,
+      {
+        command_class: c.class,
+        targets: [target],
+        grant: { capability: CLASS_CAPABILITY[c.class], target },
+      },
+    );
   }
 
   // Writes: scope, approvals and the single-live-writer rule.
@@ -379,7 +431,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
     return r(
       'ask',
       'write.no_task',
-      'you hold no Friday task. Claim one with friday_task_claim before editing, or confirm this edit with the human.',
+      'You hold no Friday task. Claim one with friday_task_claim before editing, or confirm this edit with the human.',
       { targets },
     );
   }
@@ -387,7 +439,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
     return r(
       'deny',
       'write.task_not_running',
-      `your task ${task.task_id} is ${task.status}; edits are only allowed while it is RUNNING.`,
+      `Your task ${task.task_id} is ${task.status}. Edits are only allowed while it is RUNNING.`,
       { targets },
     );
   }
@@ -440,7 +492,8 @@ export function evaluate(input: PolicyInput): PolicyResult {
         'deny',
         'write.outside_scope',
         `${rel} is outside the scope of ${task.task_id} (${scope.join(', ')}). ${HOW_TO_ASK}`,
-        { targets },
+        // What a person's approval would have to cover: the one file, for whoever asks them.
+        { targets, grant: { capability: 'file.write', target: rel } },
       );
     }
     // The project's deny rules and the team scopes of the agent's role only tighten (ADR-0028).
@@ -454,7 +507,7 @@ export function evaluate(input: PolicyInput): PolicyResult {
           ? r(
               'deny',
               'write.denied_by_policy',
-              `the project's policy keeps agents from changing ${rel}. ${HOW_TO_ASK}`,
+              `The project’s policy keeps agents from changing ${rel}. ${HOW_TO_ASK}`,
               {
                 targets,
               },

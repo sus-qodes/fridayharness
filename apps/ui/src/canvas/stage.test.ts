@@ -95,12 +95,12 @@ describe('mountStudio', () => {
     for (const id of [API, UI, LOOSE, 'pod:claude-1', 'pod:codex-1']) expect(card(host, id)).not.toBeNull();
     expect(host.querySelectorAll('.nd-task')).toHaveLength(5);
     expect(host.querySelectorAll('.nd-pod')).toHaveLength(2);
-    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).toContain('Loose tasks');
+    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).toContain('Tasks without a goal');
     const r = studio.layout().rects.get(API);
     expect(card(host, API)?.style.transform).toBe(`translate(${r?.x}px, ${r?.y}px)`);
     expect(card(host, API)?.style.width).toBe('300px');
     expect(host.querySelector('.cv-empty')?.hasAttribute('hidden')).toBe(true);
-    expect(host.querySelector('.cv-stage')?.getAttribute('aria-label')).toBe('Studio canvas');
+    expect(host.querySelector('.cv-stage')?.getAttribute('aria-label')).toBe('Friday Canvas');
   });
 
   it('renders hostile daemon strings as text', () => {
@@ -137,6 +137,48 @@ describe('mountStudio', () => {
     expect(studio.camera()).toEqual({ x: 11, y: 22, zoom: 0.5 });
   });
 
+  /**
+   * The live test of 2026-11-23: a goal typed in the Notch never showed here, its card could be off
+   * the screen, and for the 10 to 30 seconds of planning nothing seemed to happen.
+   */
+  it('moves to a goal that appears on the board created a moment ago, and not to an old one', () => {
+    withSize();
+    const s = makeScenario();
+    const ctx = makeContext({ snapshot: s });
+    ctx.store.patch('prefs', { motion: 'reduce' });
+    ctx.store.patch('ui', { camera: { x: 9000, y: 9000, zoom: 1 } }); // looking far away
+    const host = document.createElement('div');
+    document.body.append(host);
+    const studio = mountStudio(ctx, host);
+    const far = studio.camera();
+    // A goal of yesterday that shows up (finished goals shown again) is left where it is.
+    const old = makeGoal({ goal_id: 'goal_old', request: 'Old', created_at: '2026-01-01T00:00:00.000Z' });
+    ctx.board({ ...s, goals: [...s.goals, old] });
+    expect(studio.camera()).toEqual(far);
+    // A goal created now, from this window or another: the camera goes to its card.
+    const fresh = makeGoal({ goal_id: 'goal_new', request: 'Add a line', created_at: new Date().toISOString() });
+    ctx.board({ ...s, goals: [...s.goals, old, fresh] });
+    expect(studio.camera()).not.toEqual(far);
+    expect(ctx.store.select('ui').revealId ?? null).toBeNull();
+    const r = studio.layout().rects.get('goal_new');
+    expect(r).toBeDefined();
+  });
+
+  it('moves to the card a goal form asks for, once it is on the board', () => {
+    withSize();
+    const s = makeScenario();
+    const ctx = makeContext({ snapshot: s });
+    ctx.store.patch('prefs', { motion: 'reduce' });
+    ctx.store.patch('ui', { camera: { x: 9000, y: 9000, zoom: 1 } });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const studio = mountStudio(ctx, host);
+    const far = studio.camera();
+    ctx.store.patch('ui', { revealId: GOAL });
+    expect(studio.camera()).not.toEqual(far);
+    expect(ctx.store.select('ui').revealId ?? null).toBeNull();
+  });
+
   it('reuses card elements across snapshots and removes cards that left', () => {
     const { ctx, host } = setup();
     const before = card(host, API);
@@ -148,7 +190,7 @@ describe('mountStudio', () => {
     expect(card(host, API)).toBe(before);
     expect(card(host, API)?.dataset.status).toBe('READY_FOR_VERIFICATION');
     expect(card(host, LOOSE)).toBeNull();
-    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).not.toContain('Loose tasks');
+    expect([...host.querySelectorAll('.cv-label')].map((l) => l.textContent)).not.toContain('Tasks without a goal');
   });
 
   it('hides finished goals when the preference says so', () => {
@@ -166,9 +208,12 @@ describe('mountStudio', () => {
     const { ctx, host } = setup({ snapshot: makeSnapshot() });
     const empty = host.querySelector('.cv-empty') as HTMLElement;
     expect(empty.hidden).toBe(false);
-    expect(empty.textContent).toContain('Nothing on the board yet');
+    expect(empty.textContent).toContain('No goals yet');
+    // Nobody is sent to Agents to get a worker (2026-12-05): Friday starts the one a task needs.
+    expect(empty.textContent).toContain('Friday starts the agent each task needs.');
+    expect(empty.textContent).not.toContain('Agents');
     ctx.store.setState({ board: null });
-    expect(empty.textContent).toContain("Waiting for Friday's board");
+    expect(empty.textContent).toContain('Waiting for Friday…');
     ctx.board(makeSnapshot({ goals: [makeGoal({ status: 'COMPLETED' })] }));
     ctx.store.patch('prefs', { showFinished: false });
     expect(empty.textContent).toContain('hidden');
@@ -286,7 +331,7 @@ describe('view controls', () => {
     pointer('pointerup', head, { clientX: 110, clientY: 60 });
     expect(studio.layout().rects.get(API)).not.toEqual(r0);
     expect(tidy.hidden).toBe(false);
-    expect(tidy.textContent).toContain('Tidy');
+    expect(tidy.textContent).toContain('Reset layout');
     // The click that ends the drag is swallowed; a later press is a real one.
     await new Promise((r) => setTimeout(r, 0));
     tidy.click();

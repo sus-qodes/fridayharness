@@ -1,6 +1,7 @@
 import type { VerificationView } from '@friday/protocol';
 import { describe, expect, it } from 'vitest';
 import {
+  makeAgent,
   makeEscalation,
   makeGoal,
   makeHarness,
@@ -12,6 +13,7 @@ import {
   makeVerification,
 } from '../test/fixtures.js';
 import {
+  agentChoices,
   assignableAgents,
   checksSummary,
   conflictOf,
@@ -25,6 +27,7 @@ import {
   planBarId,
   podId,
   taskCardHeight,
+  taskCardNote,
   taskCardParts,
 } from './board.js';
 
@@ -315,11 +318,72 @@ describe('helpers', () => {
     expect(qa && taskCardParts(b, qa, false).badges).toBe(true);
   });
 
-  it('lists assignable agents: connected, not shadows, not the holder', () => {
+  it('keeps room for the board’s note on a started task too: one held for its tool’s quota', () => {
+    const b = deriveBoard(makeScenario());
+    const base = b.tasks.get(IDS.ui);
+    if (!base) throw new Error('the scenario has no such task');
+    const quota = 'Waiting for Claude Code: back at 3:00 pm';
+    const plain = taskCardHeight(taskCardParts(b, { ...base, status: 'HARNESS_LOST', delegation_note: null }, false));
+    // Its worker's session was lost while the task waits for the tool: the card draws the note.
+    const lost = taskCardParts(b, { ...base, status: 'HARNESS_LOST', delegation_note: quota }, false);
+    expect(lost.note).toBe('delegation');
+    expect(taskCardHeight(lost)).toBe(plain + 22);
+    // Held as it stopped, with its worker's last words beside: the card draws the board's note,
+    // one line, not the worker's.
+    const held = { ...base, status: 'WAITING' as const, waiting_note: 'usage limit reached', delegation_note: quota };
+    expect(taskCardNote(held)).toBe('delegation');
+    expect(taskCardParts(b, held, false).note).toBe('delegation');
+    expect(taskCardNote({ ...held, delegation_note: null })).toBe('blocked');
+    expect(taskCardNote({ status: 'READY', waiting_note: null, delegation_note: 'next for claude-1' })).toBe(
+      'delegation',
+    );
+    expect(taskCardNote({ status: 'RUNNING', waiting_note: 'an old note', delegation_note: null })).toBeNull();
+  });
+
+  it('lists assignable agents: not shadows, not terminated, not the holder', () => {
     const s = makeScenario();
     s.harnesses.push(makeHarness());
     const task = s.tasks.find((t) => t.task_id === IDS.api);
     expect(task && assignableAgents(s, task).map((a) => a.agent_key)).toEqual(['codex-1']);
     expect(assignableAgents(null, makeTask())).toEqual([]);
+  });
+
+  it('offers agents that are not connected now, Antigravity among them, with what happens once given', () => {
+    const s = makeScenario();
+    s.harnesses.push(
+      makeHarness({ harness_id: 'harness_00000000000000000000ag01', vendor: 'antigravity', attach_mode: 'attach' }),
+    );
+    s.agents.push(
+      makeAgent({
+        agent_id: 'agent_000000000000000000000ag03',
+        agent_key: 'dev-1',
+        status: 'DISCONNECTED',
+        harness_id: 'harness_00000000000000000000ag01',
+      }),
+      makeAgent({ agent_id: 'agent_000000000000000000000ag04', agent_key: 'gone-1', status: 'TERMINATED' }),
+      makeAgent({ agent_id: 'agent_000000000000000000000ag05', agent_key: 'twin-1', shadow: true }),
+    );
+    const choices = agentChoices(s);
+    // Connected first, then the rest; never a terminated agent or a shadow.
+    expect(choices.map((c) => [c.agent_key, c.connected])).toEqual([
+      ['claude-1', true],
+      ['codex-1', true],
+      ['dev-1', false],
+    ]);
+    const ag = choices.find((c) => c.agent_key === 'dev-1');
+    expect(ag).toMatchObject({
+      host: 'antigravity',
+      name: 'Antigravity',
+      named: true,
+      label: 'Antigravity · not open now',
+      note: 'the task starts after you type /friday in Antigravity',
+    });
+    expect(choices.find((c) => c.agent_key === 'codex-1')).toMatchObject({
+      name: 'Codex',
+      label: 'Codex',
+      note: 'the agent starts the task',
+    });
+    // The holder of a task is not offered it again.
+    expect(agentChoices(s, 'claude-1').map((c) => c.agent_key)).toEqual(['codex-1', 'dev-1']);
   });
 });

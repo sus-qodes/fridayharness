@@ -40,9 +40,9 @@ describe('visible escapes (plan §6.2)', () => {
 describe('status looks', () => {
   it("says why a READY task has not started, without the rule's own prefix", () => {
     expect(notStartedText('waits: its write scope overlaps a task that is running')).toBe(
-      'Not started yet: its write scope overlaps a task that is running',
+      'Not started yet. Its write scope overlaps a task that is running.',
     );
-    expect(notStartedText('no agent of role qa is free')).toBe('Not started yet: no agent of role qa is free');
+    expect(notStartedText('no agent of role qa is free')).toBe('Not started yet. No agent of role qa is free.');
   });
 
   it('covers every task status Friday uses', () => {
@@ -69,5 +69,21 @@ describe('status looks', () => {
     expect(waitsForHuman({ status: 'WAITING', waiting_reason: 'blocked' })).toBe(true);
     expect(waitsForHuman({ status: 'WAITING', waiting_reason: 'dependency_wait' })).toBe(false);
     expect(waitsForHuman({ status: 'RUNNING', waiting_reason: null })).toBe(false);
+  });
+});
+
+describe('a file pattern of a task', () => {
+  it('reads "Any file" for the pattern that takes in every file, and as written otherwise', async () => {
+    const { everyFile, scopeWords } = await import('./text.js');
+    for (const all of ['**', '**/*', ' ** ']) {
+      expect(everyFile(all), all).toBe(true);
+      expect(scopeWords(all), all).toBe('Any file');
+    }
+    for (const some of ['src/**', '*.md', 'README.md', '***']) {
+      expect(everyFile(some), some).toBe(false);
+      expect(scopeWords(some), some).toBe(some);
+    }
+    // Hidden characters in a pattern stay visible.
+    expect(scopeWords('src/‮**')).toBe('src/⟨U+202E⟩**');
   });
 });

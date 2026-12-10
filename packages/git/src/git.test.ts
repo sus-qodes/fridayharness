@@ -6,7 +6,7 @@ import path from 'node:path';
 import { FridayError } from '@friday/protocol';
 import { deterministicGit, FIXTURE_BASE_EPOCH, useTestWorkspace } from '@friday/test-support';
 import { describe, expect, it } from 'vitest';
-import { GitRoot, parseStatusV2, type WatchChange } from './index.js';
+import { GitRoot, parseStatusV2, runGit, type WatchChange } from './index.js';
 
 const ws = useTestWorkspace();
 const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -201,6 +201,15 @@ describe('refusals', () => {
     const e = await refusal(GitRoot.open(outside));
     expect(e.code).toBe('COS-1000');
     expect(e.message).toMatch(/not inside a git repository/);
+  });
+
+  it('says what git called fatal, not the line of progress before it', async () => {
+    const { dir, g } = await repo();
+    const branch = (await g.run(['branch', '--show-current'])).trim();
+    // `worktree add` prints "Preparing worktree (new branch …)" before it finds the branch is there.
+    const e = await refusal(runGit(dir, ['worktree', 'add', '-b', branch, path.join(ws().root, 'wt'), 'HEAD']));
+    expect(e.message).toMatch(/failed \(\d+\): fatal: a branch named /);
+    expect(e.message).not.toContain('Preparing worktree');
   });
 });
 

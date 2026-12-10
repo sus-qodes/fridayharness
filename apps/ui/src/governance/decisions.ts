@@ -9,6 +9,7 @@
  */
 import type { ApprovalRow, UiSnapshot } from '@friday/protocol';
 import type { Reach } from '../api/client.js';
+import { capabilityWords } from '../model/capability-words.js';
 import { fits } from '../model/text.js';
 import type { AppContext } from '../shell/context.js';
 import { isAlreadyDecided, isExpired, riskOf } from './common.js';
@@ -28,10 +29,25 @@ export const REACH_LABEL: Record<Reach, string> = {
  * counts as high.
  */
 export function modalReason(a: Pick<ApprovalRow, 'risk' | 'target'>, reuse: Reach): string | null {
-  if (riskOf(a) === 'high') return a.risk ? 'High risk needs the full view and a hold to authorize.' : 'Unknown risk.';
-  if (reuse === 'task') return 'A grant for the whole task needs the full view and a hold to authorize.';
-  if (!fits(a.target ?? '')) return 'The target is too long to decide from the card.';
+  if (riskOf(a) === 'high')
+    return a.risk
+      ? 'A high-risk action is decided in the full view, where you hold the button to allow it.'
+      : 'Its risk isn’t known.';
+  if (reuse === 'task')
+    return 'Allowing it for the whole task is done in the full view, where you hold the button to allow it.';
+  if (!fits(a.target ?? '')) return 'The request is too long to read on the card.';
   return null;
+}
+
+/**
+ * How a card grants for the whole task (2026-11-18). It opened the full view, in the Studio, with
+ * a hold, and the desktop then asked once more; from the Notch that view opened behind the Notch.
+ * A request the card may grant once is granted for its task from the card too, after one
+ * confirmation (the desktop's own dialog there, the page's elsewhere). High risk, and a target too
+ * long to read on the card, still go to the full view.
+ */
+export function taskGrantPath(a: Pick<ApprovalRow, 'risk' | 'target'>): 'confirm' | 'modal' {
+  return modalReason(a, 'once') === null ? 'confirm' : 'modal';
 }
 
 /** `one-click` when the card may grant it directly; `modal` otherwise. */
@@ -98,7 +114,9 @@ export async function decideApproval(
   deciding.add(id);
   const index = removeApproval(ctx, id);
   try {
-    const label = decision.allow ? `Allow ${approval.capability}` : `Deny ${approval.capability}`;
+    // Said only when the call fails, as the first line of the error.
+    const what = capabilityWords(approval.capability);
+    const label = decision.allow ? `Couldn’t allow the request (${what})` : `Couldn’t deny the request (${what})`;
     const result = await ctx.act<unknown>(label, async () => {
       try {
         if (decision.allow) return await ctx.api.approve(id, decision.reuse);
@@ -121,7 +139,7 @@ export async function decideApproval(
     ctx.toast({
       kind: 'success',
       text: decision.allow ? `Allowed ${REACH_LABEL[decision.reuse]}` : 'Denied',
-      detail: approval.capability,
+      detail: what,
       timeoutMs: 3000,
     });
     ctx.react(decision.allow ? 'approved' : 'denied', approval.capability);

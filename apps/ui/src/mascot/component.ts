@@ -81,7 +81,11 @@ export function createFridayMascot(
   let currentState: MascotState = toCanonicalState(options?.state ?? 'idle');
   let currentAccessories: MascotAccessory[] = options?.accessories ? [...options.accessories] : [];
   let currentTint: string | undefined = options?.tint;
-  const prefix = options?.idPrefix ?? `friday-${(instanceCounter += 1)}-`;
+  let prefix = options?.idPrefix;
+  if (prefix === undefined || prefix === null) {
+    instanceCounter += 1;
+    prefix = `friday-${instanceCounter}-`;
+  }
   const interactive = options?.interactive !== false;
   let destroyed = false;
 
@@ -106,11 +110,11 @@ export function createFridayMascot(
   if (interactive) {
     host.tabIndex = 0;
     host.setAttribute('role', 'button');
-    host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+    host.setAttribute('aria-label', `Friday mascot (${currentState})`);
     host.style.cursor = 'pointer';
   } else {
     host.setAttribute('role', 'img');
-    host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+    host.setAttribute('aria-label', `Friday mascot (${currentState})`);
   }
 
   // Motion physics controller
@@ -173,7 +177,7 @@ export function createFridayMascot(
     currentState = canonical;
     host.dataset.state = currentState;
     if (interactive) {
-      host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+      host.setAttribute('aria-label', `Friday mascot (${currentState})`);
     }
     motion.setState(currentState);
     renderCurrentSvg();
@@ -220,7 +224,7 @@ export function createFridayMascot(
         currentState = derived;
         host.dataset.state = currentState;
         if (interactive) {
-          host.setAttribute('aria-label', `Friday Mascot (${currentState})`);
+          host.setAttribute('aria-label', `Friday mascot (${currentState})`);
         }
         motion.setState(currentState);
         renderCurrentSvg();

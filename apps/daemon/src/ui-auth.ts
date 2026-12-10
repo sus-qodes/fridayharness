@@ -149,7 +149,7 @@ export class UiAuth {
   session(code: unknown): UiSession {
     const s = this.redeem(code);
     // Unknown, used and expired codes get the same answer.
-    if (!s) throw new FridayError('authentication_failed', 'that sign-in link is not valid; open Friday again');
+    if (!s) throw new FridayError('authentication_failed', 'That sign-in link isn’t valid. Open Friday again.');
     return { token: s.token, expires_at: new Date(s.expiresAt).toISOString(), project_id: this.projectId };
   }
 }

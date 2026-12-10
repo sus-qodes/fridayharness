@@ -35,7 +35,7 @@ describe('core commands', () => {
 
   it('names the drawers as the drawers name themselves: Project memory and Messages (review §4)', () => {
     const byId = new Map(coreCommands().map((c) => [c.id, c]));
-    expect(byId.get('memory')?.label).toBe('Project memory');
+    expect(byId.get('memory')?.label).toBe('Memory');
     expect(byId.get('inbox')?.label).toBe('Messages');
     // The old words still find them when typed.
     expect(byId.get('memory')?.keywords).toContain('memory bank');
@@ -51,6 +51,31 @@ describe('core commands', () => {
       .map((c) => c.id);
     expect(typed).toEqual(['reindex-graph', 'prune-worktrees', 'stop-friday']);
     for (const c of coreCommands()) expect(c.show === undefined || c.show === 'typed').toBe(true);
+  });
+
+  it('offers "Open another project…" in the desktop app only, and asks the shell for its folder picker', async () => {
+    const ctx = setup();
+    // A browser's page belongs to the Friday it was opened from.
+    expect(available(ctx)).not.toContain('open-project');
+    let asked = 0;
+    (ctx as { platform: unknown }).platform = {
+      ...ctx.platform,
+      kind: 'tauri',
+      desktop: {
+        openProject: async () => {
+          asked += 1;
+        },
+      },
+    };
+    expect(available(ctx)).toContain('open-project');
+    await run(ctx, 'open-project');
+    expect(asked).toBe(1);
+    // A shell that refuses says so, as any act does.
+    (ctx.platform.desktop as { openProject: () => Promise<void> }).openProject = async () => {
+      throw new Error('the folder picker could not be opened');
+    };
+    await run(ctx, 'open-project');
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', detail: 'the folder picker could not be opened' });
   });
 
   it('offers pause while running and resume only while paused', () => {
@@ -93,13 +118,15 @@ describe('core commands', () => {
     });
     await run(ctx, 'pause');
     expect(ctx.transport.to('POST', '/control/pause')).toHaveLength(1);
-    expect(ctx.toasts.at(-1)?.text).toMatch(/Friday is paused.*Stop sent to 1 attempt.*preserved/);
+    expect(ctx.toasts.at(-1)?.text).toMatch(
+      /Friday is paused.*Friday asked 1 agent it can’t hold in place to stop.*kept/,
+    );
     expect(ctx.refreshes).toBe(1);
     ctx.board(makeSnapshot({ control: PAUSED, harnesses: [makeHarness({ attach_mode: 'attach' })] }));
     await run(ctx, 'resume');
     expect(ctx.transport.to('POST', '/control/resume')).toHaveLength(1);
     expect(ctx.toasts.at(-1)?.text).toBe(
-      'Friday runs again. Sessions attached in VS Code need a prompt there to continue.',
+      'Friday resumed. Agents you opened yourself (in VS Code or Antigravity) continue when you prompt them there.',
     );
   });
 
@@ -142,7 +169,7 @@ describe('core commands', () => {
     expect(during).toBe(true);
     expect(offered).toBe(false);
     expect(ctx.store.select('ui').indexing).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'The code graph is up to date' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'success', text: 'Code graph rebuilt' });
   });
 
   it('clears indexing when the reindex fails', async () => {
@@ -153,7 +180,7 @@ describe('core commands', () => {
     });
     await run(ctx, 'reindex-graph');
     expect(ctx.store.select('ui').indexing).toBe(false);
-    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Reindex the code graph' });
+    expect(ctx.toasts.at(-1)).toMatchObject({ kind: 'error', text: 'Couldn’t reindex the code graph' });
   });
 
   it('prunes clean worktrees and lists what was removed and kept, with reasons', async () => {
@@ -165,8 +192,8 @@ describe('core commands', () => {
     });
     await run(ctx, 'prune-worktrees');
     const t = ctx.toasts.at(-1);
-    expect(t?.text).toBe('Removed 2 clean worktrees; kept 1');
-    expect(t?.detail).toBe('Removed C:/wt/a\nRemoved C:/wt/b\nKept C:/wt/c: 3 uncommitted changes');
+    expect(t?.text).toBe('Deleted 2 worktrees. Kept 1.');
+    expect(t?.detail).toBe('Deleted C:/wt/a\nDeleted C:/wt/b\nKept C:/wt/c (3 uncommitted changes)');
     expect(t?.timeoutMs).toBe(0);
   });
 
@@ -186,14 +213,17 @@ describe('core commands', () => {
 
 describe('pruneToast', () => {
   it('says when there was nothing to prune', () => {
-    expect(pruneToast({ removed: [], kept: [] })).toEqual({ kind: 'info', text: 'No released worktree to prune' });
+    expect(pruneToast({ removed: [], kept: [] })).toEqual({
+      kind: 'info',
+      text: 'No merged worktrees to delete',
+    });
   });
 
   it('caps the list and counts the rest', () => {
     const removed = Array.from({ length: 11 }, (_, i) => `C:/wt/${i}`);
     const t = pruneToast({ removed, kept: [] });
     expect(t.detail?.split('\n')).toHaveLength(9);
-    expect(t.detail).toContain('… and 3 more removed');
+    expect(t.detail).toContain('… and 3 more deleted');
     expect(t.kind).toBe('success');
     expect(t.timeoutMs).toBe(8000);
   });

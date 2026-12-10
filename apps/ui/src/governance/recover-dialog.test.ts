@@ -1,8 +1,8 @@
-import type { RecoveryAssessment } from '@friday/protocol';
+import type { RecoveryAssessment, UiSnapshot } from '@friday/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../platform/transport.js';
 import { makeContext, type TestContext } from '../test/context.js';
-import { makeSnapshot, makeTask } from '../test/fixtures.js';
+import { makeAgent, makeHarness, makeSnapshot, makeTask } from '../test/fixtures.js';
 import { recoverDialog } from './recover-dialog.js';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -72,9 +72,9 @@ describe('recovery dialog', () => {
     vi.useRealTimers();
   });
 
-  async function open(answers: Record<string, unknown> = {}) {
+  async function open(answers: Record<string, unknown> = {}, board: Partial<UiSnapshot> = {}) {
     ctx = makeContext({
-      snapshot: makeSnapshot({ tasks: [makeTask()] }),
+      snapshot: makeSnapshot({ tasks: [makeTask()], ...board }),
       answers: {
         [`GET /tasks/${TASK}/recovery`]: { assessment: assessment() },
         [`POST /tasks/${TASK}/recover`]: { task: makeTask(), preserved_ref: 'refs/friday/preserved/t/attempt-2' },
@@ -95,15 +95,72 @@ describe('recovery dialog', () => {
     expect(d.el.querySelector('img')).toBeNull();
     const rows = [...d.el.querySelectorAll<HTMLElement>('.gv-option')];
     expect(rows.map((r) => r.dataset.action)).toEqual(['reconnect', 'reassign', 'restart', 'rebind', 'cancel']);
-    expect(rows[1]?.textContent).toContain('recommended');
+    expect(rows[1]?.textContent).toContain('Recommended');
     expect(rows[1]?.textContent).toContain(`another agent can continue ${HOSTILE}`);
-    expect(rows[0]?.textContent).toContain('not available');
+    expect(rows[0]?.textContent).toContain('Not available');
     // Unavailable options and reconnect (Friday waits for it) have no button.
     expect(rows[0]?.querySelector('button')).toBeNull();
     expect(rows[3]?.querySelector('button')).toBeNull();
     expect(rows[1]?.querySelector('button')).not.toBeNull();
     expect(d.el.textContent).toContain(`crash ${HOSTILE}`);
     d.destroy();
+  });
+
+  it('says the task’s state and its agent’s as the board does, not as constants (2026-11-17)', async () => {
+    const d = await open({
+      [`GET /tasks/${TASK}/recovery`]: {
+        assessment: assessment({ task_status: 'WAITING', waiting_reason: 'agent_error' }),
+      },
+    });
+    const rows = [...d.el.querySelectorAll('.gv-meta-row')].map((r) => r.textContent);
+    expect(rows[0]).toBe('StatusWaiting (the agent hit an error)');
+    expect(rows.find((r) => r?.startsWith('Session'))).toContain('Claude Code · disconnected');
+    expect(d.el.querySelector('.gv-meta-row dd')?.getAttribute('title')).toBe('WAITING (agent_error)');
+    d.destroy();
+    // An agent the board knows a session of is named by its product, as every screen names it.
+    const known = await open(
+      { [`GET /tasks/${TASK}/recovery`]: { assessment: assessment({ task_status: 'WAITING' }) } },
+      { agents: [makeAgent()], harnesses: [makeHarness()] },
+    );
+    const session = [...known.el.querySelectorAll('.gv-meta-row')].map((r) => r.textContent);
+    expect(session.find((r) => r?.startsWith('Session'))).toContain('Claude Code · disconnected');
+    known.destroy();
+  });
+
+  it('makes a deleted task folder again from the task’s branch, and assesses again', async () => {
+    let exists = false;
+    const tree = (e: boolean) => ({ ...assessment().worktree, exists: e, uncommitted: [] });
+    const d = await open({
+      [`GET /tasks/${TASK}/recovery`]: () => ({ assessment: assessment({ worktree: tree(exists) as never }) }),
+      [`POST /tasks/${TASK}/worktree`]: () => {
+        exists = true;
+        return { worktree: {}, warnings: [], created: true };
+      },
+    });
+    const gone = d.el.querySelector('.gv-folder-gone') as HTMLElement;
+    expect(gone.textContent).toContain('The task’s worktree is missing.');
+    expect(gone.textContent).toContain('Changes it hadn’t committed are lost');
+    (gone.querySelector('button') as HTMLButtonElement).click();
+    await flush();
+    expect(ctx.transport.to('POST', `/tasks/${TASK}/worktree`)).toHaveLength(1);
+    expect(ctx.toasts.at(-1)).toEqual({ kind: 'success', text: 'Worktree recreated from the task’s branch' });
+    // Assessed again: the folder is there, and the notice is gone.
+    expect(ctx.transport.to('GET', `/tasks/${TASK}/recovery`)).toHaveLength(2);
+    expect(d.el.querySelector('.gv-folder-gone')).toBeNull();
+    d.destroy();
+  });
+
+  it('offers no such thing for a folder that is there, or that belongs to another copy of the project', async () => {
+    const here = await open();
+    expect(here.el.querySelector('.gv-folder-gone')).toBeNull();
+    here.destroy();
+    const elsewhere = await open({
+      [`GET /tasks/${TASK}/recovery`]: {
+        assessment: assessment({ worktree: { ...assessment().worktree, exists: false, elsewhere: true } as never }),
+      },
+    });
+    expect(elsewhere.el.querySelector('.gv-folder-gone')).toBeNull();
+    elsewhere.destroy();
   });
 
   it('performs an option with the reason, after the dialog armed', async () => {
@@ -143,8 +200,8 @@ describe('recovery dialog', () => {
         throw new ApiError(409, 'COS-2002', 'invalid_state_transition', 'nothing to recover');
       },
     });
-    expect(d.el.textContent).toContain('COS-2002: nothing to recover');
-    expect([...d.el.querySelectorAll('button')].some((b) => b.textContent === 'Try again')).toBe(true);
+    expect(d.el.textContent).toContain('Couldn’t assess the task (nothing to recover, COS-2002).');
+    expect([...d.el.querySelectorAll('button')].some((b) => b.textContent === 'Retry')).toBe(true);
     d.destroy();
   });
 });

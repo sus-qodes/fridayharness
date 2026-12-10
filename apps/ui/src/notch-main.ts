@@ -23,8 +23,12 @@ if (root) {
         'main',
         { class: 'sh-login' },
         h('h1', null, 'Friday'),
-        h('p', null, "This page is the desktop app's Notch window. In a browser, the Notch is part of the Studio."),
-        h('p', null, 'Open the Studio from this address without "notch.html".'),
+        h(
+          'p',
+          null,
+          'This page is the desktop app’s Notch window. In a browser, the Notch is part of the main Friday page.',
+        ),
+        h('p', null, 'Open Friday from this address without "notch.html".'),
       ),
     );
   }

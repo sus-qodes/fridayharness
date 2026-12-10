@@ -252,7 +252,7 @@ export function createMascotWith(
       const first = firstPendingApproval(ctx.store.select('board'), ctx.now());
       if (first) text += ` (${visible(truncate(first.capability, 80))})`;
     }
-    if (interactive) text += '. Press to say hello';
+    if (interactive) text += '. Select to say hello';
     if (text !== label) {
       label = text;
       canvas.setAttribute('aria-label', text);

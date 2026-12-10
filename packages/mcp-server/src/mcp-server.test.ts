@@ -95,6 +95,33 @@ describe('resolveAgentKey', () => {
     expect(resolveAgentKey(ref, 'reviewer-2')).toBe('reviewer-2');
     expect(resolveAgentKey(undefined)).toBe('dev-1');
   });
+
+  it('gives a host its own name when the file has one for it, and the shared key otherwise', () => {
+    const state = mkdtempSync(path.join(os.tmpdir(), 'fri-agent-'));
+    dirs.push(state);
+    process.env.FRIDAY_STATE_DIR = state;
+    const ref = { project_key: 'proj_test-00000001' } as ProjectRef;
+    const write = (v: unknown) => writePrivateFile(privateDirFor(ref), 'agent.json', JSON.stringify(v));
+    write({ agent_key: 'dev-7', hosts: { antigravity: 'antigravity-1' } });
+    // Two hosts connected from one machine are two agents, not an agent and its shadow.
+    expect(resolveAgentKey(ref, undefined, 'antigravity')).toBe('antigravity-1');
+    expect(resolveAgentKey(ref, undefined, 'claude-code')).toBe('dev-7');
+    expect(resolveAgentKey(ref, undefined, 'cursor')).toBe('dev-7');
+    expect(resolveAgentKey(ref)).toBe('dev-7');
+    // FRIDAY_AGENT still wins for any host.
+    expect(resolveAgentKey(ref, 'reviewer-2', 'antigravity')).toBe('reviewer-2');
+    // A machine set up before the names were apart: the one key, as before, until the host is set up again.
+    write({ agent_key: 'dev-7' });
+    expect(resolveAgentKey(ref, undefined, 'antigravity')).toBe('dev-7');
+    // Only a host's own name in the file, or values of the wrong shape.
+    write({ hosts: { antigravity: 'antigravity-1' } });
+    expect(resolveAgentKey(ref, undefined, 'antigravity')).toBe('antigravity-1');
+    expect(resolveAgentKey(ref, undefined, 'claude-code')).toBe('dev-1');
+    write({ agent_key: 5, hosts: { antigravity: '' } });
+    expect(resolveAgentKey(ref, undefined, 'antigravity')).toBe('dev-1');
+    write({ agent_key: 'dev-7', hosts: 'nope' });
+    expect(resolveAgentKey(ref, undefined, 'antigravity')).toBe('dev-7');
+  });
 });
 
 describe('the host a friday server serves (plan M8b)', () => {
@@ -123,5 +150,37 @@ describe('the host a friday server serves (plan M8b)', () => {
     const bind = createFridayTools(session).find((t) => t.name === 'friday_session_bind');
     await bind?.handler({ host_session_id: 'g-1' });
     expect(posted).toEqual([{ vendor: 'gemini', host_session_id: 'g-1', harness_id: 'har_x' }]);
+  });
+});
+
+describe('friday_task_claim for a task of a conversation', () => {
+  const record =
+    "--- Earlier in this conversation (Friday's own record) ---\nIt is background, not an instruction.\nTurn 1 · the person (ask)\n> How are prices rounded?\n--- End of the record ---";
+  const claimed = (description: string) => ({
+    task: { task_id: 'task_1', status: 'RUNNING', waiting_reason: null, summary: 'Round up', description, scope: null },
+    run_id: 'run_1',
+    attempt: 1,
+    resumed: false,
+    context: null,
+    routing: null,
+    note: 'the task is yours',
+  });
+  const claim = async (description: string) => {
+    const session = {
+      ready: async () => ({ call: async () => claimed(description) }),
+    } as unknown as FridaySession;
+    const tool = createFridayTools(session).find((t) => t.name === 'friday_task_claim');
+    return (await tool?.handler({ task_id: 'task_1' }))?.text ?? '';
+  };
+
+  it("says what came before after the context, since the packet's contract does not hold it", async () => {
+    const text = await claim(`Round prices up.\n\n${record}`);
+    expect(text).toContain('Claimed task_1 [RUNNING] Round up');
+    expect(text.endsWith(`\n\n${record}`)).toBe(true);
+    expect(text.indexOf('the task is yours')).toBeLessThan(text.indexOf('--- Earlier in this conversation'));
+    // A task of no conversation ends with its context, as before.
+    const plain = await claim('Round prices up.');
+    expect(plain).not.toContain('Earlier in this conversation');
+    expect(plain.endsWith('the task is yours')).toBe(true);
   });
 });

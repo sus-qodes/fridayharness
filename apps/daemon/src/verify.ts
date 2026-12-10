@@ -1,21 +1,45 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { findCredentials } from '@friday/events';
-import { type ContentTree, changedBetween, GitRoot, sameRepository } from '@friday/git';
+import {
+  agentIdentity,
+  type ContentTree,
+  changedBetween,
+  commitMessage,
+  commitSubject,
+  commitTree,
+  diffTrees,
+  GitRoot,
+  moveRef,
+  sameRepository,
+  treeOf,
+  verifiedRef,
+} from '@friday/git';
 import { aboveCeiling, matchesAny, patternsOverlap, sensitiveClassOf } from '@friday/policy';
 import { type Actor, FridayError, isFridayError, type RunView, type VerificationFinding } from '@friday/protocol';
 import {
   analyzeDiff,
   checkReservations,
+  checksForChange,
   checksVersion,
+  documentsOnly,
   type Finding,
+  type FittedChecks,
   isBuildArtifact,
   ownChanges,
   relatedTests,
   scanCredentials,
   selectChecks,
-  summarizeOutcome,
 } from '@friday/verification';
+import { runCheckWithSecondTry, timedSummary } from './check-time.js';
+import {
+  CLEAN_INSTALL_ARGS,
+  CLEAN_INSTALL_COMMAND,
+  CLEAN_INSTALL_TIMEOUT_MS,
+  judgeCleanInstall,
+  lockRoots,
+} from './clean-install.js';
+import { leftMarked, stillMarked } from './collisions.js';
 import type { DaemonContext } from './daemon.js';
 import { runCheckInProfile } from './execution.js';
 
@@ -39,10 +63,16 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
   const { state, project, logger } = ctx;
   const pid = project.project_id;
   const configured = project.config.verification.checks;
+  // A question a person asked changes nothing and its check runs none of the project's code (only
+  // that nothing was changed, and no credential was added), so Friday checks it by itself in every
+  // project. Read before the rule below (2026-12-10): in a project without project checks that
+  // rule refused the automatic check of an answer, which then waited for the person like a change.
+  const asked = state.q.findTask(pid, taskId);
+  const question = Boolean(asked?.goal_id && state.q.findGoal(pid, asked.goal_id)?.mode === 'ask');
   // Without project checks Friday's own checks judge the claim (diff, evidence, credentials): for
   // a human's request always, for the automatic actor once this clone trusts automatic
   // verification; otherwise the task waits for a human.
-  if (configured.length === 0 && actor.kind !== 'human' && !ctx.policy().auto_verification) {
+  if (configured.length === 0 && actor.kind !== 'human' && !question && !ctx.policy().auto_verification) {
     throw new FridayError(
       'verification_unavailable',
       "no project checks are configured and automatic verification is not trusted here, so the task waits for a human to verify it (Friday's scope, evidence and credential checks run then), or to record a result with --result passed|failed",
@@ -69,6 +99,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
   const base = run?.base_commit ?? null;
   const shared = samePath(root, project.root);
   const checks = selectChecks(configured, task.kind);
+  let fitted: FittedChecks<(typeof checks)[number]> = { run: checks, skipped: [], why: null };
   // What is verified must be read from git: every task worktree, and the main checkout of a project
   // kept in git. A checkout git cannot read is not verified at all (review F05); only a project
   // outside git is judged without a diff.
@@ -156,25 +187,77 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
 
   try {
     // 1. The diff against scope, protected files and the claim; and the tests related to it. In the
-    // shared main checkout only the task's own changes count (seen by Friday's hooks, or claimed).
+    // shared main checkout, managed runs compare against the content baseline captured before the
+    // model acted (falling back to observed/claimed when an older run has no baseline, or failing
+    // with actionable findings when a baseline could not be captured or diffed).
     const claimed = claimedPaths(run, root);
     const observed = run?.observed_paths ?? [];
-    // An untracked file that was already there before the task's first attempt began is not the
-    // task's work: a project's own files written before any agent started (`.friday/` of a project
-    // initialized after its last commit) must not fail the claim as changes to protected files. A
-    // path the claim names or the hooks saw written counts whatever its age.
     const firstAccepted = firstAttemptAt(state.q.runs(taskId));
-    // Build and cache output that running the code left behind (`__pycache__/`, `*.tsbuildinfo`,
-    // `node_modules/`…) is not the task's work either: it is set aside and named, never judged
-    // against the scope.
-    const artifacts = since ? since.changes.filter((c) => isBuildArtifact(c.path)).map((c) => c.path) : [];
-    const sinceChanges = since
-      ? since.changes.filter((c) => !isBuildArtifact(c.path) && !preexisting(c, root, firstAccepted, observed, claimed))
-      : [];
-    const changes = since
-      ? ownChanges({ changed: sinceChanges, shared, observed, claimed, caseInsensitive: WINDOWS }).own
-      : [];
+    const harness = run ? state.q.findHarness(run.harness_id) : undefined;
+    const managedShared = Boolean(shared && run && harness?.attach_mode === 'spawn');
+    const baseline = run ? state.q.runBaseline(run.run_id) : null;
     const pathCtx = { projectRoot: root, mainRoot: project.root, stateDir: path.dirname(path.dirname(ctx.privateDir)) };
+    const fold = (p: string) => (WINDOWS ? p.toLowerCase() : p);
+
+    let baselineError: string | null = baseline?.status === 'unavailable' ? baseline.reason : null;
+    let baselineChanges:
+      | { path: string; change: 'added' | 'modified' | 'deleted' | 'renamed'; committed: boolean; origPath?: string }[]
+      | null = null;
+    let artifacts: string[] = [];
+    if (managedShared && baseline?.status === 'ready' && git && content) {
+      try {
+        const treeChanges = await diffTrees(git.root, baseline.tree, content.tree);
+        artifacts = treeChanges.filter((c) => isBuildArtifact(c.path)).map((c) => c.path);
+        const sinceByPath = new Map((since?.changes ?? []).map((c) => [fold(c.path), c]));
+        baselineChanges = treeChanges
+          .filter((c) => !isBuildArtifact(c.path))
+          .map((c) => {
+            const match = sinceByPath.get(fold(c.path));
+            return {
+              path: c.path,
+              change: c.change,
+              committed: match?.committed ?? false,
+            };
+          });
+        // Protected or sensitive files written while ignored by git (e.g. .env in .gitignore) still count
+        // when observed on the attempt.
+        for (const p of observed) {
+          if (isBuildArtifact(p)) continue;
+          if (baselineChanges.some((c) => fold(c.path) === fold(p))) continue;
+          if (sensitiveClassOf(p, pathCtx, 'write') !== null) {
+            baselineChanges.push({
+              path: p,
+              change: existsSync(path.join(root, p)) ? 'modified' : 'deleted',
+              committed: false,
+            });
+          }
+        }
+      } catch (e) {
+        baselineError = (e as Error).message || 'the pre-run baseline snapshot could not be compared';
+      }
+    }
+
+    const usedBaseline = baselineChanges !== null && baselineError === null;
+    if (!usedBaseline) {
+      artifacts = since ? since.changes.filter((c) => isBuildArtifact(c.path)).map((c) => c.path) : [];
+    }
+    const sinceChanges = usedBaseline
+      ? (baselineChanges ?? [])
+      : since
+        ? since.changes.filter(
+            (c) => !isBuildArtifact(c.path) && !preexisting(c, root, firstAccepted, observed, claimed),
+          )
+        : [];
+    const ownership = since
+      ? ownChanges({
+          changed: sinceChanges,
+          shared: usedBaseline ? false : shared,
+          observed,
+          claimed,
+          caseInsensitive: WINDOWS,
+        })
+      : { own: [], others: [] };
+    const changes = ownership.own;
     const write = task.scope?.write ?? null;
     // The project's deny rules and the team scopes of the agent's role, as the hooks apply them; a
     // human's approval of an exact path for this attempt lets that write stand (review F03).
@@ -183,7 +266,6 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
     // The ceiling of the task (plan M12.2): the team scope of the task's own role, as the hooks
     // judge it; a change beyond it fails whatever a human approved.
     const ceiling = (task.role && policy.teams[task.role]) || [];
-    const fold = (p: string) => (WINDOWS ? p.toLowerCase() : p);
     const grants = new Map(writeGrants(policy.version).map((g) => [fold(g.target), g.approval_id]));
     const findings: Finding[] = since
       ? analyzeDiff({
@@ -191,7 +273,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
           write,
           claimed,
           observed,
-          shared,
+          shared: usedBaseline ? false : shared,
           inScope: (p) => matchesAny(p, write ?? []),
           protectedClass: (p) => sensitiveClassOf(p, pathCtx, 'write')?.class ?? null,
           expectsChanges: task.kind === 'implementation',
@@ -200,7 +282,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
             if (policy.deny.write.length && matchesAny(p, policy.deny.write)) {
               return {
                 rule: 'diff.denied_by_policy',
-                message: "changed what the project's policy keeps agents from changing",
+                message: 'changed what the project’s permissions keep agents from changing',
               };
             }
             const team = teams.find((t) => t.write.length > 0 && !matchesAny(p, t.write));
@@ -222,6 +304,37 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
             paths: [],
           },
         ];
+    if (managedShared && !usedBaseline && since) {
+      if (baselineError !== null) {
+        const listed = ownership.others.slice(0, 20);
+        findings.push({
+          rule: 'diff.baseline_unavailable',
+          severity: 'fail',
+          message: `could not compare against a pre-run baseline in the shared checkout (${baselineError})${listed.length ? `; ${ownership.others.length} unattributed file(s): ${listed.slice(0, 10).join(', ')}` : ''}. Review git status, retry the task, or decide with "friday verify ${taskId} --result passed|failed".`,
+          paths: listed,
+        });
+      } else if (baseline === null && ownership.others.length > 0) {
+        const listed = ownership.others.slice(0, 20);
+        findings.push({
+          rule: 'diff.baseline_missing',
+          severity: 'warn',
+          message: `no pre-run baseline was recorded for this run in the shared checkout, so Friday cannot verify whether ${ownership.others.length} unattributed file(s) changed during this attempt (${listed.slice(0, 10).join(', ')}). Review git status, retry the task, or confirm with "friday verify ${taskId} --result passed|failed".`,
+          paths: listed,
+        });
+      }
+    }
+    // A task that only reads (a question, a review without files of its own) changed something.
+    if ((task.kind === 'research' || task.kind === 'review') && (task.scope?.write ?? []).length === 0 && since) {
+      const touched = changes.map((c) => c.path);
+      if (touched.length) {
+        findings.push({
+          rule: 'diff.read_only_task',
+          severity: 'fail',
+          message: `this task only reads, and it changed ${touched.length} file(s): ${touched.slice(0, 10).join(', ')}${touched.length > 10 ? ` (and ${touched.length - 10} more)` : ''}`,
+          paths: touched.slice(0, 20),
+        });
+      }
+    }
     if (artifacts.length) {
       findings.push({
         rule: 'diff.artifacts',
@@ -230,13 +343,32 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         paths: artifacts.slice(0, 20),
       });
     }
-    if (before?.dirty) {
+    if (before?.dirty && (!shared || changes.length > 0)) {
       findings.push({
         rule: 'diff.uncommitted',
         severity: 'info',
-        message: `the verified code includes ${before.files} uncommitted change(s); integration needs them committed`,
+        // In the project folder Friday keeps this task's own files for the goal and leaves the
+        // folder as it is; in a task worktree it commits the verified work itself.
+        message:
+          shared && task.goal_id
+            ? `the project folder has ${before.files} uncommitted change(s). Friday keeps this task’s own files for the goal and leaves the rest as it is`
+            : `the checked code includes ${before.files} uncommitted change(s), and merging needs them committed`,
         paths: before.paths.slice(0, 20),
       });
+    }
+    // A file Friday left with two versions marked, when it merged the goal's other work into this
+    // folder, is not finished while the marks are in it (2026-11-18): the claim is refused with
+    // their names, whatever the checks say (a document passes every check with marks in it).
+    if (!shared) {
+      const unfinished = stillMarked(root, leftMarked(state, pid, taskId));
+      if (unfinished.length) {
+        findings.push({
+          rule: 'diff.unfinished_merge',
+          severity: 'fail',
+          message: `${unfinished.length} file(s) still hold two versions from the merge with the goal’s other changes: ${unfinished.slice(0, 20).join(', ')}. In each, keep what both meant and remove the lines that start with "<<<<<<<", "=======" and ">>>>>>>"`,
+          paths: unfinished.slice(0, 20),
+        });
+      }
     }
     // Conflict-prone files (ADR-0025): a change to what another task holds fails; free ones are taken.
     if (since && ctx.policy().reservations_mode !== 'off') {
@@ -265,6 +397,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         changes.filter((c) => c.change !== 'deleted').map((c) => c.path),
         {
           testsOf: (f) => graph.testsOf(f),
+          testsReaching: (f) => graph.testsReaching(f),
           isSource: (f) => graph.nodes.has(f),
           isTest: (f) => graph.nodes.get(f)?.test === true,
         },
@@ -274,7 +407,7 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         findings.push({
           rule: 'tests.none_related',
           severity: 'warn',
-          message: `no test imports these changed files: ${rel.untested.slice(0, 20).join(', ')}${rel.untested.length > 20 ? ` (and ${rel.untested.length - 20} more)` : ''}`,
+          message: `no test uses these changed files, directly or through another file: ${rel.untested.slice(0, 20).join(', ')}${rel.untested.length > 20 ? ` (and ${rel.untested.length - 20} more)` : ''}. Worth a look, not a failure`,
           paths: rel.untested.slice(0, 20),
         });
       }
@@ -327,11 +460,27 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
       true,
     );
 
+    // The checks this change calls for (2026-11-18): none when nothing changed, the lint checks
+    // alone for a change to documents only.
+    const changedPaths = changes.flatMap((c) =>
+      c.origPath && c.origPath !== c.path ? [c.path, c.origPath] : [c.path],
+    );
+    fitted = checksForChange(checks, since ? changedPaths : null, task.kind);
+    // A question is checked for one thing, that nothing changed: none of the project's checks is
+    // its judge, and none runs for it, so it needs no trust to be checked by itself.
+    if (question) fitted = { run: [], skipped: [], why: null };
+
     // 3. Evidence that the work was run, when no configured check judges it (a configured check is
     // that evidence, run by Friday itself). A claim made after a minute with an untested edit is
     // the common way an implementation task is lost: the claim names the checks the session ran
     // (with their outcome), or the attempt ran a test, build or lint command the hooks saw.
-    if (task.kind === 'implementation' && checks.length === 0) {
+    // A change to nothing, or to documents only, has nothing that could have been run.
+    if (
+      task.kind === 'implementation' &&
+      checks.length === 0 &&
+      changedPaths.length > 0 &&
+      !documentsOnly(changedPaths)
+    ) {
       const ev = evidenceOfRunning({
         claimed: claimChecks(run),
         executed: run ? executedCommands(state, pid, taskId, run) : [],
@@ -351,8 +500,67 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
       );
     }
 
-    // 4. The configured checks for this kind of task, in the checkout it worked in.
-    for (const check of checks) {
+    // 3a. The files that list the project's packages changed: a clean install must still work
+    // (2026-11-18, `clean-install.ts`). The checks below run where the packages are already
+    // installed, so a lockfile `npm ci` refuses passed every one of them and landed.
+    const listed = changes.filter((c) => c.change !== 'deleted').map((c) => c.path);
+    for (const at of lockRoots(root, listed)) {
+      const cwd = at.dir ? path.resolve(root, at.dir) : root;
+      const outcome = await runCheckInProfile(
+        ctx.profile(),
+        {
+          name: 'friday.clean_install',
+          command: CLEAN_INSTALL_COMMAND,
+          args: CLEAN_INSTALL_ARGS,
+          root,
+          cwd,
+          env: { CI: 'true' },
+          timeoutMs: CLEAN_INSTALL_TIMEOUT_MS,
+        },
+        ctx.groups,
+      );
+      const judged = judgeCleanInstall(outcome, at);
+      const artifact =
+        judged.verdict === 'ok'
+          ? null
+          : state.artifacts?.storeText(
+              pid,
+              'verification',
+              `$ ${CLEAN_INSTALL_COMMAND} ${CLEAN_INSTALL_ARGS.join(' ')}\n(in ${cwd})\n${outcome.output}`,
+            );
+      const where = at.dir ? `${at.dir}/${at.lockfile}` : at.lockfile;
+      record(
+        {
+          name: 'friday.clean_install',
+          kind: 'install',
+          origin: 'friday',
+          // What npm could not judge is a warning on a passed check: the work is not failed for it.
+          status: judged.verdict === 'out_of_step' ? 'FAILED' : 'PASSED',
+          exit_code: outcome.exit_code,
+          artifact_ref: artifact ? `artifact:${artifact.artifact_id}` : null,
+          summary: judged.summary,
+          duration_ms: outcome.duration_ms,
+          details:
+            judged.verdict === 'ok'
+              ? null
+              : {
+                  findings: [
+                    {
+                      rule: judged.verdict === 'out_of_step' ? 'install.lockfile_out_of_step' : 'install.not_checked',
+                      severity: judged.verdict === 'out_of_step' ? 'fail' : 'warn',
+                      message: judged.summary,
+                      paths: [where],
+                    },
+                  ] as VerificationFinding[],
+                },
+        },
+        true,
+      );
+      logger.info('clean install checked', { task_id: taskId, lockfile: where, verdict: judged.verdict });
+    }
+
+    // 4. The configured checks for this type of task, in the checkout it worked in.
+    for (const check of fitted.run) {
       const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
       if (check.targeted_args?.length && related.length) {
         const files = related.map((t) => path.relative(cwd, path.join(root, t)).split(path.sep).join('/'));
@@ -395,18 +603,46 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
         const after = await git.identity();
         const afterContent = await git.contentTree();
         if (after.version !== before.version || afterContent.head !== content.head) {
-          reason = `the code changed while it was verified (${before.version} became ${after.version}); verify it again`;
+          reason = 'the code changed while the checks were running. Run the checks again';
         } else if (afterContent.tree !== content.tree) {
           const paths = await changedBetween(git.root, content.tree, afterContent.tree).catch(() => []);
-          reason = `the code changed while it was verified (${paths.slice(0, 5).join(', ') || 'its files'} changed); verify it again`;
+          reason = `the code changed while the checks were running (${paths.slice(0, 5).join(', ') || 'its files'} changed). Run the checks again`;
         }
       } catch (e) {
-        reason = `git could not read the checkout after the checks: ${(e as Error).message}; verify it again`;
+        reason = `Git couldn’t read the task’s files after the checks (${(e as Error).message}). Run the checks again`;
       }
       if (reason) {
         logger.warn('verification interrupted', { task_id: taskId, reason });
         const interrupted = state.interruptVerification(pid, actor, verification_id, reason);
         return { task: interrupted, verification: state.q.verification(verification_id) };
+      }
+    }
+    // 5a. Work made in the project folder itself is kept as a commit of its own (2026-11-17): this
+    // task's files only (those Friday's hooks saw it write, or its claim lists), on the commit the
+    // attempt began at, under a ref named after this verification. Integration brings that commit
+    // to the goal branch, so a task that depends on this one starts with its work. The folder, its
+    // index and its branch are not touched, and nobody else's edits are taken. Before, such work
+    // stayed uncommitted in the folder, and every task folder was cut without it.
+    if (shared && git && base && task.goal_id && requiredFailed === 0) {
+      const mine = [
+        ...new Set(changes.flatMap((c) => (c.origPath && c.origPath !== c.path ? [c.path, c.origPath] : [c.path]))),
+      ];
+      const kept = mine.length ? await git.pathsTree(base, mine) : null;
+      if (kept && kept !== (await treeOf(git.root, base))) {
+        const agentKey = (run && state.q.findAgent(run.agent_id)?.agent_key) || 'agent';
+        const commit = await commitTree(
+          git.root,
+          kept,
+          [base],
+          // Plain words, no ids (2026-11-19): it lands in the project's history.
+          commitMessage(
+            commitSubject(task.summary),
+            task.summary,
+            'Made in the project folder. Checked by Friday: its checks passed.',
+          ),
+          agentIdentity(agentKey),
+        );
+        await moveRef(git.root, verifiedRef(taskId, verification_id), commit, null);
       }
     }
   } catch (e) {
@@ -429,21 +665,44 @@ export async function runVerification(ctx: DaemonContext, taskId: string, actor:
     const now = ctx.policy().version;
     const reason =
       now !== policy.version
-        ? `the project's policy changed while the work was verified (${policy.version.slice(0, 12)} became ${now.slice(0, 12)}); verify it again under the new one`
-        : 'an approval this verification relied on changed while the work was verified; verify it again';
+        ? 'the project’s permissions changed while the checks were running. Run the checks again under the new ones'
+        : 'something you allowed, which these checks relied on, changed while the checks were running. Run the checks again';
     logger.warn('verification interrupted', { task_id: taskId, reason });
     const interrupted = state.interruptVerification(pid, actor, verification_id, reason);
     return { task: interrupted, verification: state.q.verification(verification_id) };
   }
   const ok = requiredFailed === 0;
+  // A project check that failed where the folder's dependencies were never installed is said as
+  // what it most likely is; the question that follows offers to run the install again.
+  const last = ok ? null : state.latestWorktreeSetup(pid, taskId);
+  const notInstalled =
+    last &&
+    (last.setup.status === 'failed' || last.setup.status === 'refused') &&
+    state.q.verification(verification_id)?.checks.some((c) => c.status === 'FAILED' && c.origin !== 'friday')
+      ? last.setup.reason
+      : null;
   const parts = [
     `${requiredRan - requiredFailed}/${requiredRan} required checks passed`,
+    ...(notInstalled
+      ? [
+          `the project’s dependencies weren’t installed in this task’s worktree (${notInstalled}), so a failing check may be the setup and not the changes`,
+        ]
+      : []),
+    ...(fitted.why === 'nothing_changed'
+      ? [`nothing was changed, so the project checks weren’t run (${fitted.skipped.map((c) => c.name).join(', ')})`]
+      : fitted.why === 'documents_only'
+        ? [
+            `only documents were changed, so ${fitted.skipped.map((c) => c.name).join(', ')} ${fitted.skipped.length === 1 ? 'was' : 'were'} not run`,
+          ]
+        : []),
     ...(advisoryFailed ? [`${advisoryFailed} advisory check(s) failed`] : []),
     ...(warnings ? [`${warnings} warning(s)`] : []),
     ...(configured.length === 0
-      ? ["no project checks are configured; Friday's scope and credential checks ran"]
+      ? [
+          'no project checks are set up. Friday’s built-in checks confirmed that only the task’s files changed and that no passwords or keys were added',
+        ]
       : checks.length === 0
-        ? [`no configured check applies to ${task.kind} tasks`]
+        ? [`none of your project's checks is for ${task.kind} tasks`]
         : []),
   ];
   // The outcome counts with others judged by the same checks (review F15).
@@ -477,8 +736,10 @@ async function runConfigured(
   },
 ): Promise<boolean> {
   const { state, project, logger } = ctx;
-  // In the execution profile (ADR-0029 §6): the checks run code an agent may have written.
-  const outcome = await runCheckInProfile(
+  // In the execution profile (ADR-0029 §6): the checks run code an agent may have written. One that
+  // runs out of time is tried once more with twice the time (2026-11-19): a busy computer is not
+  // the work failing.
+  const timed = await runCheckWithSecondTry(
     ctx.profile(),
     {
       name: c.name,
@@ -491,11 +752,17 @@ async function runConfigured(
     },
     ctx.groups,
   );
+  const { outcome } = timed;
+  const said = timedSummary(c.name, timed, c.timeoutMs);
   const artifact = state.artifacts?.storeText(
     project.project_id,
     'verification',
     `$ ${c.command} ${c.args.join(' ')}\n(in ${c.cwd})\n${outcome.output}`,
   );
+  const details = {
+    ...(c.files ? { files: c.files } : {}),
+    ...(said.finding ? { findings: [said.finding] } : {}),
+  };
   c.record({
     name: c.name,
     kind: c.kind,
@@ -503,11 +770,16 @@ async function runConfigured(
     status: outcome.passed ? 'PASSED' : 'FAILED',
     exit_code: outcome.exit_code,
     artifact_ref: artifact ? `artifact:${artifact.artifact_id}` : null,
-    summary: summarizeOutcome(outcome),
+    summary: said.summary,
     duration_ms: outcome.duration_ms,
-    details: c.files ? { files: c.files } : null,
+    details: Object.keys(details).length ? details : null,
   });
-  logger.info('verification check finished', { check: c.name, passed: outcome.passed, ms: outcome.duration_ms });
+  logger.info('verification check finished', {
+    check: c.name,
+    passed: outcome.passed,
+    ms: outcome.duration_ms,
+    ...(timed.first_limit_ms !== null ? { second_try_after_ms: timed.first_limit_ms } : {}),
+  });
   return outcome.passed;
 }
 
@@ -587,8 +859,10 @@ const EXECUTING_CLASSES = new Set(['test.local', 'build.local', 'lint.local']);
 
 /**
  * Evidence that the work was run: a test, build or lint command the hooks saw, or a check the claim
- * names with an outcome. A claimed check whose command matches no command seen is a warning, not a
- * failure: the claim is the agent's word, bounded by what the hooks recorded.
+ * names as passed. A claimed check whose command matches no command seen is a warning, not a
+ * failure: the claim is the agent's word, bounded by what the hooks recorded. A check the claim
+ * itself reports as failed is no evidence that the work is done (2026-11-17: it used to count as
+ * one, so a claim saying "tests: failed" passed for the want of anything else).
  */
 export function evidenceOfRunning(input: { claimed: readonly ClaimedCheck[]; executed: readonly ExecutedCommand[] }): {
   ok: boolean;
@@ -596,11 +870,21 @@ export function evidenceOfRunning(input: { claimed: readonly ClaimedCheck[]; exe
   findings: Finding[];
 } {
   const ran = input.executed.filter((c) => c.command_class !== null && EXECUTING_CLASSES.has(c.command_class));
-  const claimed = input.claimed.filter((c) => c.outcome !== 'skipped');
+  const named = input.claimed.filter((c) => c.outcome !== 'skipped');
+  const claimed = named.filter((c) => c.outcome !== 'failed');
+  const failedByClaim = named.filter((c) => c.outcome === 'failed');
   const findings: Finding[] = [];
+  for (const c of failedByClaim) {
+    findings.push({
+      rule: 'evidence.claimed_failed',
+      severity: 'warn',
+      message: `the claim itself reports its check "${c.name}" as failed`,
+      paths: [],
+    });
+  }
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
   const seen = input.executed.map((c) => norm(c.text));
-  const unconfirmed = claimed.filter((c) => {
+  const unconfirmed = named.filter((c) => {
     if (!c.command) return false;
     const cmd = norm(c.command);
     return !seen.some((t) => t.includes(cmd) || cmd.includes(t));
@@ -617,17 +901,22 @@ export function evidenceOfRunning(input: { claimed: readonly ClaimedCheck[]; exe
     findings.push({
       rule: 'evidence.none',
       severity: 'fail',
-      message:
-        'no evidence the work was run: the claim lists no check, and no test, build or lint command ran in this attempt. Run the code or its tests, then claim again, listing what you ran under checks',
+      message: failedByClaim.length
+        ? `no evidence the work is done: the only check(s) the claim lists failed by its own word (${failedByClaim.map((c) => c.name).join(', ')}), and no test, build or lint command ran in this attempt. Make them pass, then claim again`
+        : 'no evidence the work was run: the claim lists no check, and no test, build or lint command ran in this attempt. Run the code or its tests, then claim again, listing what you ran under checks',
       paths: [],
     });
-    return { ok: false, summary: 'nothing shows the work was run', findings };
+    return {
+      ok: false,
+      summary: failedByClaim.length ? "the claim's own checks failed" : 'nothing shows the work was run',
+      findings,
+    };
   }
   const parts = [
     ...(ran.length ? [`${ran.length} test, build or lint command(s) ran`] : []),
-    ...(claimed.length
+    ...(named.length
       ? [
-          `the claim names ${claimed.length} check(s)${unconfirmed.length ? `, ${unconfirmed.length} not seen run` : ''}`,
+          `the claim names ${named.length} check(s)${failedByClaim.length ? `, ${failedByClaim.length} failed by its own word` : ''}${unconfirmed.length ? `, ${unconfirmed.length} not seen run` : ''}`,
         ]
       : []),
   ];

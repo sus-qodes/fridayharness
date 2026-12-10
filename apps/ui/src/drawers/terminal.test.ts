@@ -94,7 +94,12 @@ describe('the terminal drawer', () => {
   it("shows Friday's record of the agent, hostile lines as text", () => {
     vi.useFakeTimers();
     const { drawer } = setup();
-    expect(drawer.title).toBe('Live stream: claude-1');
+    // The agent by its product name; the key Friday knows it by is in the name's tooltip.
+    expect(drawer.title).toBe('Live stream · Claude Code');
+    const name = drawer.el.querySelector('.dr-term-key') as HTMLElement;
+    expect(name.textContent).toBe('Claude Code');
+    expect(name.title).toBe('Agent key: claude-1');
+    expect(drawer.el.querySelector('[role="log"]')?.getAttribute('aria-label')).toBe('Activity of Claude Code');
     expect(drawer.el.querySelector('img')).toBeNull();
     const all = lines(drawer.el);
     expect(all).toHaveLength(4);
@@ -103,7 +108,7 @@ describe('the terminal drawer', () => {
     expect(all[1]).not.toContain(BIDI);
     expect(all[2]).toContain(LONG);
     expect(drawer.el.querySelector('.dr-term-head')?.textContent).toContain(`Pricing ${IMG}`);
-    expect(drawer.el.querySelector('.dr-term-head')?.textContent).toContain('Claude Code · spawn');
+    expect(drawer.el.querySelector('.dr-term-head')?.textContent).toContain('Claude Code · started by Friday');
     expect(drawer.el.querySelector('[role="log"]')).not.toBeNull();
     drawer.destroy();
   });
